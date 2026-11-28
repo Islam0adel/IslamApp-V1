@@ -23,7 +23,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
   <meta name="description" content="A new Flutter project.">
-  <meta name="theme-color" content="transparent">
 
   <!-- iOS meta tags & icons -->
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -42,20 +41,20 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
-    /* التعديل: مد الشاشة — 100dvh للصفحة كلها ورا شريط Safari */
     html, body {
-      height: 100%;
-      height: 100dvh;
-      height: -webkit-fill-available;
-      margin: 0;
-      padding: 0;
-      background: transparent;
-      -webkit-tap-highlight-color: transparent;
       overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+      background: #0a0e27;
     }
 
-    body {
-      padding-bottom: 0;
+    /* تثبيت ارتفاع الصفحة على كامل الشاشة حتى تمتد الواجهة خلف شريط Safari السفلي */
+    html, body {
+      position: fixed;
+      top: 0; right: 0; bottom: 0; left: 0;
+      width: 100%;
+      height: 100%;
+      height: -webkit-fill-available;
+      height: 100dvh;
     }
 
     .loading-container {
@@ -64,7 +63,7 @@
       align-items: center;
       position: fixed;
       top: 0; left: 0;
-      width: 100vw; height: 100dvh;
+      width: 100vw; height: 100vh;
       background: linear-gradient(135deg, #0a0e27 0%, #020617 50%, #0f172a 100%);
       z-index: 99999;
       overflow: hidden;
@@ -350,8 +349,66 @@
   </script>
 
 
+
   <!-- تحميل سكربت Flutter الرئيسي -->
-  <script src="flutter_bootstrap.js" async></script>
+  <!-- مضيف Flutter في تبويب Safari فقط -->
+  <div id="flutter-host" style="display:none"></div>
+  <script>
+    {{flutter_js}}
+    {{flutter_build_config}}
+
+    (function () {
+      var standalone = (window.navigator.standalone === true) ||
+        (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+      window.__isStandalone = standalone;
+
+      if (standalone) {
+        _flutter.loader.load({
+          serviceWorkerSettings: { serviceWorkerVersion: {{flutter_service_worker_version}} }
+        });
+        window.browserBarBottomInset = function () { return 0; };
+        return;
+      }
+
+      var host = document.getElementById('flutter-host');
+      host.style.cssText =
+        'position:fixed;top:0;left:0;width:100%;height:100lvh;overflow:hidden;' +
+        'padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);' +
+        'box-sizing:border-box;';
+
+      function measure(unit) {
+        var p = document.createElement('div');
+        p.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:100' + unit + ';visibility:hidden;pointer-events:none;';
+        document.body.appendChild(p);
+        var h = p.getBoundingClientRect().height;
+        document.body.removeChild(p);
+        return h;
+      }
+      window.browserBarBottomInset = function () {
+        var d = measure('lvh') - measure('svh');
+        return d > 0 ? d : 0;
+      };
+
+      if (window.visualViewport) {
+        var vv = window.visualViewport;
+        var fit = function () {
+          var full = measure('lvh');
+          var keyboard = (full - vv.height) > full * 0.25;
+          host.style.height = keyboard ? (vv.height + 'px') : '100lvh';
+          host.style.top = keyboard ? (vv.offsetTop + 'px') : '0';
+        };
+        vv.addEventListener('resize', fit);
+        vv.addEventListener('scroll', fit);
+      }
+
+      host.style.display = 'block';
+      _flutter.loader.load({
+        config: { hostElement: host },
+        serviceWorkerSettings: { serviceWorkerVersion: {{flutter_service_worker_version}} }
+      });
+    })();
+  </script>
+
 
   <!-- ⭐ ========== حقن الحروف + إخفاء شاشة التحميل ========== -->
   <!-- سكربت حقن حروف شاشة التحميل وإخفاؤها -->
