@@ -41,20 +41,24 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
-    /* التعديل: 100svh بدل 100dvh وشيل position: fixed — الصفحة تخلص فوق شريط Safari مش تحته */
     html, body {
-      height: 100%;
-      height: 100svh;
-      height: -webkit-fill-available;
-      margin: 0;
-      padding: 0;
-      background: #0a0e27;
-      -webkit-tap-highlight-color: transparent;
       overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+      background-color: #020617;
+      background-image: linear-gradient(135deg, #020617 0%, #2f36be 50%, #020617 100%);
+      background-repeat: no-repeat;
+      background-size: 100% 100lvh;
     }
 
-    body {
-      padding-bottom: env(safe-area-inset-bottom);
+    /* تثبيت ارتفاع الصفحة على كامل الشاشة حتى تمتد الواجهة خلف شريط Safari السفلي */
+    html, body {
+      position: fixed;
+      top: 0; right: 0; bottom: 0; left: 0;
+      width: 100%;
+      height: 100%;
+      height: -webkit-fill-available;
+      height: 100dvh;
+      min-height: 100lvh;
     }
 
     .loading-container {
@@ -63,7 +67,7 @@
       align-items: center;
       position: fixed;
       top: 0; left: 0;
-      width: 100vw; height: 100svh;
+      right: 0; bottom: 0;
       background: linear-gradient(135deg, #0a0e27 0%, #020617 50%, #0f172a 100%);
       z-index: 99999;
       overflow: hidden;
