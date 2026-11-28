@@ -349,66 +349,8 @@
   </script>
 
 
-
   <!-- تحميل سكربت Flutter الرئيسي -->
-  <!-- مضيف Flutter في تبويب Safari فقط -->
-  <div id="flutter-host" style="display:none"></div>
-  <script>
-    {{flutter_js}}
-    {{flutter_build_config}}
-
-    (function () {
-      var standalone = (window.navigator.standalone === true) ||
-        (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-      window.__isStandalone = standalone;
-
-      if (standalone) {
-        _flutter.loader.load({
-          serviceWorkerSettings: { serviceWorkerVersion: {{flutter_service_worker_version}} }
-        });
-        window.browserBarBottomInset = function () { return 0; };
-        return;
-      }
-
-      var host = document.getElementById('flutter-host');
-      host.style.cssText =
-        'position:fixed;top:0;left:0;width:100%;height:100lvh;overflow:hidden;' +
-        'padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);' +
-        'box-sizing:border-box;';
-
-      function measure(unit) {
-        var p = document.createElement('div');
-        p.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:100' + unit + ';visibility:hidden;pointer-events:none;';
-        document.body.appendChild(p);
-        var h = p.getBoundingClientRect().height;
-        document.body.removeChild(p);
-        return h;
-      }
-      window.browserBarBottomInset = function () {
-        var d = measure('lvh') - measure('svh');
-        return d > 0 ? d : 0;
-      };
-
-      if (window.visualViewport) {
-        var vv = window.visualViewport;
-        var fit = function () {
-          var full = measure('lvh');
-          var keyboard = (full - vv.height) > full * 0.25;
-          host.style.height = keyboard ? (vv.height + 'px') : '100lvh';
-          host.style.top = keyboard ? (vv.offsetTop + 'px') : '0';
-        };
-        vv.addEventListener('resize', fit);
-        vv.addEventListener('scroll', fit);
-      }
-
-      host.style.display = 'block';
-      _flutter.loader.load({
-        config: { hostElement: host },
-        serviceWorkerSettings: { serviceWorkerVersion: {{flutter_service_worker_version}} }
-      });
-    })();
-  </script>
-
+  <script src="flutter_bootstrap.js" async></script>
 
   <!-- ⭐ ========== حقن الحروف + إخفاء شاشة التحميل ========== -->
   <!-- سكربت حقن حروف شاشة التحميل وإخفاؤها -->
