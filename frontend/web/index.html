@@ -20,7 +20,7 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
 
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
   <meta name="description" content="A new Flutter project.">
 
@@ -41,16 +41,20 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
-    /* التعديل: سكرول المتصفح نفسه عشان شريط Safari يصغر ويختفي */
+    /* التعديل: 100svh بدل 100dvh وشيل position: fixed — الصفحة تخلص فوق شريط Safari مش تحته */
     html, body {
-      height: auto;
-      min-height: 100%;
+      height: 100%;
+      height: 100svh;
+      height: -webkit-fill-available;
       margin: 0;
       padding: 0;
       background: #0a0e27;
       -webkit-tap-highlight-color: transparent;
-      overflow-x: hidden;
-      overflow-y: auto;
+      overflow: hidden;
+    }
+
+    body {
+      padding-bottom: env(safe-area-inset-bottom);
     }
 
     .loading-container {
@@ -59,7 +63,7 @@
       align-items: center;
       position: fixed;
       top: 0; left: 0;
-      width: 100vw; height: 100vh;
+      width: 100vw; height: 100svh;
       background: linear-gradient(135deg, #0a0e27 0%, #020617 50%, #0f172a 100%);
       z-index: 99999;
       overflow: hidden;
