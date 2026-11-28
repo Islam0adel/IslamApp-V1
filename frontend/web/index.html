@@ -20,7 +20,7 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
 
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 
   <meta name="description" content="A new Flutter project.">
 
@@ -41,29 +41,16 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
+    /* التعديل: سكرول المتصفح نفسه عشان شريط Safari يصغر ويختفي */
     html, body {
-      overflow: hidden;
-      -webkit-tap-highlight-color: transparent;
+      height: auto;
+      min-height: 100%;
+      margin: 0;
+      padding: 0;
       background: #0a0e27;
-    }
-
-    /* الخيار 1: الصفحة نفسها قابلة للتمرير بمقدار صغير حتى يستجيب شريط Safari */
-    html, body {
-      position: static !important;
-      overflow-x: hidden !important;
-      overflow-y: auto !important;
-      width: 100%;
-      height: auto !important;
-      min-height: 100lvh;
-      overscroll-behavior: none;
-    }
-    flutter-view { position: fixed !important; top: 0 !important; left: 0 !important; }
-    body::after {
-      content: '';
-      display: block;
-      width: 1px;
-      height: calc(100lvh + 240px);
-      pointer-events: none;
+      -webkit-tap-highlight-color: transparent;
+      overflow-x: hidden;
+      overflow-y: auto;
     }
 
     .loading-container {
@@ -422,20 +409,5 @@ const HARD_TIMEOUT_MS = 40000;
       });
     })();
   </script>
-<script>
-  /* تمرير حركة السحب العمودي إلى تمرير الصفحة */
-  (function () {
-    var lastY = null;
-    window.addEventListener('load', function () { window.scrollTo(0, 120); });
-    window.addEventListener('pointerdown', function (e) { lastY = e.clientY; window.__fwd = 0; }, true);
-    window.addEventListener('pointermove', function (e) {
-      if (lastY === null) return;
-      var dy = lastY - e.clientY; lastY = e.clientY;
-      if (dy) { window.__fwd = (window.__fwd || 0) + 1; window.scrollBy(0, dy); }
-    }, true);
-    window.addEventListener('pointerup', function () { lastY = null; }, true);
-    window.addEventListener('pointercancel', function () { lastY = null; }, true);
-  })();
-</script>
 </body>
 </html>
