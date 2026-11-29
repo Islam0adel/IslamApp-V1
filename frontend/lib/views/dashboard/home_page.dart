@@ -30,7 +30,6 @@ import '../../services/notifications_service.dart';
 import '../../services/presence_service.dart';
 import '../../views/widgets/online_users_list.dart';
 import '../../services/web_loading_helper.dart';
-import '../../services/browser_bar_inset.dart';
 import '../../pages/hr/hr_dashboard_page.dart'; // ← NEW
 import '../../services/notification_router.dart'; // ⭐ Deep Link
 import '../../services/deep_link_service.dart'; // ⭐ Pending pattern
@@ -1020,12 +1019,7 @@ class _HomePageState extends State<HomePage>
           bottom: false,
           child: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(
-                15,
-                10,
-                15,
-                10 +
-                    MediaQuery.viewPaddingOf(context).bottom +
-                    browserBarBottomInset()),
+                15, 10, 15, 10 + MediaQuery.viewPaddingOf(context).bottom),
             child: Column(
               children: [
                 const Text(
