@@ -20,7 +20,7 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
 
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
   <meta name="description" content="A new Flutter project.">
 
@@ -33,6 +33,14 @@
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
+  <script>
+    /* تبويب Safari فقط: تُضاف الفئة، ولا تُضاف في التطبيق المثبّت على الشاشة الرئيسية */
+    (function () {
+      var standalone = (window.navigator.standalone === true) ||
+        (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+      if (!standalone) document.documentElement.className += ' safari-tab';
+    })();
+  </script>
   <title>IslamApp</title>
   <link rel="manifest" href="manifest.json">
 
@@ -41,25 +49,51 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
-    /* التعديل: سكرول المتصفح نفسه عشان شريط Safari يصغر ويختفي */
     html, body {
-      height: auto;
-      min-height: 100%;
-      margin: 0;
-      padding: 0;
-      background: transparent;
+      overflow: hidden;
       -webkit-tap-highlight-color: transparent;
-      overflow-x: hidden;
-      overflow-y: auto;
+      background: #0a0e27;
+    }
+
+    /* تثبيت ارتفاع الصفحة على كامل الشاشة حتى تمتد الواجهة خلف شريط Safari السفلي */
+    html, body {
+      position: fixed;
+      top: 0; right: 0; bottom: 0; left: 0;
+      width: 100%;
+      height: 100%;
+      height: -webkit-fill-available;
+      height: 100dvh;
+    }
+
+    /* تشخيص تبويب Safari فقط: html وbody بدون position:fixed وبخلفية مصمتة، والمستند نفسه قابل للتمرير */
+    html.safari-tab, html.safari-tab body {
+      position: static !important;
+      overflow-x: hidden !important;
+      overflow-y: auto !important;
+      height: auto !important;
+      min-height: 100lvh;
+      background-color: #0a0e27 !important;
+    }
+    html.safari-tab body::after {
+      content: '';
+      display: block;
+      width: 1px;
+      height: calc(100lvh + 120px);
+      pointer-events: none;
+    }
+    html.safari-tab flutter-view {
+      position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
     }
 
     .loading-container {
       display: flex;
       justify-content: center;
       align-items: center;
-      position: relative;
+      position: fixed;
       top: 0; left: 0;
-      width: 100%; min-height: 100svh;
+      width: 100vw; height: 100vh;
       background: linear-gradient(135deg, #0a0e27 0%, #020617 50%, #0f172a 100%);
       z-index: 99999;
       overflow: hidden;
@@ -409,5 +443,11 @@ const HARD_TIMEOUT_MS = 40000;
       });
     })();
   </script>
+<script>
+  /* في تبويب Safari: يبدأ المستند من إزاحة صغيرة حتى يكون التمرير غير صفري */
+  window.addEventListener('load', function () {
+    if (document.documentElement.classList.contains('safari-tab')) window.scrollTo(0, 60);
+  });
+</script>
 </body>
 </html>
