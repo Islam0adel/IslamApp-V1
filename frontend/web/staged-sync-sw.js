@@ -64,7 +64,15 @@ let ssRunning = null, ssAgain = false;
 
 // Bursts share one run plus at most one trailing run.
 // نقطة دخول الإشعار: تحدد القسم وتشغّل المزامنة المناسبة له
+// الإشعار غير الصامت يُرحَّل أيضاً في دفعات الإشعارات (لأي قسم) بجانب مزامنة القسم نفسه
 function stagedSyncOnMessage(data) {
+  const sec = stagedSyncOnSection(data);
+  if (!(data && data.quiet !== "1" && data.event_id)) return sec;
+  return Promise.all([sec, stagedSyncNotifications().catch(() => "nf-error")]).then((r) => r[0]);
+}
+
+// يوجّه الرسالة لمزامنة قسمها
+function stagedSyncOnSection(data) {
   if (data && data.section === "treasury_transfers") return stagedSyncTreasury();
   if (data && data.section === "coding") return stagedSyncCoding();
   if (data && data.section === "hr_employees") return Promise.all([stagedSyncEmployees(), stagedSyncCommercial("hr-settings")]).then((r) => r[0]);
@@ -376,6 +384,91 @@ async function ssOnceCoding() {
       { id, scopeKey: meta.scopeKey, module: "coding", fromCursor: b.fromCursor, fromScope: scope, response: b.response }))) return "scope-changed";
   }
   return "staged-cd:" + total;
+}
+
+// ---- notifications (/notifications), cursor = last server id (integer) ----
+// One stored batch per fetched page, chained by cursor continuity. Keys start with "nf:".
+// The server filters by the token's permissions at fetch time; the page re-filters every item on merge.
+// حالة تشغيل مزامنة الإشعارات
+let ssNfRunning = null, ssNfAgain = false;
+
+// يشغّل مزامنة الإشعارات (تشغيلة واحدة + لاحقة)
+function stagedSyncNotifications() {
+  if (ssNfRunning) { ssNfAgain = true; return ssNfRunning; }
+  ssNfRunning = (async () => {
+    try {
+      let result = await ssOnceNotifications();
+      while (ssNfAgain) { ssNfAgain = false; result = await ssOnceNotifications(); }
+      console.log("[staged-sync] notifications result:", result);
+      return result;
+    } finally { ssNfRunning = null; }
+  })();
+  return ssNfRunning;
+}
+
+// عدّاد تشغيلات مزامنة الإشعارات
+let ssNfSeq = 0;
+
+// تشغيلة مزامنة الإشعارات
+async function ssOnceNotifications() {
+  let db;
+  try { db = await ssOpen(); } catch (_) { return "no-db"; }
+  const meta = await ssReq(db, "meta", "readonly", (s) => s.get("scope"));
+  if (!meta || !meta.scopeKey || !meta.token || !meta.baseUrl || !meta.company) return "no-scope";
+  if (typeof meta.nfCursor !== "number" || !(meta.nfCursor > 0)) return "no-nf-cursor";
+  if (!(meta.tokenExp > Date.now() + 30000)) {
+    const r = await ssRefreshToken(db, meta);
+    if (r !== "ok") return r;
+  }
+  const prefix = "nf:" + meta.scopeKey + "|";
+  const keys = await ssReq(db, "batches", "readonly", (s) => s.getAllKeys());
+  const mine = (keys || []).filter((k) => String(k).startsWith(prefix)).sort();
+  if (mine.length >= SS_MAX_BATCHES) return "store-full";
+  let cursor = meta.nfCursor;
+  if (mine.length) {
+    const all = [];
+    for (const k of mine) { const b = await ssReq(db, "batches", "readonly", (s) => s.get(k)); if (b && b.response) all.push(b); }
+    const used = new Set();
+    for (let again = true; again;) {
+      again = false;
+      for (const b of all) {
+        if (used.has(b.id) || b.fromCursor !== cursor || typeof b.response.next_cursor !== "number") continue;
+        used.add(b.id); cursor = b.response.next_cursor; again = true; break;
+      }
+    }
+  }
+  const staged = [];
+  let total = 0;
+  try {
+    for (let page = 0; page < 5; page++) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), SS_TIMEOUT_MS);
+      // نفس قاعدة التطبيق: نطلب من (المؤشر - 50) تحسباً لإشعارات تأخر ظهورها
+      const after = Math.max(0, cursor - 50);
+      const resp = await fetch(`${meta.baseUrl}/notifications?after_id=${after}&limit=200`,
+        { headers: { Authorization: "Bearer " + meta.token }, signal: ctl.signal });
+      clearTimeout(timer);
+      if (resp.status === 401 || resp.status === 403) return "auth-" + resp.status;
+      if (resp.status !== 200) return "http-" + resp.status;
+      const body = await resp.json();
+      if (!body || !Array.isArray(body.items) || typeof body.next_cursor !== "number") return "bad-response";
+      if (body.next_cursor <= cursor) break;   // nothing newer than the cursor: nothing staged
+      staged.push({ fromCursor: cursor, response: body });
+      total += body.items.length;
+      if (body.next_cursor <= cursor) break;
+      cursor = body.next_cursor;
+      if (!body.has_more) break;
+    }
+  } catch (_) { return "network"; }
+  if (staged.length === 0) return "empty";
+  const now = await ssReq(db, "meta", "readonly", (s) => s.get("scope"));
+  if (!now || now.scopeKey !== meta.scopeKey) return "scope-changed";
+  for (const b of staged) {
+    const id = String(Date.now()).padStart(15, "0") + "-" + String(++ssNfSeq).padStart(6, "0") + "-" + Math.random().toString(36).slice(2, 6);
+    if (!(await ssPutIfScope(db, meta.scopeKey, prefix + id,
+      { id, scopeKey: meta.scopeKey, module: "notifications", fromCursor: b.fromCursor, response: b.response }))) return "scope-changed";
+  }
+  return "staged-nf:" + total;
 }
 
 // ---- employees (/employees/changes-v2), cursor "tx:id" + scope fingerprint ----

@@ -13,6 +13,7 @@ import 'cache_partitions.dart';
 import 'package:flutter/material.dart';
 
 import 'permissions_service.dart';
+import 'notification_focus.dart';
 
 import '../views/dashboard/company_users_page.dart';
 import '../core/navigator_key.dart';
@@ -25,6 +26,12 @@ import '../views/dashboard/inventory_history_page.dart';
 
 // ─── Pages without history (fall back to main page) ───
 import '../views/dashboard/coding_page.dart';
+
+// ─── Commercial / transfers pages ───
+import '../views/dashboard/commercial/sales_history_page.dart';
+import '../views/dashboard/commercial/commercial_history_page.dart';
+import '../views/dashboard/transfers/transfers_history_page.dart';
+import '../views/dashboard/treasury_transfers_page.dart';
 
 // ─── HR pages ───
 import '../pages/hr/attendance_page.dart';
@@ -48,17 +55,7 @@ class NotificationRouter {
 
     // ─── فحص الصلاحية ───
     if (!_canAccessSection(section)) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'ليس لديك صلاحية الوصول لهذا القسم',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontFamily: 'Cairo'),
-            ),
-          ),
-        );
-      }
+      _goHome(navigator, 'ليس لديك صلاحية الوصول لهذا القسم');
       return;
     }
 
@@ -75,29 +72,70 @@ class NotificationRouter {
         ? notifBranch
         : (prefs.getString('selected_branch_code') ?? 'all');
 
+    // ─── هدف الإشعار (العنصر نفسه) ───
+    // بيانات الإشعار القادم من الـpush لا تحمل إلا event_id في الإشعارات القديمة:
+    // نكمل رقم العنصر والفرع من نسخة الإشعار المحفوظة محلياً.
+    final enriched = _enrich(notification);
+    NotificationFocus? focus = NotificationFocus.fromMap(enriched);
+    String branchForPage = selectedBranchCode;
+    if (focus != null && NotificationFocus.supports(section)) {
+      // المحذوف: لا نفتح شيئاً ونعود للرئيسية
+      if (focus.action == 'delete') {
+        _goHome(navigator, 'هذا العنصر لم يعد متاحاً');
+        return;
+      }
+      Map<String, dynamic>? rec = NotificationFocus.findRecord(
+          section, focus.entityId, companyCode);
+      // قد يتأخر وصول السجل لـHive لحظات بعد فتح التطبيق: ننتظر قليلاً قبل الحكم
+      for (var i = 0; rec == null && i < 10; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        rec = NotificationFocus.findRecord(section, focus.entityId, companyCode);
+      }
+      if (rec == null) {
+        _goHome(navigator, 'هذا العنصر لم يعد متاحاً');
+        return;
+      }
+      final recBranch = (rec['branch_code'] ?? '').toString().trim();
+      final allowed = PermissionsService().allowedBranches;
+      if (recBranch.isNotEmpty &&
+          allowed != null &&
+          !allowed.contains('all') &&
+          !allowed.contains(recBranch)) {
+        _goHome(navigator, 'ليس لديك صلاحية الوصول لهذا الفرع');
+        return;
+      }
+      focus = focus.withRecord(rec);
+      if (recBranch.isNotEmpty) branchForPage = recBranch;
+    } else {
+      focus = null;
+    }
+
     // ─── اختيار الصفحة ───
     Widget? page;
     switch (section) {
       case 'daily':
         page = DailyHistoryPage(
           companyCode: companyCode,
-          selectedBranchCode: selectedBranchCode,
+          selectedBranchCode: branchForPage,
           userName: userName,
+          focus: focus,
         );
         break;
 
       case 'purchases':
         page = SupplierHistoryPage(
           companyCode: companyCode,
-          selectedBranchCode: selectedBranchCode,
+          selectedBranchCode: branchForPage,
           userName: userName,
+          focus: focus,
         );
         break;
 
       case 'settlements':
         page = SupplierSettlementHistoryPage(
           companyCode: companyCode,
-          selectedBranchCode: selectedBranchCode,
+          selectedBranchCode: branchForPage,
+          focus: focus,
         );
         break;
 
@@ -109,7 +147,51 @@ class NotificationRouter {
       case 'inventory':
         page = InventoryHistoryPage(
           companyCode: companyCode,
-          selectedBranchCode: selectedBranchCode,
+          selectedBranchCode: branchForPage,
+          focus: focus,
+        );
+        break;
+
+      // ─── المبيعات والتحويلات: تفتح صفحة السجل (بدون تحديد عنصر) ───
+      case 'sales':
+        page = SalesHistoryPage(
+          companyCode: companyCode,
+          branchCode: selectedBranchCode,
+          userName: userName,
+        );
+        break;
+
+      case 'sales_returns':
+        page = CommercialHistoryPage(
+          companyCode: companyCode,
+          kind: 'returns',
+          title: 'معاينة المرتجعات',
+          branchCode: selectedBranchCode,
+        );
+        break;
+
+      case 'customer_payments':
+        page = CommercialHistoryPage(
+          companyCode: companyCode,
+          kind: 'customer-payments',
+          title: 'تحصيلات العملاء',
+          branchCode: selectedBranchCode,
+        );
+        break;
+
+      case 'stock_transfers':
+        page = TransfersHistoryPage(
+          companyCode: companyCode,
+          branchCode: selectedBranchCode,
+          userName: userName,
+        );
+        break;
+
+      case 'treasury_transfers':
+        page = TreasuryTransfersPage(
+          companyCode: companyCode,
+          branchCode: selectedBranchCode,
+          userName: userName,
         );
         break;
 
@@ -143,6 +225,41 @@ class NotificationRouter {
   }
   // (يتم إضافة _RegistrationRequestsRedirect بعد الفئة)
 
+  // يكمل بيانات الإشعار (رقم العنصر والفرع) من النسخة المحفوظة محلياً عند غيابها
+  static Map<String, dynamic> _enrich(Map<String, dynamic> n) {
+    final out = Map<String, dynamic>.from(n);
+    if ((out['entity_id'] ?? '').toString().isNotEmpty) return out;
+    final eventId = (out['event_id'] ?? out['id'] ?? '').toString();
+    if (eventId.isEmpty) return out;
+    try {
+      final stored = CachePartitions.box('notifications_box').get(eventId);
+      if (stored is Map) {
+        for (final k in const ['entity_id', 'branch_code', 'date', 'action']) {
+          if ((out[k] ?? '').toString().isEmpty && stored[k] != null) {
+            out[k] = stored[k];
+          }
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  // يعود للشاشة الرئيسية دون فتح أي صفحة، مع رسالة قصيرة
+  static void _goHome(NavigatorState navigator, String message) {
+    navigator.popUntil((r) => r.isFirst);
+    final ctx = navigator.context;
+    if (!ctx.mounted) return;
+    ScaffoldMessenger.of(ctx).showSnackBar(
+      SnackBar(
+        content: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontFamily: 'Cairo'),
+        ),
+      ),
+    );
+  }
+
   // ⭐ نفس منطق NotificationsService._canAccessSection
   // يحدد هل يحق للمستخدم الوصول للقسم
   static bool _canAccessSection(String section) {
@@ -168,6 +285,16 @@ class NotificationRouter {
         return ps.canViewAdjustments;
       case 'hr_employees':
         return ps.canViewEmployees || ps.canViewOwnHRData;
+      case 'sales':
+        return ps.canViewSales;
+      case 'sales_returns':
+        return ps.canViewSaleReturns;
+      case 'customer_payments':
+        return ps.canViewCustomerPayments;
+      case 'stock_transfers':
+        return ps.canViewStockTransfers;
+      case 'treasury_transfers':
+        return ps.canAddTreasuryTransfer || ps.canViewTreasuryTransfers;
       default:
         return false;
     }

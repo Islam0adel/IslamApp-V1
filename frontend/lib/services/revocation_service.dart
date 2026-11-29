@@ -527,6 +527,15 @@ class RevocationService {
         await StagedInbox.clearTreasury(ownerUid, companyCode);
       }
 
+      // الإشعارات المرحلية جُلبت بصلاحيات سابقة (فروع وأقسام): عند أي تغيير مؤكد في
+      // الصلاحيات تُمسح، ويعيد التطبيق جلبها عبر التحديث العادي بالصلاحيات الجديدة.
+      if (newKnown &&
+          ownerUid != null &&
+          oldPerms != null &&
+          oldPerms.toString() != newPerms.toString()) {
+        await StagedInbox.clearNotifications(ownerUid, companyCode);
+      }
+
       // Staged coding catalog batches carry cost fields only for holders of the cost right and are
       // read only with a coding read right: drop them when either right is lost.
       if (newKnown &&

@@ -382,6 +382,15 @@ class NotificationsService {
           'action': action,
           'company_code': companyCode,
           'branch_code': branchCode,
+          // رقم العنصر والتاريخ لفتح الصفحة المناسبة وتحديد العنصر عند الضغط
+          'entity_id': () {
+            for (final k in const ['id', 'doc_id', 'serial', 'code']) {
+              final v = data[k];
+              if (v != null && v.toString().isNotEmpty) return v.toString();
+            }
+            return '';
+          }(),
+          'date': (data['date'] ?? '').toString(),
           'actor_uid': actorUid,
           'actor_name': actorName,
           'created_at': DateTime.now().toIso8601String(),
@@ -628,6 +637,66 @@ class NotificationsService {
       } catch (e) {
         print('⚠️ تعذر تحديث سجل الإشعارات من Neon: $e');
       }
+    });
+  }
+
+  // يُستدعى بعد تغيّر مؤشر الإشعارات ليعيد نشره لعامل المزامنة
+  static void Function(String company)? onCheckpointChanged;
+
+  // مؤشر الإشعارات المحفوظ للمستخدم والشركة (null إن لم يوجد تحميل أولي بعد)
+  int? stagedCursor(String company) {
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    if (uid.isEmpty) return null;
+    // القراءة داخل نطاق الجلسة الحالية حتى تعمل أثناء دمج البدء (قبل أي مزامنة)
+    final v = CachePartitions.run(
+        () => _settings.get('notification_cursor_${uid}_$company'));
+    final c = v is num ? v.toInt() : int.tryParse(v?.toString() ?? '');
+    return (c == null || c <= 0) ? null : c;
+  }
+
+  // يدمج دفعة إشعارات جلبها عامل المزامنة أثناء إغلاق التطبيق، بنفس قواعد التحديث العادي.
+  // لا يعتمد على المؤشر المحلي: عند بدء التطبيق قد يُمسح المؤشر بسبب إعادة فحص تفويض الموارد
+  // البشرية، فتُدمج العناصر المسموحة (بمفتاح معرّف الحدث، فلا تكرار) ويتحرك المؤشر فقط
+  // إذا كان موجوداً ومطابقاً لبداية الدفعة. أثناء انتظار تفويض الموارد البشرية تُترك عناصرها
+  // للتحديث العادي. يعيد عدد العناصر المدمجة، أو -1 إن رُفضت الدفعة كلها.
+  Future<int> applyStagedBatch(
+      String company, Map response, int fromCursor) async {
+    return CachePartitions.run(() async {
+      final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+      if (uid.isEmpty ||
+          !PermissionsService().isLoaded ||
+          !PermissionsService().canShowNotifications ||
+          (_companyCode != null && _companyCode != company)) return -1;
+      final items = response['items'];
+      final nextRaw = response['next_cursor'];
+      final next = nextRaw is num ? nextRaw.toInt() : int.tryParse('$nextRaw');
+      if (items is! List || next == null) return -1;
+      var merged = 0;
+      for (final raw in items) {
+        if (raw is! Map) continue;
+        final item = Map<String, dynamic>.from(raw);
+        if (_hrAuthorizationPending && _hrSections.contains(item['section'])) {
+          continue;
+        }
+        if (!_itemIsAllowed(item, company, uid)) continue;
+        final eventKey = (item['event_id'] ?? item['id'] ?? '').toString();
+        if (eventKey.isEmpty) continue;
+        final previous = _box.get(eventKey);
+        item['id'] = eventKey;
+        item['event_key'] = eventKey;
+        item['server_id'] = (raw['id'] ?? '').toString();
+        item['recipient_uid'] = uid;
+        item['read'] = raw['read'] == true ||
+            (_sameRecipient(previous, company, uid) && previous['read'] == true);
+        await _box.put(eventKey, item);
+        merged++;
+      }
+      if (next > fromCursor && stagedCursor(company) == fromCursor) {
+        await _settings.put('notification_cursor_${uid}_$company', next);
+        onCheckpointChanged?.call(company);
+      }
+      await _purgeExpired();
+      return merged;
     });
   }
 

@@ -797,6 +797,7 @@ Future<void> main() async {
       unawaited(StagedInbox.mergeDaily(companyCode, eagerVerify: false)
           .then((_) => StagedInbox.mergeTreasury(companyCode))
           .then((_) => StagedInbox.mergeCoding(companyCode))
+          .then((_) => StagedInbox.mergeNotifications(companyCode))
           .then((_) => StagedInbox.mergeEmployees(companyCode))
           .then((_) => StagedInbox.mergeSupplier(companyCode))
           .then((_) => StagedInbox.mergeSettlement(companyCode))
@@ -858,6 +859,7 @@ Future<void> main() async {
                 await StagedInbox.mergeSettlement(companyCode);
                 await StagedInbox.mergeInventory(companyCode);
                 await StagedInbox.mergeAllCommercial(companyCode);
+                await StagedInbox.mergeNotifications(companyCode);
               })()
                   .timeout(const Duration(seconds: 10));
               reason = verified

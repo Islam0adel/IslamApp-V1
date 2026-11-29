@@ -16,6 +16,7 @@ import 'journal_cache.dart';
 import 'permissions_service.dart';
 import 'treasury_transfer_service.dart';
 import 'coding_service.dart';
+import 'notifications_service.dart';
 import 'employee_service.dart';
 import 'supplier_service.dart';
 import 'supplier_settlement_service.dart';
@@ -129,6 +130,8 @@ class StagedInbox {
   static String lastSupplierOutcome = '';
   static String lastEmployeesOutcome = '';
   static String lastCodingOutcome = '';
+  static String lastNotificationsOutcome = '';
+  static Future<void>? _nfInFlight;
   static String lastTreasuryOutcome = '';
 
   // يحسب مفتاح النطاق الحالي للمستخدم والشركة
@@ -453,6 +456,12 @@ class StagedInbox {
     return c == null ? const {} : {'codCursor': c.cursor, 'codScope': c.scope};
   }
 
+  // يجهّز مؤشر الإشعارات لعامل المزامنة
+  static Map<String, dynamic> _notificationsMeta(String company) {
+    final c = NotificationsService.instance.stagedCursor(company);
+    return c == null ? const {} : {'nfCursor': c};
+  }
+
   // يجهّز بيانات النطاق للخزائن
   static Map<String, dynamic> _treasuryMeta(String company) {
     final c = TreasuryTransferService().stagedCheckpoint(company);
@@ -527,6 +536,16 @@ class StagedInbox {
     } catch (e) {
       lastTreasuryOutcome = 'error: $e';
     }
+  }
+
+  // يدمج دفعات الإشعارات
+  static Future<void> mergeNotifications(String companyCode) {
+    final running = _nfInFlight;
+    if (running != null) return running;
+    final f = _mergeNotificationsOnce(companyCode)
+        .whenComplete(() => _nfInFlight = null);
+    _nfInFlight = f;
+    return f;
   }
 
   // يدمج دفعات الترميز
@@ -722,6 +741,56 @@ class StagedInbox {
     } catch (_) {
       return _Verdict.unreachable;
     }
+  }
+
+  // ينفذ دمج الإشعارات مرة واحدة
+  static Future<void> _mergeNotificationsOnce(String companyCode) async {
+    try {
+      NotificationsService.onCheckpointChanged ??= (company) {
+        unawaited(publishAfterSync(company));
+      };
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+      final key = currentScopeKey(user.uid, companyCode);
+      final raw = jsonDecode(await jsStagedReadNotifications(key)) as List;
+      if (raw.isEmpty) {
+        lastNotificationsOutcome = 'nothing staged';
+        return;
+      }
+      final service = NotificationsService.instance;
+      final all = raw.whereType<Map>().toList();
+      final ids = all.map((b) => b['id']?.toString() ?? '').toList();
+      // الدفعات جُلبت بصلاحيات الخادم وقت الجلب؛ التحقق من صلاحيات الحساب الحالية
+      // تم قبل الدمج (verifyCurrentEffectiveProfile)، وكل عنصر يمر على فلتر الفرع والقسم.
+      var applied = 0, dropped = 0;
+      all.sort((x, y) => ((x['fromCursor'] as num?) ?? 0)
+          .compareTo((y['fromCursor'] as num?) ?? 0));
+      for (final b in all) {
+        if (b['scopeKey'] != key) {
+          dropped++;
+          continue;
+        }
+        final n = await service.applyStagedBatch(companyCode,
+            (b['response'] as Map), (b['fromCursor'] as num).toInt());
+        if (n >= 0) {
+          applied++;
+        } else {
+          dropped++;
+        }
+      }
+      await jsStagedRemoveNotifications(key, jsonEncode(ids));
+      lastNotificationsOutcome = 'applied $applied, dropped $dropped';
+      debugPrint('📥 staged notifications: $lastNotificationsOutcome');
+    } catch (e) {
+      lastNotificationsOutcome = 'error: $e';
+    }
+  }
+
+  // يمسح دفعات الإشعارات
+  static Future<void> clearNotifications(String uid, String company) async {
+    try {
+      await jsStagedClearNotifications(uid, company);
+    } catch (_) {}
   }
 
   // يمسح دفعات الترميز
@@ -1236,6 +1305,7 @@ class StagedInbox {
       if (cursor != null) 'appCursor': cursor.toIso8601String(),
       ..._treasuryMeta(company),
       ...await _codingMeta(company),
+      ..._notificationsMeta(company),
       ...await _employeesMeta(company),
       ...await _supplierMeta(company),
       ...await _settlementMeta(company),

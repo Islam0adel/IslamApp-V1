@@ -489,6 +489,12 @@ async def prepare_and_persist_event(
         or ""
     )
     body = _summary(payload)
+    # بيانات العنصر المستهدف تسافر مع الـ push (نصوص فقط حسب FCM) ليفتح التطبيق العنصر نفسه عند الضغط
+    push_target_fields = {
+        "entity_id": entity_id[:200],
+        "branch_code": branch_code[:60],
+        "date": str(payload.get("date", "") or "")[:20],
+    }
     title = f"{_ACTION_NAMES[action]} في {section_title}"
     now = datetime.utcnow()
 
@@ -559,6 +565,7 @@ async def prepare_and_persist_event(
                                     "action": action,
                                     "event_id": event_id,
                                     "quiet": "1",
+                                    **push_target_fields,
                                 },
                             })
                         continue
@@ -596,6 +603,7 @@ async def prepare_and_persist_event(
                                 "section": section,
                                 "action": action,
                                 "event_id": event_id,
+                                **push_target_fields,
                             },
                         })
 
