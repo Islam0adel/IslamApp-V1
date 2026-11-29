@@ -353,6 +353,18 @@
   </script>
 
 
+  <script>
+    (function () {
+      var EDGE = 24;
+      document.addEventListener('touchstart', function (e) {
+        var t = e.touches && e.touches[0];
+        if (!t) return;
+        if (t.clientX <= EDGE || t.clientX >= window.innerWidth - EDGE) {
+          e.preventDefault();
+        }
+      }, { passive: false, capture: true });
+    })();
+  </script>
   <!-- تحميل سكربت Flutter الرئيسي -->
   <script src="flutter_bootstrap.js" async></script>
 
