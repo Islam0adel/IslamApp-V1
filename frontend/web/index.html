@@ -44,7 +44,10 @@
     html, body {
       overflow: hidden;
       -webkit-tap-highlight-color: transparent;
-      background: #0a0e27;
+      background-color: #020617;
+      background-image: linear-gradient(135deg, #020617 0%, #2f36be 50%, #020617 100%);
+      background-repeat: no-repeat;
+      background-size: 100% 100lvh;
     }
 
     /* تثبيت ارتفاع الصفحة على كامل الشاشة حتى تمتد الواجهة خلف شريط Safari السفلي */
@@ -55,6 +58,7 @@
       height: 100%;
       height: -webkit-fill-available;
       height: 100dvh;
+      min-height: 100lvh;
     }
 
     .loading-container {
@@ -63,7 +67,7 @@
       align-items: center;
       position: fixed;
       top: 0; left: 0;
-      width: 100vw; height: 100vh;
+      right: 0; bottom: 0;
       background: linear-gradient(135deg, #0a0e27 0%, #020617 50%, #0f172a 100%);
       z-index: 99999;
       overflow: hidden;
@@ -349,6 +353,18 @@
   </script>
 
 
+  <script>
+    (function () {
+      var EDGE = 24;
+      document.addEventListener('touchstart', function (e) {
+        var t = e.touches && e.touches[0];
+        if (!t) return;
+        if (t.clientX <= EDGE || t.clientX >= window.innerWidth - EDGE) {
+          e.preventDefault();
+        }
+      }, { passive: false, capture: true });
+    })();
+  </script>
   <!-- تحميل سكربت Flutter الرئيسي -->
   <script src="flutter_bootstrap.js" async></script>
 
