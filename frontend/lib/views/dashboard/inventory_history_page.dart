@@ -12,6 +12,7 @@ import '../../models/inventory_model.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/permissions_service.dart';
 import '../../services/export_service.dart';
+import '../../services/notification_focus.dart';
 import 'inventory_page.dart';
 
 // صفحة سجل الجرد
@@ -19,12 +20,15 @@ class InventoryHistoryPage extends StatefulWidget {
   final String companyCode;
   final String? selectedBranchCode;
   final String? branchName;
+  // العنصر المطلوب إظهاره والوميض عليه عند الفتح من إشعار (اختياري)
+  final NotificationFocus? focus;
 
   const InventoryHistoryPage({
     super.key,
     required this.companyCode,
     this.selectedBranchCode,
     this.branchName,
+    this.focus,
   });
 
   // ينشئ كائن الحالة المرتبط بهذا العنصر
@@ -35,6 +39,9 @@ class InventoryHistoryPage extends StatefulWidget {
 // حالة الويدجت InventoryHistoryPage: تدير بيانات الشاشة وتفاعلاتها
 class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
   final InventoryService _inventoryService = InventoryService();
+
+  // التحكم في الانتقال إلى عنصر الإشعار والوميض عليه
+  late final FocusController _focusCtl = FocusController(widget.focus);
 
   List<InventoryModel> _inventories = [];
   List<Map<String, String>> _stores = [];
@@ -68,6 +75,11 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.focus != null) {
+      // توسيع الفلاتر: إلغاء فلتر التاريخ والمخزن ليظهر عنصر الإشعار
+      _filterDate = null;
+      _filterStoreCode = null;
+    }
     _inventoryBoxListener = _onInventoryBoxChanged;
     CachePartitions.box('inventory_box')
         .listenable()
@@ -78,6 +90,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _focusCtl.dispose();
     if (_inventoryBoxListener != null) {
       CachePartitions.box('inventory_box')
           .listenable()
@@ -836,6 +849,12 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
 
   // يبني عرض القائمة
   Widget _buildListView() {
+    if (_focusCtl.active) {
+      _focusCtl.maybeRun(
+          _inventories.indexWhere((i) =>
+              _focusCtl.isTarget({'doc_id': i.docId, 'serial': i.serial})),
+          estimatedRowHeight: 140);
+    }
     final isMobile = MediaQuery.of(context).size.width < 600;
     final displayBranchName =
         widget.branchName ?? _getBranchName(widget.selectedBranchCode);
@@ -963,11 +982,23 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                   ),
                 )
               : ListView.builder(
+                  controller: widget.focus == null ? null : _focusCtl.scroll,
                   itemCount: _inventories.length,
-                  itemBuilder: (c, i) => _buildInventoryCard(
-                    _inventories[i],
-                    isMobile,
-                  ),
+                  itemBuilder: (c, i) {
+                    final card = _buildInventoryCard(_inventories[i], isMobile);
+                    if (widget.focus != null &&
+                        _focusCtl.isTarget({
+                          'doc_id': _inventories[i].docId,
+                          'serial': _inventories[i].serial
+                        })) {
+                      return KeyedSubtree(
+                        key: _focusCtl.key,
+                        child: FlashHighlight(
+                            trigger: _focusCtl.flash, child: card),
+                      );
+                    }
+                    return card;
+                  },
                 ),
         ),
       ],

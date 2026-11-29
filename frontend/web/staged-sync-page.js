@@ -31,7 +31,7 @@ window.stagedSync = (function () {
   // يمسح الدفعات القديمة ويُبقي المطلوب فقط
   async function purge(db, keep) {
     const keys = await rq(db, "batches", "readonly", (s) => s.getAllKeys());
-    const drop = (keys || []).filter((k) => !keep || !(String(k).startsWith(keep + "|") || String(k).startsWith("tt:" + keep + "|") || String(k).startsWith("cd:" + keep + "|") || String(k).startsWith("em:" + keep + "|") || String(k).startsWith("sp:" + keep + "|") || String(k).startsWith("sl:" + keep + "|") || String(k).startsWith("iv:" + keep + "|") || String(k).startsWith("c1:" + keep + "|") || String(k).startsWith("c2:" + keep + "|") || String(k).startsWith("c3:" + keep + "|") || String(k).startsWith("c4:" + keep + "|") || String(k).startsWith("c5:" + keep + "|") || String(k).startsWith("c6:" + keep + "|") || String(k).startsWith("c7:" + keep + "|") || String(k).startsWith("c8:" + keep + "|")));
+    const drop = (keys || []).filter((k) => !keep || !(String(k).startsWith(keep + "|") || String(k).startsWith("tt:" + keep + "|") || String(k).startsWith("cd:" + keep + "|") || String(k).startsWith("em:" + keep + "|") || String(k).startsWith("sp:" + keep + "|") || String(k).startsWith("sl:" + keep + "|") || String(k).startsWith("iv:" + keep + "|") || String(k).startsWith("c1:" + keep + "|") || String(k).startsWith("c2:" + keep + "|") || String(k).startsWith("c3:" + keep + "|") || String(k).startsWith("c4:" + keep + "|") || String(k).startsWith("c5:" + keep + "|") || String(k).startsWith("c6:" + keep + "|") || String(k).startsWith("c7:" + keep + "|") || String(k).startsWith("c8:" + keep + "|") || String(k).startsWith("nf:" + keep + "|")));
     if (drop.length) await rq(db, "batches", "readwrite", (s) => { drop.forEach((k) => s.delete(k)); return null; });
   }
 
@@ -55,7 +55,7 @@ window.stagedSync = (function () {
       if (!pre) return -1;
       try {
         const all = await pre;
-        return all.filter((e) => e[0].startsWith(scopeKey + "|") || e[0].startsWith("tt:" + scopeKey + "|") || e[0].startsWith("cd:" + scopeKey + "|") || e[0].startsWith("em:" + scopeKey + "|") || e[0].startsWith("sp:" + scopeKey + "|") || e[0].startsWith("sl:" + scopeKey + "|") || e[0].startsWith("iv:" + scopeKey + "|") || e[0].startsWith("c1:" + scopeKey + "|") || e[0].startsWith("c2:" + scopeKey + "|") || e[0].startsWith("c3:" + scopeKey + "|") || e[0].startsWith("c4:" + scopeKey + "|") || e[0].startsWith("c5:" + scopeKey + "|") || e[0].startsWith("c6:" + scopeKey + "|") || e[0].startsWith("c7:" + scopeKey + "|") || e[0].startsWith("c8:" + scopeKey + "|")).length;
+        return all.filter((e) => e[0].startsWith(scopeKey + "|") || e[0].startsWith("tt:" + scopeKey + "|") || e[0].startsWith("cd:" + scopeKey + "|") || e[0].startsWith("em:" + scopeKey + "|") || e[0].startsWith("sp:" + scopeKey + "|") || e[0].startsWith("sl:" + scopeKey + "|") || e[0].startsWith("iv:" + scopeKey + "|") || e[0].startsWith("c1:" + scopeKey + "|") || e[0].startsWith("c2:" + scopeKey + "|") || e[0].startsWith("c3:" + scopeKey + "|") || e[0].startsWith("c4:" + scopeKey + "|") || e[0].startsWith("c5:" + scopeKey + "|") || e[0].startsWith("c6:" + scopeKey + "|") || e[0].startsWith("c7:" + scopeKey + "|") || e[0].startsWith("c8:" + scopeKey + "|") || e[0].startsWith("nf:" + scopeKey + "|")).length;
       } catch (e) { return -1; }
     },
     // metaJson: {scopeKey, baseUrl, company, token, tokenExp(ms), appCursor(ISO)}
@@ -174,6 +174,36 @@ window.stagedSync = (function () {
       const db = await open();
       const ids = JSON.parse(idsJson);
       await rq(db, "batches", "readwrite", (s) => { ids.forEach((i) => s.delete("cd:" + scopeKey + "|" + i)); return null; });
+      return true;
+    },
+    // دفعات الإشعارات (بادئة "nf:") منفصلة عن بقية الأقسام
+    // يمسح دفعات الإشعارات للمستخدم والشركة
+    async clearNotifications(uid, company) {
+      pre = null;
+      const db = await open();
+      const sc = await rq(db, "meta", "readonly", (s) => s.get("scope"));
+      if (sc && (sc.uid !== uid || sc.company !== company)) return false;
+      const keys = (await rq(db, "batches", "readonly", (s) => s.getAllKeys())) || [];
+      const drop = keys.filter((k) => String(k).startsWith("nf:"));
+      if (drop.length) await rq(db, "batches", "readwrite", (s) => { drop.forEach((k) => s.delete(k)); return null; });
+      return true;
+    },
+    // يقرأ دفعات الإشعارات للنطاق
+    async readNotifications(scopeKey) {
+      pre = null;
+      const db = await open();
+      const keys = (await rq(db, "batches", "readonly", (s) => s.getAllKeys())) || [];
+      const out = [];
+      for (const k of keys.filter((k) => String(k).startsWith("nf:" + scopeKey + "|")).sort())
+        out.push(await rq(db, "batches", "readonly", (s) => s.get(k)));
+      return JSON.stringify(out);
+    },
+    // يزيل دفعات إشعارات معينة بعد دمجها
+    async removeNotifications(scopeKey, idsJson) {
+      pre = null;
+      const db = await open();
+      const ids = JSON.parse(idsJson);
+      await rq(db, "batches", "readwrite", (s) => { ids.forEach((i) => s.delete("nf:" + scopeKey + "|" + i)); return null; });
       return true;
     },
     // Drops only the employee batches (employees read right, HR or salary right was lost).

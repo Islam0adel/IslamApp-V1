@@ -11,6 +11,7 @@ import '../../models/supplier_transaction_model.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/permissions_service.dart';
 import '../../services/export_service.dart';
+import '../../services/notification_focus.dart';
 import 'supplier_page.dart';
 
 // ============================================================
@@ -23,11 +24,15 @@ class SupplierHistoryPage extends StatefulWidget {
   final String? selectedBranchCode;
   final String? userName;
 
+  // العنصر المطلوب إظهاره والوميض عليه عند الفتح من إشعار (اختياري)
+  final NotificationFocus? focus;
+
   const SupplierHistoryPage({
     super.key,
     required this.companyCode,
     this.selectedBranchCode,
     this.userName,
+    this.focus,
   });
 
   // ينشئ كائن الحالة المرتبط بهذا العنصر
@@ -38,6 +43,31 @@ class SupplierHistoryPage extends StatefulWidget {
 // حالة الويدجت SupplierHistoryPage: تدير بيانات الشاشة وتفاعلاتها
 class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
   final SupplierService _supplierService = SupplierService();
+
+  // التحكم في الانتقال إلى عنصر الإشعار والوميض عليه
+  late final FocusController _focusCtl = FocusController(widget.focus);
+
+  // يوسّع نطاق التاريخ ليشمل عنصر الإشعار
+  void _widenForFocus() {
+    final f = widget.focus;
+    if (f == null) return;
+    final rec =
+        NotificationFocus.findRecord(f.section, f.entityId, widget.companyCode);
+    final d = DateTime.tryParse((rec?['date'] ?? f.date).toString());
+    if (d == null) return;
+    final day = DateTime(d.year, d.month, d.day);
+    if (day.isBefore(DateTime(_fromDate.year, _fromDate.month, _fromDate.day))) {
+      _fromDate = day;
+    }
+    if (day.isAfter(DateTime(_toDate.year, _toDate.month, _toDate.day))) {
+      _toDate = day;
+    }
+  }
+
+  // هل هذا الأذن هو هدف الإشعار؟
+  bool _isFocusTarget(SupplierTransactionModel t) =>
+      widget.focus != null &&
+      _focusCtl.isTarget({'doc_id': t.docId, 'serial': t.serial});
 
   // البيانات
   List<SupplierTransactionModel> _transactions = [];
@@ -77,6 +107,7 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
     super.initState();
     _selectedSupplierCode = 'all';
     _filterStore = 'all';
+    _widenForFocus();
     _initialize();
   }
 
@@ -1206,7 +1237,13 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
   Widget _buildListView() {
     final bool isMobile = MediaQuery.of(context).size.width < 600;
 
+    if (_focusCtl.active) {
+      _focusCtl.maybeRun(_transactions.indexWhere(_isFocusTarget),
+          estimatedRowHeight: 150);
+    }
+
     return CustomScrollView(
+      controller: widget.focus == null ? null : _focusCtl.scroll,
       slivers: [
         // الفلاتر
         SliverToBoxAdapter(
@@ -1320,7 +1357,14 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
                   ),
                 );
               }
-              return _buildTransactionCard(_transactions[index]);
+              final card = _buildTransactionCard(_transactions[index]);
+              if (_isFocusTarget(_transactions[index])) {
+                return KeyedSubtree(
+                  key: _focusCtl.key,
+                  child: FlashHighlight(trigger: _focusCtl.flash, child: card),
+                );
+              }
+              return card;
             },
             childCount: _transactions.isEmpty ? 1 : _transactions.length,
           ),
@@ -2314,6 +2358,7 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _focusCtl.dispose();
     super.dispose();
   }
 }

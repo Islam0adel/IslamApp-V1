@@ -92,6 +92,24 @@ Future<void> jsStagedRemoveTreasury(String scopeKey, String idsJson) async {
   }
 }
 
+// يمسح دفعات الإشعارات (بديل)
+Future<void> jsStagedClearNotifications(String uid, String company) async {
+  final sc = StubStagedStore.scope;
+  if (sc != null && (sc['uid'] != uid || sc['company'] != company)) return;
+  StubStagedStore.batches.removeWhere((k, _) => k.startsWith('nf:'));
+}
+
+// يقرأ دفعات الإشعارات (بديل)
+Future<String> jsStagedReadNotifications(String scopeKey) async =>
+    _read('nf:$scopeKey|');
+
+// يزيل دفعات الإشعارات المحددة (بديل)
+Future<void> jsStagedRemoveNotifications(String scopeKey, String idsJson) async {
+  for (final i in jsonDecode(idsJson) as List) {
+    StubStagedStore.batches.remove('nf:$scopeKey|$i');
+  }
+}
+
 // يمسح دفعات الترميز (بديل)
 Future<void> jsStagedClearCoding(String uid, String company) async {
   final sc = StubStagedStore.scope;

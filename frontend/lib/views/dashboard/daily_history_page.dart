@@ -13,6 +13,7 @@ import 'package:universal_html/html.dart' as html;
 import 'package:excel/excel.dart' as excel_lib;
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../services/permissions_service.dart'; // ✅ استيراد خدمة الصلاحيات
+import '../../services/notification_focus.dart';
 import '../../services/export_service.dart';
 // import '../../core/constants.dart'; // ✅ استيراد الثوابت لـ LAST_SYNC_DAILY
 
@@ -22,12 +23,15 @@ class DailyHistoryPage extends StatefulWidget {
   final String? userName;
   final String?
       selectedBranchCode; // 🌟 التعديل هنا: استقبال الكود بدلاً من الاسم
+  // العنصر المطلوب إظهاره والوميض عليه عند الفتح من إشعار (اختياري)
+  final NotificationFocus? focus;
 
   const DailyHistoryPage({
     super.key,
     required this.companyCode,
     this.userName,
     this.selectedBranchCode,
+    this.focus,
   });
 
   // ينشئ كائن الحالة المرتبط بهذا العنصر
@@ -56,10 +60,14 @@ class _DailyHistoryPageState extends State<DailyHistoryPage> {
   VoidCallback? _boxListener;
   bool _isUpdating = false; // ✅ متغير علم لمنع التحديث المتكرر
 
+  // التحكم في الانتقال إلى عنصر الإشعار والوميض عليه
+  late final FocusController _focusCtl = FocusController(widget.focus);
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
     super.initState();
+    _widenForFocus();
     // ✅ إضافة مستمع لتغييرات الصندوق لإعادة تحميل البيانات تلقائياً
     // عند تغيير Hive (بسبب WebSocket أو المزامنة الخلفية)، يتم تحديث الصفحة فوراً
     _boxListener = () {
@@ -73,9 +81,28 @@ class _DailyHistoryPageState extends State<DailyHistoryPage> {
     _initialize();
   }
 
+  // يوسّع نطاق التاريخ والتصنيفات ليشمل عنصر الإشعار
+  void _widenForFocus() {
+    final f = widget.focus;
+    if (f == null) return;
+    final rec =
+        NotificationFocus.findRecord(f.section, f.entityId, widget.companyCode);
+    final d = DateTime.tryParse((rec?['date'] ?? f.date).toString());
+    if (d == null) return;
+    final day = DateTime(d.year, d.month, d.day);
+    if (day.isBefore(DateTime(_fromDate.year, _fromDate.month, _fromDate.day))) {
+      _fromDate = day;
+    }
+    if (day.isAfter(DateTime(_toDate.year, _toDate.month, _toDate.day))) {
+      _toDate = day;
+    }
+    _selectedCategories = {};
+  }
+
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _focusCtl.dispose();
     if (_boxListener != null) {
       CachePartitions.box('daily_transactions_box')
           .listenable()
@@ -609,6 +636,10 @@ class _DailyHistoryPageState extends State<DailyHistoryPage> {
 
           // 2. تطبيق الفلتر والترتيب (أبجدي حسب التصنيف)
           displayList = _applyFiltersAndSort(displayList);
+          if (_focusCtl.active) {
+            _focusCtl.maybeRun(displayList.indexWhere(_focusCtl.isTarget),
+                estimatedRowHeight: 56);
+          }
 
           return Scaffold(
             extendBodyBehindAppBar: true,
@@ -774,11 +805,28 @@ class _DailyHistoryPageState extends State<DailyHistoryPage> {
                                       ),
                                     )
                                   : ListView.builder(
+                                      controller: widget.focus == null
+                                          ? null
+                                          : _focusCtl.scroll,
                                       padding: const EdgeInsets.only(
                                           bottom: 20, left: 5, right: 5),
                                       itemCount: displayList.length,
-                                      itemBuilder: (context, index) =>
-                                          _buildDataRow(displayList[index]),
+                                      itemBuilder: (context, index) {
+                                        final row =
+                                            _buildDataRow(displayList[index]);
+                                        if (widget.focus != null &&
+                                            _focusCtl
+                                                .isTarget(displayList[index])) {
+                                          return KeyedSubtree(
+                                            key: _focusCtl.key,
+                                            child: FlashHighlight(
+                                                trigger: _focusCtl.flash,
+                                                radius: 6,
+                                                child: row),
+                                          );
+                                        }
+                                        return row;
+                                      },
                                     ),
                         ),
                         // ✅ عرض إجمالي المبلغ (يظهر فقط عند وجود فلتر تصنيفات)

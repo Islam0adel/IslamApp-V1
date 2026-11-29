@@ -11,6 +11,7 @@ import '../../services/supplier_service.dart';
 import '../../services/supplier_settlement_service.dart';
 import '../../services/permissions_service.dart';
 import '../../services/export_service.dart';
+import '../../services/notification_focus.dart';
 import '../../views/widgets/glass_card.dart';
 import 'supplier_settlement_page.dart';
 
@@ -19,10 +20,14 @@ class SupplierSettlementHistoryPage extends StatefulWidget {
   final String companyCode;
   final String? selectedBranchCode;
 
+  // العنصر المطلوب إظهاره والوميض عليه عند الفتح من إشعار (اختياري)
+  final NotificationFocus? focus;
+
   const SupplierSettlementHistoryPage({
     super.key,
     required this.companyCode,
     this.selectedBranchCode,
+    this.focus,
   });
 
   // ينشئ كائن الحالة المرتبط بهذا العنصر
@@ -37,6 +42,29 @@ class _SupplierSettlementHistoryPageState
   final SupplierService _supplierService = SupplierService();
   final SupplierSettlementService _settlementService =
       SupplierSettlementService();
+
+  // التحكم في الانتقال إلى عنصر الإشعار والوميض عليه
+  late final FocusController _focusCtl = FocusController(widget.focus);
+
+  // يوسّع نطاق التاريخ ويلغي فلتر المورد ليشمل عنصر الإشعار
+  void _widenForFocus() {
+    final f = widget.focus;
+    if (f == null) return;
+    final rec =
+        NotificationFocus.findRecord(f.section, f.entityId, widget.companyCode);
+    final d = DateTime.tryParse((rec?['date'] ?? f.date).toString());
+    if (d != null) {
+      final day = DateTime(d.year, d.month, d.day);
+      if (day.isBefore(
+          DateTime(_fromDate.year, _fromDate.month, _fromDate.day))) {
+        _fromDate = day;
+      }
+      if (day.isAfter(DateTime(_toDate.year, _toDate.month, _toDate.day))) {
+        _toDate = day;
+      }
+    }
+    _selectedSupplier = null;
+  }
 
   List<Map<String, dynamic>> _allSettlements = [];
   List<Map<String, dynamic>> _filteredSettlements = [];
@@ -58,7 +86,15 @@ class _SupplierSettlementHistoryPageState
   @override
   void initState() {
     super.initState();
+    _widenForFocus();
     _loadData();
+  }
+
+  // يحرّر الموارد المستخدمة عند إغلاق الشاشة
+  @override
+  void dispose() {
+    _focusCtl.dispose();
+    super.dispose();
   }
 
   // ============================================================
@@ -1055,6 +1091,10 @@ class _SupplierSettlementHistoryPageState
   // يبني واجهة العنصر ويعيد شجرة العناصر
   @override
   Widget build(BuildContext context) {
+    if (_focusCtl.active && !_isLoading) {
+      _focusCtl.maybeRun(_filteredSettlements.indexWhere(_focusCtl.isTarget),
+          estimatedRowHeight: 120);
+    }
     if (!PermissionsService().canShowSupplierSettlements) {
       return Scaffold(
         appBar: AppBar(
@@ -1128,6 +1168,7 @@ class _SupplierSettlementHistoryPageState
                   child: CircularProgressIndicator(
                       color: AppTheme.textMainFor(context)))
               : CustomScrollView(
+                  controller: widget.focus == null ? null : _focusCtl.scroll,
                   slivers: [
                     // الفلاتر
                     SliverToBoxAdapter(
@@ -1232,8 +1273,17 @@ class _SupplierSettlementHistoryPageState
                               ),
                             );
                           }
-                          return _buildSettlementCard(
+                          final card = _buildSettlementCard(
                               _filteredSettlements[index]);
+                          if (widget.focus != null &&
+                              _focusCtl.isTarget(_filteredSettlements[index])) {
+                            return KeyedSubtree(
+                              key: _focusCtl.key,
+                              child: FlashHighlight(
+                                  trigger: _focusCtl.flash, child: card),
+                            );
+                          }
+                          return card;
                         },
                         childCount: _filteredSettlements.isEmpty
                             ? 1

@@ -13,6 +13,12 @@ external JSPromise<JSString> _readTt(JSString scopeKey);
 external JSPromise<JSAny?> _removeTt(JSString scopeKey, JSString idsJson);
 @JS('stagedSync.clearTreasury')
 external JSPromise<JSAny?> _clearTt(JSString uid, JSString company);
+@JS('stagedSync.readNotifications')
+external JSPromise<JSString> _readNf(JSString scopeKey);
+@JS('stagedSync.removeNotifications')
+external JSPromise<JSAny?> _removeNf(JSString scopeKey, JSString idsJson);
+@JS('stagedSync.clearNotifications')
+external JSPromise<JSAny?> _clearNf(JSString uid, JSString company);
 @JS('stagedSync.readCoding')
 external JSPromise<JSString> _readCd(JSString scopeKey);
 @JS('stagedSync.removeCoding')
@@ -108,6 +114,20 @@ Future<void> jsStagedRemoveTreasury(String scopeKey, String idsJson) async {
 // يمسح دفعات الخزائن
 Future<void> jsStagedClearTreasury(String uid, String company) async {
   await _clearTt(uid.toJS, company.toJS).toDart;
+}
+
+// يقرأ دفعات الإشعارات
+Future<String> jsStagedReadNotifications(String scopeKey) async =>
+    (await _readNf(scopeKey.toJS).toDart).toDart;
+
+// يزيل دفعات الإشعارات المحددة
+Future<void> jsStagedRemoveNotifications(String scopeKey, String idsJson) async {
+  await _removeNf(scopeKey.toJS, idsJson.toJS).toDart;
+}
+
+// يمسح دفعات الإشعارات
+Future<void> jsStagedClearNotifications(String uid, String company) async {
+  await _clearNf(uid.toJS, company.toJS).toDart;
 }
 
 // يقرأ دفعات الترميز

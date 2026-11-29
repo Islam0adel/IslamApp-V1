@@ -126,6 +126,10 @@ messaging.onBackgroundMessage(async (payload) => {
       section: data.section || "",
       action: data.action || "",
       event_id: data.event_id || "",
+      // العنصر المستهدف: يُستخدم عند الضغط لفتح الصفحة وتحديد العنصر
+      entity_id: data.entity_id || "",
+      branch_code: data.branch_code || "",
+      date: data.date || "",
     },
   };
 
@@ -178,6 +182,9 @@ self.addEventListener("notificationclick", (event) => {
     action: notifData.action || "",
     type: notifData.type || "",
     event_id: notifData.event_id || "",
+    entity_id: notifData.entity_id || "",
+    branch_code: notifData.branch_code || "",
+    date: notifData.date || "",
   };
 
   event.waitUntil(
