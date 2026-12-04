@@ -1,5 +1,6 @@
 # backend/app/main.py
 import asyncio
+import os
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,7 +20,15 @@ from app.core.models import Company
 from sqlalchemy import select
 
 # تطبيق FastAPI الرئيسي وإعداد الـCORS
-app = FastAPI(title="IslamApp V1.0 API")
+# مفتاح إغلاق توثيق الـAPI في الإنتاج فقط. محليًا (بدون المتغيّر) يظل /docs مفتوحًا كما هو.
+_DISABLE_API_DOCS = os.getenv("DISABLE_API_DOCS", "").strip().lower() in {"1", "true", "yes", "on"}
+
+app = FastAPI(
+    title="IslamApp V1.0 API",
+    docs_url=None if _DISABLE_API_DOCS else "/docs",
+    redoc_url=None if _DISABLE_API_DOCS else "/redoc",
+    openapi_url=None if _DISABLE_API_DOCS else "/openapi.json",
+)
 app.middleware("http")(authenticate_http_request)
 
 # ========== إعدادات CORS ==========

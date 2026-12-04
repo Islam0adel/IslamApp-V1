@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import true, select, desc
+from sqlalchemy import true, select, desc, func
 
 from app.core.auth_middleware import allowed_branches_for_profile
 from app.core.database import get_db
@@ -11,6 +11,7 @@ from app.core.auth_middleware import allowed_branches_for_profile
 from app.core.models import SupplierRecord
 from app.core.schemas import SupplierTransactionModel
 from app.core.sync import manager
+from app.core.save_locks import lock_save
 
 from typing import Optional
 import datetime
@@ -136,6 +137,10 @@ async def save_supplier_transaction(
 ):
     _profile = _require_any(request, ["اضافة", "تعديل"])
     _check_branch(_profile, data.branch_code)
+
+    # قفل تسلسل الحفظ لكل شركة+فرع: يمنع تخصيص نفس الرقم التسلسلي لعمليتين
+    # متزامنتين (خصوصًا عمليات مرفوعة من طوابير أوفلاين على أجهزة مختلفة)
+    await lock_save(db, ("sequence", "purchase", data.company_code, data.branch_code))
 
     try:
         # ------------------------------------------------------
@@ -399,11 +404,23 @@ async def save_supplier_transaction(
 
         else:
 
+            # السيرفر يخصص الرقم التسلسلي عندما يرسل العميل 0 (سجل جديد):
+            # أعلى رقم لنفس الشركة+الفرع + 1، بما في ذلك المحذوف حتى لا يُعاد استخدام رقم
+            assigned_serial = data.serial
+            if assigned_serial <= 0:
+                last = await db.scalar(
+                    select(func.max(SupplierRecord.serial)).where(
+                        SupplierRecord.company_code == data.company_code,
+                        SupplierRecord.branch_code == data.branch_code,
+                    )
+                )
+                assigned_serial = int(last or 0) + 1
+
             new_record = SupplierRecord(
                 company_code=data.company_code,
                 branch_code=data.branch_code,
                 store_code=data.store_code,
-                serial=data.serial,
+                serial=assigned_serial,
                 date=data.date,
                 supplier_name=data.supplier_name,
                 payment_method=data.payment_method,
@@ -474,6 +491,7 @@ async def save_supplier_transaction(
         return {
             "status": "success",
             "doc_id": str(record.id),
+            "serial": record.serial,
             "action": action,
         }
 
