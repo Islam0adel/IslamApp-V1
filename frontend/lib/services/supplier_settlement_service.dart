@@ -136,6 +136,7 @@ class SupplierSettlementService {
   Future<Map<String, dynamic>> saveSettlement(
     SupplierSettlementModel model,
   ) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
         // --------------------------------------------------------
@@ -326,6 +327,7 @@ class SupplierSettlementService {
     String companyCode,
     String docId,
   ) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
         String? linkedDailyId;
@@ -940,6 +942,10 @@ class SupplierSettlementService {
 
   /// يسقط تسوية مرفوضة بقرار المستخدم: من الطابور وإخفاء محلي فوري.
   /// لم يصل الخادم شيء (رفض) فلا قيد يومية مرتبط يحتاج عكسًا.
+  /// يعيد محاولة عملية مرفوضة كما هي (بدون تعديل)
+  Future<void> retryRejectedSettlement(String docId) =>
+      OfflineWriteQueue.instance.retryRejected(_settlementAdapter, docId);
+
   Future<void> discardRejectedSettlement(String docId) async {
     await OfflineWriteQueue.instance.discard(_settlementAdapter, docId);
     await CachePartitions.run(() async {

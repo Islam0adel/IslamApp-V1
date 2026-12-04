@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../../../services/permissions_service.dart';
 import '../../../services/stock_balance_service.dart';
 import '../../../services/transfers_service.dart';
+import '../../../services/commercial_service.dart';
 import '../commercial/commercial_shared.dart';
 
 // صفحة تحويل مخزني
@@ -239,11 +240,21 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
     );
   }
 
+  // رقم الإذن المعروض فوق: على مستوى الشركة (نفس ترقيم السيرفر)، عرض فقط
+  int? _serialMemo;
+  String _serialLabel() {
+    if (widget.editItem != null) return 'إذن رقم: ${widget.editItem!['serial']}';
+    _serialMemo ??=
+        CommercialService().nextSerialPreview('transfers', widget.companyCode, null);
+    return 'إذن رقم: $_serialMemo';
+  }
+
   // يبني واجهة العنصر ويعيد شجرة العناصر
   @override
   Widget build(BuildContext context) {
     return CommercialPageFrame(
         companyCode: widget.companyCode,
+        serialLabel: _serialLabel(),
         refreshSection: 'transfers',
         title: widget.editItem == null ? 'تحويل مخزني' : 'تعديل تحويل مخزني',
       child: ListView(

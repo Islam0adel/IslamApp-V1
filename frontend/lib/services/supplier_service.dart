@@ -158,6 +158,7 @@ class SupplierService {
   Future<Map<String, dynamic>> saveSupplierTransaction(
     SupplierTransactionModel model,
   ) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
         // --------------------------------------------------------
@@ -863,6 +864,7 @@ class SupplierService {
     String companyCode,
     String docId,
   ) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
         // حذف متفائل: يظهر محذوفًا فورًا + يدخل الطابور (الحذف يكسب)
@@ -1560,6 +1562,10 @@ class SupplierService {
 
   /// يسقط عملية شراء مرفوضة بقرار المستخدم: تُسقط من الطابور وتُخفى محليًا
   /// (لا تُرفع أبدًا بعدها، ولا تبقى ظاهرة كأنها محفوظة).
+  /// يعيد محاولة عملية مرفوضة كما هي (بدون تعديل) — بتراجع الصلاحية أولًا.
+  Future<void> retryRejectedPurchase(String key) =>
+      OfflineWriteQueue.instance.retryRejected(_purchasesAdapter, key);
+
   Future<void> discardRejectedPurchase(
       String companyCode, String docId) async {
     await OfflineWriteQueue.instance.discard(_purchasesAdapter, docId);

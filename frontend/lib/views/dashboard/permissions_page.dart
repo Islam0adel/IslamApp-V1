@@ -10,6 +10,7 @@ import '../../services/permission_hierarchy.dart';
 import '../../services/permission_editor_snapshot.dart';
 import '../../services/read_authorization_snapshot.dart';
 import '../../services/offline_write_queue.dart';
+import '../../services/permissions_service.dart';
 import '../../services/websocket_sync_service.dart';
 import 'dart:async'; // ← NEW: للـ StreamSubscription
 import 'package:flutter/material.dart';
@@ -17,7 +18,6 @@ import '../../views/widgets/glass_card.dart';
 import '../../core/theme.dart';
 import '../../services/api_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../../services/permissions_service.dart';
 import '../../services/presence_service.dart'; // ← NEW
 
 // صفحة إدارة الصلاحيات
@@ -971,6 +971,68 @@ class _PermissionsPageState extends State<PermissionsPage> {
             : null);
   }
 
+  // تحذير مكتوب تحت تبويب "صلاحيات عامة" عن صلاحية العمل أوفلاين
+  Widget _offlinePermissionWarning() {
+    final danger = AppTheme.dangerFor(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: danger.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: danger.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.warning_amber_rounded, color: danger, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'تحذير: "العمل أوفلاين" تسمح للمستخدم بفتح البرنامج وتسجيل عمليات '
+              '(بما فيها الخزينة والرواتب) على الجهاز بدون إنترنت، وتُرفع للخادم '
+              'لما الاتصال يرجع. البيانات المسجلة تفضل على الجهاز، ولو الصلاحية '
+              'اتشالت من السيرفر العمليات اللي في الطابور هتُرفض وتظهر في شاشة '
+              'العمليات المرفوضة. امنحها لمن تحتاجها فقط.',
+              style: TextStyle(
+                color: AppTheme.textMainFor(context),
+                fontSize: 13,
+                height: 1.6,
+                fontFamily: 'Cairo',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // تأكيد قبل منح صلاحية العمل أوفلاين
+  Future<bool?> _confirmOfflinePermission() {
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('منح صلاحية العمل أوفلاين؟'),
+        content: const Text(
+          'المستخدم هيقدر يفتح البرنامج ويسجّل عمليات بدون إنترنت، والعمليات '
+          'بتترفع لما الاتصال يرجع. البيانات بتفضل على الجهاز، وأي عملية '
+          'يرفضها الخادم بعد كده بتظهر في شاشة العمليات المرفوضة.',
+          style: TextStyle(fontSize: 14, height: 1.6),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('منح الصلاحية'),
+          ),
+        ],
+      ),
+    );
+  }
+
   // يبني تبويب الصلاحيات
   Widget buildPermissionsTab(String tabName) {
     var permissionsMap = userPermissions[tabName] ?? {};
@@ -984,6 +1046,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
         padding: const EdgeInsets.all(20),
         children: [
           _bulkActions(tabName, permissionsMap.keys),
+          _offlinePermissionWarning(),
           ...permissionsMap.entries.map((entry) {
             return Container(
               margin: const EdgeInsets.only(bottom: 12),
@@ -1009,7 +1072,14 @@ class _PermissionsPageState extends State<PermissionsPage> {
                   value: entry.value,
                   onChanged: !_canToggle(tabName, entry.key, !entry.value)
                       ? null
-                      : (newValue) {
+                      : (newValue) async {
+                          if (entry.key ==
+                                  PermissionsService.offlinePermissionKey &&
+                              newValue == true) {
+                            final ok = await _confirmOfflinePermission();
+                            if (ok != true) return;
+                          }
+                          if (!mounted) return;
                           setState(() {
                             userPermissions[tabName]![entry.key] = newValue;
                           });

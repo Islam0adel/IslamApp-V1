@@ -11,6 +11,7 @@ import '../../models/supplier_transaction_model.dart';
 import '../../services/coding_service.dart';
 import '../../services/hr_service.dart';
 import '../../services/inventory_service.dart';
+import '../../services/offline_write_queue.dart';
 import '../../services/supplier_service.dart';
 import '../../services/supplier_settlement_service.dart';
 import '../../services/treasury_transfer_service.dart';
@@ -183,6 +184,83 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
   void _reload() {
     final items = RejectedOperationsPage.collect(widget.companyCode);
     if (mounted) setState(() => _items = items);
+  }
+
+  // يعيد محاولة العملية المرفوضة كما هي بعد مراجعة السبب
+  Future<void> _retry(RejectedOperation item) async {
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إعادة محاولة رفع العملية؟'),
+        content: Text(
+            '${item.sectionLabel} · ${item.summary.take(3).join(' · ')}\n\n'
+            'سبب الرفض السابق: ${item.reason}\n\n'
+            'هترجع الطابور كما هي وتترفع تاني. لو السبب لسه موجود هترجع هنا '
+            'بنفس الرفض.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('إعادة المحاولة')),
+        ],
+      ),
+    );
+    if (agreed != true) return;
+    if (!mounted) return;
+    setState(() => _busy = true);
+    String? failure;
+    try {
+      // بوابة الصلاحية: إعادة المحاولة كتابة، فبتخضع لنفس شرط العمل أوفلاين
+      await requireOfflineWritePermission();
+      switch (item.section) {
+        case 'purchases':
+          await SupplierService().retryRejectedPurchase(item.key);
+          unawaited(SupplierService()
+              .syncPendingPurchases(widget.companyCode));
+          break;
+        case 'inventory':
+          await InventoryService().retryRejectedInventory(item.key);
+          unawaited(InventoryService()
+              .syncPendingInventory(widget.companyCode));
+          break;
+        case 'settlements':
+          await SupplierSettlementService()
+              .retryRejectedSettlement(item.key);
+          unawaited(SupplierSettlementService()
+              .syncPendingSettlements(widget.companyCode));
+          break;
+        case 'coding':
+          await CodingService().retryRejectedCoding(item.key);
+          unawaited(CodingService().syncPendingCoding(widget.companyCode));
+          break;
+        case 'vacations':
+          await HRService().retryRejectedVacation(item.key);
+          unawaited(HRService().syncPendingVacations(widget.companyCode));
+          break;
+        case 'employee_settings':
+          await HRService().retryRejectedEmployeeSettings(item.key);
+          unawaited(
+              HRService().syncPendingEmployeeSettings(widget.companyCode));
+          break;
+        case 'treasury':
+          await TreasuryTransferService().retryRejectedTransfer(item.key);
+          unawaited(TreasuryTransferService()
+              .syncPendingTransfers(widget.companyCode));
+          break;
+      }
+    } catch (e) {
+      failure = e.toString();
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    _reload();
+    if (failure != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(failure)),
+      );
+    }
   }
 
   // يسقط العملية المرفوضة بقرار المستخدم
@@ -368,6 +446,13 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
+                                    TextButton.icon(
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _retry(item),
+                                      icon: const Icon(Icons.refresh),
+                                      label: const Text('إعادة المحاولة'),
+                                    ),
                                     TextButton.icon(
                                       onPressed: _busy
                                           ? null

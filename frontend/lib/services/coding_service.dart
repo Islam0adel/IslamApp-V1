@@ -853,7 +853,9 @@ class CodingService {
     required String companyCode,
     required String category,
     required CodingModel model,
+    bool provisionalCode = false,
   }) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
         final Map<String, dynamic> bodyData = Map<String, dynamic>.from(
@@ -863,6 +865,10 @@ class CodingService {
         bodyData['company_code'] = companyCode;
 
         bodyData['category'] = category;
+
+        // الكود ده مولَّد تلقائيًا على الجهاز: السيرفر يتعامل مع التصادم
+        // (إعادة ترقيم للفئات الآمنة، رفض واضح للفروع/المخازن)
+        if (provisionalCode) bodyData['provisional_code'] = true;
 
         // --------------------------------------------------------
         // حفظ محلي فوري + رفع في الخلفية (نمط الحضور)
@@ -1020,6 +1026,7 @@ class CodingService {
     required String category,
     required String code,
   }) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
         final String localKey = "${companyCode}_$category";
@@ -1089,6 +1096,10 @@ class CodingService {
 
   /// يسقط تكويدًا مرفوضًا بقرار المستخدم: من الطابور وإخفاء الصف المحلي
   /// (المفتاح = company_category_code، وقراءة الحمولة تعطي الشركة والتصنيف).
+  /// يعيد محاولة عملية مرفوضة كما هي (بدون تعديل)
+  Future<void> retryRejectedCoding(String key) =>
+      OfflineWriteQueue.instance.retryRejected(_codingAdapter, key);
+
   Future<void> discardRejectedCoding(String key) async {
     final box = CachePartitions.isBoxOpen('coding_pending_box')
         ? CachePartitions.box('coding_pending_box')
@@ -1116,7 +1127,8 @@ class CodingService {
   }
 
   /// إجابة الخادم: يثبّت الكود الرسمي ويُزيل علم الانتظار
-  Future<void> _applySaveAck(String localKey, String code) async {
+  Future<void> _applySaveAck(String localKey, String code,
+      {String? finalCode}) async {
     return CachePartitions.run(() async {
       final raw = _codingBox.get(localKey);
       if (raw is! List) return;
@@ -1125,6 +1137,10 @@ class CodingService {
       for (final item in raw) {
         if (item is Map && item['code']?.toString() == code) {
           final m = Map<String, dynamic>.from(item);
+          // السيرفر أعاد ترقيم الكود: نستبدل المحلي بالنهائي
+          if (finalCode != null && finalCode != code) {
+            m['code'] = finalCode;
+          }
           m['sync_status'] = 'synced';
           list.add(m);
           changed = true;
@@ -1134,6 +1150,51 @@ class CodingService {
       }
       if (changed) {
         await _codingBox.put(localKey, list);
+      }
+    });
+  }
+
+  /// السيرفر أعاد ترقيم كود عميل اتضاف أوفلاين: نصلّح المراجع المعلقة بس.
+  /// المرفوع خلاص ما بيتلمسش، والمستخدمين التانيين مالهمش سجلات محلية هنا.
+  Future<void> rewritePendingCustomerCode(
+      String companyCode, String oldCode, String newCode) async {
+    return CachePartitions.run(() async {
+      // 1) عمليات المبيعات/المرتجعات/التحصيلات المعلقة في الطابور
+      final pending = CachePartitions.box('commercial_pending_box');
+      for (final key in pending.keys.toList()) {
+        final raw = pending.get(key);
+        if (raw is! Map || raw['data'] is! Map) continue;
+        final data = Map<String, dynamic>.from(raw['data'] as Map);
+        if (data['company_code']?.toString() != companyCode) continue;
+        if (data['customer_code']?.toString() != oldCode) continue;
+        data['customer_code'] = newCode;
+        await pending.put(key, {...Map<String, dynamic>.from(raw), 'data': data});
+      }
+      // 2) السجلات المحلية اللي لسه ما اترفعتش
+      for (final boxName in [
+        'sales_box',
+        'sales_returns_box',
+        'customer_payments_box',
+      ]) {
+        final box = CachePartitions.box(boxName);
+        for (final key in box.keys.toList()) {
+          final raw = box.get(key);
+          if (raw is! List) continue;
+          var changed = false;
+          final updated = <dynamic>[];
+          for (final row in raw) {
+            if (row is Map &&
+                row['company_code']?.toString() == companyCode &&
+                row['customer_code']?.toString() == oldCode &&
+                row['sync_status']?.toString() == 'pending') {
+              updated.add({...Map<String, dynamic>.from(row), 'customer_code': newCode});
+              changed = true;
+            } else {
+              updated.add(row);
+            }
+          }
+          if (changed) await box.put(key, updated);
+        }
       }
     });
   }
@@ -1185,7 +1246,21 @@ class CodingQueueAdapter extends QueueSectionAdapter {
         final company = data['company_code']?.toString() ?? '';
         final category = data['category']?.toString() ?? '';
         final code = data['code']?.toString() ?? '';
-        await _svc._applySaveAck('${company}_$category', code);
+        String? finalCode;
+        try {
+          final body = jsonDecode(r.body);
+          if (body is Map && body['code'] != null) {
+            finalCode = body['code'].toString();
+          }
+        } catch (_) {}
+        await _svc._applySaveAck('${company}_$category', code,
+            finalCode: finalCode);
+        if (finalCode != null &&
+            finalCode != code &&
+            category == 'customers') {
+          // كود العميل اتغيّر: نصلّح المراجع في العمليات المعلقة لنفس المستخدم
+          await _svc.rewritePendingCustomerCode(company, code, finalCode);
+        }
         return const QueueUploadResult.ok();
       }
       if (r.statusCode >= 500) {

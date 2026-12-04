@@ -37,6 +37,7 @@ import 'services/inventory_service.dart';
 import 'services/coding_service.dart';
 import 'services/supplier_settlement_service.dart';
 import 'services/commercial_service.dart';
+import 'services/queue_drain_order.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:universal_html/html.dart' as html;
 import 'services/company_service.dart';
@@ -494,7 +495,8 @@ Future<bool> _runDataSync(String companyCode) async {
             })()),
         modules.run(() => (() async {
               try {
-                await CommercialService().syncPending(companyCode);
+                // التكويد الأول: أي عميل/مخزن اتضاف أوفلاين يوصل قبل مستنداته
+                await drainCodingBeforeCommercial(companyCode: companyCode);
               } catch (error) {
                 succeeded = false;
                 print('Commercial pending failed: $error');
@@ -1118,7 +1120,7 @@ class _IslamAppState extends State<IslamApp> with WidgetsBindingObserver {
         }
         print("✅ WebSocket متصل؛ جاري syncPending فقط...");
         try {
-          await CommercialService().syncPending(companyCode);
+          await drainCodingBeforeCommercial(companyCode: companyCode);
           print("  ✅ Commercial pending synced (resume)");
         } catch (e) {
           print("  ⚠️ Commercial pending (resume): $e");

@@ -9,10 +9,10 @@ import 'package:firebase_core_platform_interface/firebase_core_platform_interfac
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:islam_app/services/cache_partitions.dart';
+import 'package:islam_app/services/permissions_service.dart';
 import 'package:islam_app/services/commercial_service.dart';
 import 'package:islam_app/services/company_service.dart';
 import 'package:islam_app/services/hr_service.dart';
-import 'package:islam_app/services/permissions_service.dart';
 import 'package:islam_app/services/revocation_service.dart';
 import 'package:islam_app/services/journal_save_intent.dart';
 import 'package:islam_app/services/journal_import_batch.dart';
@@ -46,6 +46,15 @@ void main() {
     dir.deleteSync(recursive: true);
   });
   setUp(() async {
+    // صلاحية العمل أوفلاين: الاختبارات دي عن عزل الكاش مش عن البوابة
+    PermissionsService().debugSetPermissionsForTest(
+      {
+        'صلاحيات عامة': {'العمل أوفلاين': true},
+      },
+      role: 'employee',
+      loaded: true,
+      companyPolicyActive: true,
+    );
     await enter('uid-A');
     for (final name in CachePartitions.boxes) {
       await CachePartitions.box(name).clear();

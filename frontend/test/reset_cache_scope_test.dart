@@ -12,7 +12,9 @@ import 'commercial_queue_regression_test.dart' as f;
 void main(){
   TestWidgetsFlutterBinding.ensureInitialized();
   FirebasePlatform.instance=f.FakeCore();FirebaseAuthPlatform.instance=f.FakeAuth();
-  const names=['daily_transactions_box','coding_box','inventory_box','supplier_box','supplier_settlement_box','hr_pending_box'];
+  const names=['daily_transactions_box','coding_box','inventory_box','supplier_box','supplier_settlement_box','hr_pending_box',
+    'purchases_pending_box','inventory_pending_box','supplier_settlement_pending_box','treasury_pending_box',
+    'coding_pending_box','vacations_pending_box','employees_pending_box','employee_settings_pending_box'];
   late Directory dir;
   setUpAll(()async{dir=Directory.systemTemp.createTempSync('reset_scope_');Hive.init(dir.path);for(final name in names){await Hive.openBox(name);}});
   setUp(()async{SharedPreferences.setMockInitialValues({});f.currentUid='uid-A';for(final name in names){await Hive.box(name).clear();}});

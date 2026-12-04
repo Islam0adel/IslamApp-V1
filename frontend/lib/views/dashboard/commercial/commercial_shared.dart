@@ -70,6 +70,9 @@ class CommercialPageFrame extends StatelessWidget {
   // اختياري: مفتاح آخر مزامنة لعرض علامة "آخر تحديث" تحت العنوان
   final String? lastSyncKey;
 
+  // اختياري: رقم الإذن يظهر تحت العنوان (زي صفحة اليومية)
+  final String? serialLabel;
+
   const CommercialPageFrame(
       {super.key,
       required this.title,
@@ -78,7 +81,8 @@ class CommercialPageFrame extends StatelessWidget {
       this.companyCode,
       this.refreshSection,
       this.onRefreshed,
-      this.lastSyncKey});
+      this.lastSyncKey,
+      this.serialLabel});
 
   // يبني واجهة العنصر ويعيد شجرة العناصر
   @override
@@ -93,6 +97,13 @@ class CommercialPageFrame extends StatelessWidget {
                           color: AppTheme.textMainFor(context),
                           fontFamily: 'Cairo',
                           fontWeight: FontWeight.bold)),
+                  if (serialLabel != null)
+                    Text(serialLabel!,
+                        style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 13,
+                            color: AppTheme.accentFor(context),
+                            fontWeight: FontWeight.bold)),
                   if (lastSyncKey != null) LastUpdatedLabel(lastSyncKey: lastSyncKey!),
                 ]),
             centerTitle: true,

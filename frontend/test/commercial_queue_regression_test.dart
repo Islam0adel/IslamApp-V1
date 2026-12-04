@@ -18,6 +18,7 @@ import 'package:http/testing.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
 import 'package:islam_app/services/commercial_service.dart';
+import 'package:islam_app/services/permissions_service.dart';
 
 class FakeApp extends FirebaseAppPlatform {
   FakeApp()
@@ -175,7 +176,19 @@ void main() {
   FirebasePlatform.instance = FakeCore();
   FirebaseAuthPlatform.instance = FakeAuth();
 
-  setUp(reset);
+  // الاختبارات دي بتختبر الطابور نفسه، مش بوابة الصلاحية:
+  // بنفعّل صلاحية "العمل أوفلاين" عشان الحفظ الأوفلاين يمر زي ما كان.
+  setUp(() async {
+    PermissionsService().debugSetPermissionsForTest(
+      {
+        'صلاحيات عامة': {'العمل أوفلاين': true},
+      },
+      role: 'employee',
+      loaded: true,
+      companyPolicyActive: true,
+    );
+    await reset();
+  });
 
   test('B0 sanity: fake uid visible to service path', () {
     expect(FirebaseAuthPlatformCheck(), 'uid-A');

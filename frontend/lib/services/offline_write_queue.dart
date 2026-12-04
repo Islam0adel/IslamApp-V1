@@ -16,6 +16,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:universal_html/html.dart' as html;
 import 'cache_partitions.dart';
+import 'connectivity_state.dart';
+import 'permissions_service.dart';
 
 /// نتيجة محاولة رفع عملية واحدة
 class QueueUploadResult {
@@ -130,6 +132,22 @@ class OfflineWriteQueue {
     return n;
   }
 
+  /// يعيد محاولة عملية مرفوضة كما هي: يشيل علامة الرفض والسبب ويرفع دورتها.
+  /// الرفض التالي (لو لسه) هيرجعها للشاشة بسبب جديد. الصلاحية بتتراجع قبل الرفع.
+  Future<void> retryRejected(QueueSectionAdapter adapter, String key) async {
+    return CachePartitions.run(() async {
+      final box = CachePartitions.box(adapter.boxName);
+      final raw = box.get(key);
+      if (raw is! Map) return;
+      if (raw['blocked_conflict'] != true) return;
+      final next = Map<String, dynamic>.from(raw)
+        ..['blocked_conflict'] = false
+        ..['revision'] = ((raw['revision'] as num?)?.toInt() ?? 0) + 1
+        ..remove('last_error');
+      await box.put(key, next);
+    });
+  }
+
   /// العمليات المرفوضة (blocked_conflict) — تغذي شاشة الرفض
   List<Map<String, dynamic>> rejectedOps(
       QueueSectionAdapter adapter, String companyCode) {
@@ -231,6 +249,13 @@ class OfflineWriteQueue {
 
     final result = await adapter.upload(op);
 
+    // دليل اتصال فعلي من نتيجة الرفع (مش من المتصفح)
+    if (result.ok || !result.retryable) {
+      ConnectivityState.markOnline();
+    } else {
+      ConnectivityState.markOffline();
+    }
+
     // أعد القراءة: رفض/تعديل/سحب حدث أثناء الرفع يبقى هو المرجع
     final latest = box.get(key);
     if (latest is! Map) return;
@@ -247,6 +272,19 @@ class OfflineWriteQueue {
     }
     // retryable: تبقى كما هي للدفعة القادمة
   }
+}
+
+/// رسالة موحّدة لرفض الكتابة أوفلاين بدون صلاحية
+const offlineWriteDeniedMessage =
+    'الكتابة بدون اتصال غير مسموحة لحسابك. اتصل بالإنترنت، أو اطلب من الأدمن تفعيل صلاحية "العمل أوفلاين".';
+
+/// بوابة الكتابة أوفلاين: بدون صلاحية "العمل أوفلاين" لا يُسجَّل أي شيء محليًا.
+/// الحكم على الاتصال من محاولة فعلية (ConnectivityState)، مش من navigator.onLine:
+/// مستخدم عنده الصلاحية يمر فورًا بدون أي فحص شبكة.
+Future<void> requireOfflineWritePermission() async {
+  if (PermissionsService().canWorkOffline) return;
+  if (await ConnectivityState.reachable()) return; // متصل فعلاً: السلوك القديم
+  throw offlineWriteDeniedMessage;
 }
 
 /// فحص الاتصال المسبق للعمليات المنتظِرة (قراره: تبقى تنتظر الخادم):

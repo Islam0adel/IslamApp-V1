@@ -114,6 +114,28 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
     _loadBranches();
     _initializeForm();
     _attachListeners();
+    _fillNextCode();
+  }
+
+  // إضافة موظف جديد: يعرض الكود التالي (أعلى كود رقمي + 1) في خانة مقفولة.
+  // عرض فقط: السيرفر يخصص الكود النهائي كما هو اليوم.
+  Future<void> _fillNextCode() async {
+    if (widget.employee != null) return;
+    try {
+      final list = await CachePartitions.run(() => _employeeService
+          .getEmployeesList(companyCode: widget.companyCode));
+      var maxCode = 0;
+      for (final e in list) {
+        final n = int.tryParse(e.code) ?? 0;
+        if (n > maxCode) maxCode = n;
+      }
+      if (!mounted || _codeCtrl.text.isNotEmpty) return;
+      _codeCtrl.text = (maxCode + 1).toString();
+      // تعبئة تلقائية مش تعديل من المستخدم
+      if (_hasChanges) setState(() => _hasChanges = false);
+    } catch (_) {
+      // لو فشلت القراءة تفضل الخانة فاضية والسيرفر يولّد الكود (السلوك القديم)
+    }
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
@@ -350,6 +372,7 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
         final result = await _employeeService.saveEmployee(
           companyCode: widget.companyCode,
           model: model,
+          provisionalCode: !_isEditMode && codeTrimmed.isNotEmpty,
         );
 
         if (!mounted) return;
@@ -661,10 +684,12 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
     int maxLines = 1,
     String? Function(String?)? validator,
     bool enabled = true,
+    bool readOnly = false,
     String? hint,
   }) {
     return TextFormField(
       controller: controller,
+      readOnly: readOnly,
       keyboardType: keyboardType,
       inputFormatters: formatters,
       maxLength: maxLength,
@@ -877,9 +902,10 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
               Expanded(
                 child: _buildTextField(
                   controller: _codeCtrl,
-                  label: _isEditMode ? 'الكود' : 'الكود (تلقائي لو فاضي)',
+                  label: 'الكود',
                   icon: Icons.qr_code_rounded,
                   enabled: !_isEditMode,
+                  readOnly: !_isEditMode,
                   hint: _isEditMode ? null : 'اتركه فاضي لتوليده',
                   validator: (v) {
                     // ⭐ في وضع التعديل، الكود إجباري

@@ -999,6 +999,10 @@ class _FakeSaveDB:
     async def execute(self, stmt):
         return self._results.pop(0) if self._results else _FakeSaveResult([])
 
+    async def scalar(self, stmt):
+        # تخصيص السيريال من السيرفر: القاعدة الوهمية مفيهاش سجلات سابقة
+        return None
+
     def add(self, obj):
         self.added.append(obj)
 

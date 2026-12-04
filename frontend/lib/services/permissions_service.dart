@@ -21,6 +21,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'revocation_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:universal_html/html.dart' as html;
 import '../../services/api_service.dart';
 
 // خدمة الصلاحيات: تحمّل صلاحيات المستخدم ودوره وفروعه وتعلن عن تغيّرها
@@ -60,6 +61,14 @@ class PermissionsService extends ChangeNotifier {
   String? _defaultBranchCode;
   String? _currentRole; // ⭐ جديد
   bool _companyPolicyActive = false;
+
+  /// مفتاح صلاحية العمل أوفلاين: تسمح بخدمة اللقطة المحفوظة أوفلاين
+  /// (قراءة وكتابة). غير المصرّح له يبقى مقفولًا أوفلاين (fail-closed).
+  static const offlinePermissionCategory = 'صلاحيات عامة';
+  static const offlinePermissionKey = 'العمل أوفلاين';
+
+  /// هل نخدم الآن لقطة محفوظة لأن التحقق من السيرفر غير ممكن؟
+  bool _servingCachedScope = false;
 
   // يحسب توقيعًا لكل ما يحدد الصفوف التي يراها المستخدم
   /// Everything that decides which rows this viewer may hold and how each is shaped, EXCEPT the
@@ -783,6 +792,7 @@ class PermissionsService extends ChangeNotifier {
     _currentRole = null; // ⭐
     _companyPolicyActive = false;
     _scopeVerificationPending = false;
+    _servingCachedScope = false;
     _delegablePermissions = {};
     _delegableBranchCodes = [];
     _serverScopeGeneration++;
@@ -917,7 +927,23 @@ class PermissionsService extends ChangeNotifier {
             (prefs.getString('user_email') ?? '').trim().toLowerCase();
         final company = prefs.getString('company_code') ?? '';
         final request = await ReadAuthorizationSnapshot.capture();
-        final raw = await ApiService().getEffectiveProfile();
+        final Map<String, dynamic> raw;
+        try {
+          raw = await ApiService().getEffectiveProfile();
+        } catch (e) {
+          // فشل اتصال (مش رد من السيرفر) + المستخدم عنده صلاحية أوفلاين:
+          // اخدم اللقطة المحفوظة بدل ما تقفل كل حاجة.
+          if (_isNetworkFailure(e) &&
+              generation == _serverScopeGeneration &&
+              _rawAllows(offlinePermissionCategory, offlinePermissionKey)) {
+            _scopeVerificationPending = false;
+            _servingCachedScope = true;
+            _loaded = true;
+            notifyListeners();
+            return;
+          }
+          rethrow;
+        }
         request.check();
         final profile = EffectiveProfileSnapshot.parse(raw,
             uid: uid, email: email, company: company);
@@ -970,6 +996,7 @@ class PermissionsService extends ChangeNotifier {
           _setTransactionsScopeFingerprint(profile.data['transactions_scope']);
           if (restrictWhileLoading || _scopeVerificationPending) {
             _scopeVerificationPending = false;
+            _servingCachedScope = false;
             _loaded = true;
             notifyListeners();
           }
@@ -1079,6 +1106,7 @@ class PermissionsService extends ChangeNotifier {
         if (!appliedCurrent()) await invalidateApplied();
         _setTransactionsScopeFingerprint(profile.data['transactions_scope']);
         _scopeVerificationPending = false;
+        _servingCachedScope = false;
         _loaded = true;
         notifyListeners();
         _recordScopeSync(oldPerms, next, oldBranches, _allowedBranchCodes,
@@ -1200,6 +1228,23 @@ class PermissionsService extends ChangeNotifier {
           _permissions = _createDefaultPermissions(
             jobCode,
           );
+        }
+
+        // صلاحية العمل أوفلاين هي اللي تسمح بخدمة اللقطة المحفوظة — وفقط لو
+        // الجهاز أوفلاين فعلاً. أونلاين: التحقق الكامل زي ما هو (fail-closed).
+        // لو الجهاز بيقول متصل والسيرفر مش متاح، مسار فشل الشبكة تحت هو اللي يفك القفل.
+        bool offlineNow = false;
+        if (kIsWeb) {
+          try {
+            offlineNow = html.window.navigator.onLine == false;
+          } catch (_) {}
+        }
+        if (_scopeVerificationPending &&
+            offlineNow &&
+            localPermissions is Map &&
+            _rawAllows(offlinePermissionCategory, offlinePermissionKey)) {
+          _scopeVerificationPending = false;
+          _servingCachedScope = true;
         }
 
         // ⭐ لو مفيش role محفوظ، احسبه من jobCode
@@ -1933,6 +1978,8 @@ class PermissionsService extends ChangeNotifier {
       'صلاحيات عامة': {
         'تغيير الفرع(صفحة الهوم)': false,
         'صفحة الصلاحيات(الاعدادات)': false,
+        // قراءة وكتابة بدون اتصال — يمنحها الأدمن فقط (الافتراضي: مقفول)
+        'العمل أوفلاين': false,
         'إظهار حركة الخزينة': false,
         'إظهار التكويد': true,
         'إظهار التقارير': false,
@@ -2046,7 +2093,43 @@ class PermissionsService extends ChangeNotifier {
         PermissionHierarchy.allows(_permissions, category, permission);
   }
 
+  // فحص خام بدون قفل التحقق — يستخدمه قرار خدمة اللقطة المحفوظة فقط
+  bool _rawAllows(String category, String permission) =>
+      PermissionHierarchy.allows(_permissions, category, permission);
+
+  /// هل يملك المستخدم صلاحية العمل أوفلاين (قراءة وكتابة بدون اتصال)؟
+  /// أوفلاين مسموح فقط لمن عنده المفتاح صراحةً؛ غيره يبقى مقفولًا.
+  bool get canWorkOffline =>
+      !_scopeVerificationPending &&
+      _rawAllows(offlinePermissionCategory, offlinePermissionKey);
+
+  /// هل نخدم الآن لقطة محفوظة لأن التحقق من السيرفر غير ممكن؟
+  bool get servingCachedScopeOffline => _servingCachedScope;
+
+  // فشل اتصال (مش رد من السيرفر). الردود غير 200 تبقى قفلًا (fail-closed).
+  bool _isNetworkFailure(Object e) {
+    final s = e.toString();
+    final l = s.toLowerCase();
+    return s.contains('SocketException') ||
+        s.contains('Failed host lookup') ||
+        s.contains('ClientException') ||
+        s.contains('NetworkError') ||
+        s.contains('TimeoutException') ||
+        s.contains('Connection refused') ||
+        s.contains('XMLHttpRequest error') ||
+        s.contains('Failed to fetch') ||
+        s.contains('Network is unreachable') ||
+        l.contains('network-request-failed') ||
+        l.contains('network error');
+  }
+
   // يضبط الصلاحيات للاختبارات فقط
+  /// منفذ اختبارات فقط: مفاتيح الصلاحيات الافتراضية وقت التشغيل (بدون قيم).
+  /// يُستخدم للتأكد من تطابقها مع permission_catalog.dart.
+  @visibleForTesting
+  Map<String, Map<String, bool>> debugDefaultPermissionKeysForTest() =>
+      _createDefaultPermissions('1');
+
   /// منفذ اختبارات فقط: يثبّت خريطة صلاحيات ودوراً بدون
   /// Firestore/شبكة. لا يُستدعى من كود التطبيق.
   @visibleForTesting

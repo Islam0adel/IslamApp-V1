@@ -1614,12 +1614,24 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   // ───────────────────────── البناء ─────────────────────────
+  // رقم الإذن المعروض فوق: بيتحسب مرة لكل فرع (عرض فقط، السيرفر يخصص الفعلي)
+  final Map<String, int> _serialMemo = {};
+  String? _serialLabel(String? branch) {
+    final edit = widget.editItem?['serial'];
+    if (widget.editItem != null) return 'إذن رقم: $edit';
+    if (branch == null || branch.isEmpty) return null;
+    final n = _serialMemo.putIfAbsent(
+        branch, () => _service.nextSerialPreview('sales', widget.companyCode, branch));
+    return 'إذن رقم: $n';
+  }
+
   // يبني واجهة العنصر ويعيد شجرة العناصر
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
         companyCode: widget.companyCode,
         lastSyncKey: 'last_sync_sales_${widget.companyCode}',
         refreshSection: 'sales',
+        serialLabel: _serialLabel(_branch),
         title:
             widget.editItem == null ? 'فاتورة مبيعات' : 'تعديل فاتورة مبيعات',
         child: _loading

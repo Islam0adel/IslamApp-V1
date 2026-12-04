@@ -615,6 +615,7 @@ class EmployeeService {
   Future<Map<String, dynamic>> saveEmployee({
     required String companyCode,
     required EmployeeModel model,
+    bool provisionalCode = false,
   }) async {
     return CachePartitions.run(() async {
       final cacheScope = await ReadAuthorizationSnapshot.capture();
@@ -623,6 +624,8 @@ class EmployeeService {
             Map<String, dynamic>.from(model.toMap());
 
         bodyData['company_code'] = companyCode;
+        // كود مولَّد تلقائيًا على الجهاز: السيرفر يرفض المتكرر برسالة واضحة
+        if (provisionalCode) bodyData['provisional_code'] = true;
 
         cacheScope.check();
         final response = await AuthHttp.post(
@@ -632,10 +635,19 @@ class EmployeeService {
         );
 
         if (response.statusCode != 200) {
+          // رسالة السيرفر النصية (زي رفض كود مكرر) أهم من كود الخطأ
+          String detail = '';
+          try {
+            final body = json.decode(response.body);
+            if (body is Map && body['detail'] != null) {
+              detail = body['detail'].toString();
+            }
+          } catch (_) {}
           return {
             'success': false,
-            'error': 'فشل الحفظ من السيرفر. '
-                'كود الخطأ: ${response.statusCode}',
+            'error': detail.isNotEmpty
+                ? detail
+                : 'فشل الحفظ من السيرفر. كود الخطأ: ${response.statusCode}',
           };
         }
 

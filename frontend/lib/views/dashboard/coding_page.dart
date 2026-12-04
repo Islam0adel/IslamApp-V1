@@ -92,6 +92,9 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     }
   }
 
+  // الفئات اللي كودها تلقائي ومقفول (كلها ما عدا الأصناف) وقت الإضافة
+  bool get _autoCodeCategory => _selectedCategory != "items";
+
   // يحمّل كود الترميز التالي
   Future<void> _loadNextCode() async {
     return CachePartitions.run(() async {
@@ -101,6 +104,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
         final Box codingBox = CachePartitions.box('coding_box');
         final String localKey = "${widget.companyCode}_$_selectedCategory";
         int maxCode = 0;
+        final categoryAtStart = _selectedCategory;
 
         List<CodingModel> items = [];
 
@@ -125,10 +129,18 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
           int current = int.tryParse(item.code) ?? 0;
           if (current > maxCode) maxCode = current;
         }
+        // الكود التالي تلقائي ومقفول في كل الفئات ما عدا الأصناف (يدخلها المستخدم)
+        if (mounted &&
+            _autoCodeCategory &&
+            categoryAtStart == _selectedCategory) {
+          setState(() {
+            _codeController.text = (maxCode + 1).toString();
+          });
+        }
       } catch (e) {
         if (mounted) {
           setState(() {
-            _codeController.text = "1";
+            if (_autoCodeCategory) _codeController.text = "1";
           });
         }
       }
@@ -295,7 +307,9 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                 const SizedBox(height: 10),
                                 _buildField(
                                     "الكود", _codeController, Icons.qr_code,
-                                    enabled: true),
+                                    enabled: true,
+                                    readOnly:
+                                        _autoCodeCategory && !_isEditMode),
                                 if (_selectedCategory == "stores") ...[
                                   const SizedBox(height: 10),
                                   DropdownButtonFormField<String>(
@@ -500,10 +514,11 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
 
   // يبني حقل إدخال بعنوان وأيقونة
   Widget _buildField(String lbl, TextEditingController ctrl, IconData ico,
-      {bool enabled = true}) {
+      {bool enabled = true, bool readOnly = false}) {
     return TextField(
       controller: ctrl,
       enabled: enabled,
+      readOnly: readOnly,
       style: TextStyle(color: AppTheme.textMainFor(context), fontSize: 14),
       decoration: InputDecoration(
         labelText: lbl,
@@ -657,6 +672,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
           companyCode: widget.companyCode,
           category: _selectedCategory,
           model: newCodingItem,
+          provisionalCode: _autoCodeCategory && !_isEditMode,
         );
 
         if (result['success'] == true) {

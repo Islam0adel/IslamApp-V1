@@ -1583,6 +1583,7 @@ class HRService {
   Future<Map<String, dynamic>> saveVacation({
     required HRVacationModel model,
   }) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       final localKey = _vacationKey(model.companyCode);
       final int rowId = model.id ?? -DateTime.now().millisecondsSinceEpoch;
@@ -1633,6 +1634,7 @@ class HRService {
     required String companyCode,
     required int vacationId,
   }) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       final localKey = _vacationKey(companyCode);
       if (_codingBox.containsKey(localKey)) {
@@ -1752,6 +1754,10 @@ class HRService {
       OfflineWriteQueue.instance.rejectedOps(_vacationsAdapter, companyCode);
 
   // يسقط إجازة مرفوضة بقرار المستخدم
+  /// يعيد محاولة عملية مرفوضة كما هي (بدون تعديل)
+  Future<void> retryRejectedVacation(String key) =>
+      OfflineWriteQueue.instance.retryRejected(_vacationsAdapter, key);
+
   Future<void> discardRejectedVacation(String companyCode, String key) async {
     final box = CachePartitions.isBoxOpen(vacationsPendingBox)
         ? CachePartitions.box(vacationsPendingBox)
@@ -2522,6 +2528,7 @@ class HRService {
   Future<Map<String, dynamic>> saveEmployeeSettings({
     required HREmployeeSettingsModel model,
   }) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       final localKey = _employeeSettingsKey(model.companyCode);
       final int rowId = model.id ?? -DateTime.now().millisecondsSinceEpoch;
@@ -2631,6 +2638,10 @@ class HRService {
       OfflineWriteQueue.instance.rejectedOps(_settingsAdapter, companyCode);
 
   // يسقط إعدادات مرفوضة بقرار المستخدم
+  /// يعيد محاولة عملية مرفوضة كما هي (بدون تعديل)
+  Future<void> retryRejectedEmployeeSettings(String key) =>
+      OfflineWriteQueue.instance.retryRejected(_settingsAdapter, key);
+
   Future<void> discardRejectedEmployeeSettings(
       String companyCode, String key) async {
     final box = CachePartitions.isBoxOpen(employeeSettingsPendingBox)

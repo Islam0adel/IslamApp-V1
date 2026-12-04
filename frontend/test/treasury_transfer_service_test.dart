@@ -45,11 +45,20 @@ void main() {
   setUpAll(() async {
     dir = Directory.systemTemp.createTempSync('treasury_independent_');
     Hive.init(dir.path);
-    for (final box in boxes) {
+    for (final box in [...boxes, 'treasury_pending_box']) {
       await Hive.openBox(box);
     }
   });
   setUp(() async {
+    // صلاحية العمل أوفلاين: الاختبارات دي عن منطق الخزنة مش عن البوابة
+    PermissionsService().debugSetPermissionsForTest(
+      {
+        'صلاحيات عامة': {'العمل أوفلاين': true},
+      },
+      role: 'employee',
+      loaded: true,
+      companyPolicyActive: true,
+    );
     f.currentUid = 'uid-A';
     for (final box in boxes) {
       await Hive.box(box).clear();

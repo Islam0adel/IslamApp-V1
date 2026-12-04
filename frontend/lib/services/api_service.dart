@@ -15,8 +15,10 @@ class ApiService {
 
   // يجلب الملف الفعلي للمستخدم (الصلاحيات والنطاق)
   Future<Map<String, dynamic>> getEffectiveProfile() async {
-    final response =
-        await AuthHttp.get(Uri.parse('$baseUrl/auth/session-profile'));
+    // سقف زمني: بدون مهلة الطلب يفضل معلقًا لما السيرفر مش متاح (اتقاس أكثر من 30 ثانية)
+    final response = await AuthHttp.get(
+      Uri.parse('$baseUrl/auth/session-profile'),
+    ).timeout(const Duration(seconds: 3));
     if (response.statusCode != 200)
       throw StateError(
           'Effective profile unavailable (${response.statusCode})');

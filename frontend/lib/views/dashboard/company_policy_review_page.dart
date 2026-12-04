@@ -512,6 +512,29 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
               child: _busy && _review == null
                   ? const Center(child: CircularProgressIndicator())
                   : ListView(padding: const EdgeInsets.all(16), children: [
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppTheme.dangerFor(context)
+                              .withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                              color: AppTheme.dangerFor(context)
+                                  .withValues(alpha: 0.35)),
+                        ),
+                        child: Text(
+                          'ملاحظة عند المراجعة: صلاحية "العمل أوفلاين" تسمح للمستخدم '
+                          'بالعمل بدون إنترنت وتسجيل عمليات (بما فيها الخزينة والرواتب) '
+                          'على الجهاز، وتُرفع للخادم لاحقًا. لا تضعها في سقف الشركة إلا '
+                          'لو الشركة موافقة على ذلك.',
+                          style: TextStyle(
+                              color: AppTheme.textMainFor(context),
+                              fontSize: 13,
+                              height: 1.6,
+                              fontFamily: 'Cairo'),
+                        ),
+                      ),
                       if (_error != null)
                         Padding(
                             padding: const EdgeInsets.all(12),

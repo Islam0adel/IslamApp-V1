@@ -190,6 +190,10 @@ class TreasuryTransferService implements QueueSectionAdapter {
     return out;
   }
 
+  /// رقم الإذن المعروض أعلى الصفحة: آخر رقم محلي + 1 للفرع (عرض فقط).
+  int nextSerialPreview(String company, String branch) =>
+      _nextLocalSerial(company, branch);
+
   // يعيد رقم تسلسلي محلي مؤقت (الخادم هو المرقّم النهائي)
   /// Reserves the next free number for this branch, counting pending rows so
   /// two offline saves never show the same number.
@@ -712,6 +716,7 @@ class TreasuryTransferService implements QueueSectionAdapter {
   /// rejection is flagged on the queued operation and surfaces in the rejection
   /// screen; a network failure simply stays queued.
   Future<Map<String, dynamic>> save(Map<String, dynamic> transfer) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       final uid = _uid;
       if (uid == null) throw StateError('يلزم تسجيل الدخول');
@@ -753,6 +758,7 @@ class TreasuryTransferService implements QueueSectionAdapter {
 
   // يحذف تحويل خزينة (متفائل: يختفي فورًا + الحذف يكسب)
   Future<Map<String, dynamic>> delete(Map<String, dynamic> transfer) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       final uid = _uid;
       if (uid == null) throw StateError('يلزم تسجيل الدخول');
@@ -955,6 +961,10 @@ class TreasuryTransferService implements QueueSectionAdapter {
       OfflineWriteQueue.instance.rejectedOps(this, company);
 
   // يسقط عملية مرفوضة بقرار المستخدم
+  /// يعيد محاولة عملية مرفوضة كما هي (بدون تعديل)
+  Future<void> retryRejectedTransfer(String key) =>
+      OfflineWriteQueue.instance.retryRejected(this, key);
+
   Future<void> discardRejectedTransfer(String key) =>
       OfflineWriteQueue.instance.discard(this, key);
 }

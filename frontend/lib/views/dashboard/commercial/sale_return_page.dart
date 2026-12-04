@@ -600,11 +600,22 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
   }
 
   // يبني واجهة العنصر ويعيد شجرة العناصر
+  // رقم الإذن المعروض فوق: بيتحسب مرة لكل فرع (عرض فقط، السيرفر يخصص الفعلي)
+  final Map<String, int> _serialMemo = {};
+  String? _serialLabel(String? branch) {
+    if (widget.editItem != null) return 'إذن رقم: ${widget.editItem!['serial']}';
+    if (branch == null || branch.isEmpty) return null;
+    final n = _serialMemo.putIfAbsent(branch,
+        () => _service.nextSerialPreview('returns', widget.companyCode, branch));
+    return 'إذن رقم: $n';
+  }
+
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
         companyCode: widget.companyCode,
         lastSyncKey: 'last_sync_returns_${widget.companyCode}',
         refreshSection: 'returns',
+        serialLabel: _serialLabel(_sale?['branch_code']?.toString()),
         title: widget.editItem == null ? 'مرتجع مبيعات' : 'تعديل مرتجع مبيعات',
         child: ListView(padding: const EdgeInsets.all(16), children: [
           DropdownButtonFormField<JMap>(

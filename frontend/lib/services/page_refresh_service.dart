@@ -17,6 +17,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/constants.dart';
 import 'auth_http.dart';
+import 'connectivity_state.dart';
 
 import 'commercial_service.dart';
 import 'inventory_service.dart';
@@ -68,10 +69,13 @@ class PageRefreshService {
     try {
       final res = await AuthHttp.get(Uri.parse('${ApiConstants.baseUrl}/'))
           .timeout(const Duration(seconds: 3));
-      return res.statusCode > 0;
-    } catch (_) {
-      return false;
-    }
+      if (res.statusCode > 0) {
+        ConnectivityState.markOnline();
+        return true;
+      }
+    } catch (_) {}
+    ConnectivityState.markOffline();
+    return false;
   }
 
   // يحدّث قسمًا واحدًا فقط. لا يلمس صناديق الطوابير.

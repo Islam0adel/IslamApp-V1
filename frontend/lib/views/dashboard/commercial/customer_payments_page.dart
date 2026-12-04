@@ -102,11 +102,22 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
   }
 
   // يبني واجهة الصفحة
+  // رقم الإذن المعروض فوق: بيتحسب مرة لكل فرع (عرض فقط، السيرفر يخصص الفعلي)
+  final Map<String, int> _serialMemo = {};
+  String? _serialLabel(String? branch) {
+    if (widget.editItem != null) return 'إذن رقم: ${widget.editItem!['serial']}';
+    if (branch == null || branch.isEmpty) return null;
+    final n = _serialMemo.putIfAbsent(branch,
+        () => _service.nextSerialPreview('customer-payments', widget.companyCode, branch));
+    return 'إذن رقم: $n';
+  }
+
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
         companyCode: widget.companyCode,
         lastSyncKey: 'last_sync_customer_payments_${widget.companyCode}',
         refreshSection: 'customer-payments',
+        serialLabel: _serialLabel(_branch),
         title: 'تحصيل من عميل',
       child: ListView(padding: const EdgeInsets.all(16), children: [
         DropdownButtonFormField<String>(

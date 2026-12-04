@@ -42,6 +42,7 @@ void main() {
     for (final name in [
       'daily_transactions_box',
       'coding_box',
+      'treasury_pending_box',
       TreasuryTransferService.recordsBox,
       TreasuryTransferService.effectsBox
     ]) {
@@ -56,6 +57,15 @@ void main() {
     await iconLoader.load();
   });
   setUp(() async {
+    // صلاحية العمل أوفلاين: الاختبارات دي عن منطق الخزنة مش عن البوابة
+    PermissionsService().debugSetPermissionsForTest(
+      {
+        'صلاحيات عامة': {'العمل أوفلاين': true},
+      },
+      role: 'employee',
+      loaded: true,
+      companyPolicyActive: true,
+    );
     posts.clear();
     f.currentUid = 'uid-A';
     PermissionsService().debugSetPermissionsForTest(

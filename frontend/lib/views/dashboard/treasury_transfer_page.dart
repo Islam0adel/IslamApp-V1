@@ -32,6 +32,19 @@ class TreasuryTransferPage extends StatefulWidget {
 // حالة الويدجت TreasuryTransferPage: تدير بيانات الشاشة وتفاعلاتها
 class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
   final TreasuryTransferService _transferService = TreasuryTransferService();
+
+  // رقم الإذن المعروض فوق (عرض فقط، السيرفر يخصص الرقم الفعلي)
+  int? _serialMemo;
+  String? _serialLabel() {
+    if (widget.editItem != null) return 'إذن رقم: ${widget.editItem!['serial']}';
+    final branch = widget.selectedBranchCode;
+    if (branch == null || {'', 'all', 'الكل', 'كل الفروع'}.contains(branch)) {
+      return null;
+    }
+    _serialMemo ??=
+        _transferService.nextSerialPreview(widget.companyCode, branch);
+    return 'إذن رقم: $_serialMemo';
+  }
   late String _recordId;
   Map<String, dynamic>? _submittedPayload;
   final TextEditingController _amountController = TextEditingController();
@@ -233,9 +246,18 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
                       section: 'treasury',
                     ),
                   ],
-                  title: const Text("تحويل بين الخزائن",
-                      style: TextStyle(
-                          fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                  title: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Text("تحويل بين الخزائن",
+                        style: TextStyle(
+                            fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                    if (_serialLabel() != null)
+                      Text(_serialLabel()!,
+                          style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 13,
+                              color: AppTheme.accentFor(context),
+                              fontWeight: FontWeight.bold)),
+                  ]),
                   centerTitle: true,
                   backgroundColor: AppTheme.appBarBgTint,
                   elevation: 0,

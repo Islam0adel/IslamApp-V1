@@ -159,6 +159,7 @@ class InventoryService {
   Future<Map<String, dynamic>> saveInventory(
     InventoryModel model,
   ) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
         // --------------------------------------------------------
@@ -476,6 +477,7 @@ class InventoryService {
     String companyCode,
     String docId,
   ) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
         // حذف متفائل: يُزال محليًا فورًا + يدخل الطابور (الحذف يكسب)
@@ -1193,6 +1195,10 @@ class InventoryService {
   }
 
   /// يسقط جردًا مرفوضًا بقرار المستخدم: من الطابور وإخفاء محلي فوري
+  /// يعيد محاولة عملية مرفوضة كما هي (بدون تعديل)
+  Future<void> retryRejectedInventory(String docId) =>
+      OfflineWriteQueue.instance.retryRejected(_inventoryAdapter, docId);
+
   Future<void> discardRejectedInventory(String docId) async {
     await OfflineWriteQueue.instance.discard(_inventoryAdapter, docId);
     await _removeLocalInventory(docId);

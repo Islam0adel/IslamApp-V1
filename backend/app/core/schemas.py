@@ -14,6 +14,9 @@ class CodingModel(BaseModel):
     company_code: str
     category: str
     code: str
+    # الفرونت بيعلّم الكود إنه مولَّد تلقائيًا وقت الإضافة: ساعتها الكود
+    # المتكرر يتصادم مش يستبدل. القديم ما بيبعتهوش فسلوكه زي ما هو.
+    provisional_code: bool = False
     name: str
     branch_code: Optional[str] = None
 
@@ -485,6 +488,7 @@ class EmployeeModel(BaseModel):
     """
     company_code: str
     code: str
+    provisional_code: bool = False
     name: str
 
     # بيانات أساسية
