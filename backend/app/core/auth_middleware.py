@@ -363,7 +363,7 @@ async def _authenticate_http_request(request: Request, call_next):
             "supplier-settlement", "sync", "employees", "hr",
             "commercial",
         }:
-            for marker in ("list", "changes", "updates", "last_serial", "summary", "ws", "delete", "customer-balances", "cash-balances", "returnable", "stock-events"):
+            for marker in ("list", "changes", "changes-v2", "updates", "last_serial", "summary", "ws", "delete", "customer-balances", "cash-balances", "returnable", "stock-events"):
                 if marker in parts:
                     idx = parts.index(marker) + 1
                     if idx < len(parts) and parts[idx] != company_code:

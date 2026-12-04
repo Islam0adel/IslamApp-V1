@@ -2,13 +2,14 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc
+from sqlalchemy import select, desc, func
 
 from app.core.auth_middleware import allowed_branches_for_profile
 from app.core.database import get_db
 from app.core.permissions import require_any_section_permission
 from app.core.auth_middleware import allowed_branches_for_profile
 from app.core.models import InventoryRecord
+from app.core.save_locks import lock_save
 from app.core.schemas import InventoryModel
 from app.core.sync import manager
 
@@ -124,6 +125,11 @@ async def save_inventory(
 ):
     _profile = _require_any(request, ["اضافة", "تعديل"])
     _check_branch(_profile, data.branch_code)
+
+    # قفل تسلسل الحفظ لنطاق الجرد (شركة+فرع+مخزن+تاريخ) لمنع رقمين متشابهين
+    # لعمليتين متزامنتين (خصوصًا من طوابير أوفلاين على أجهزة مختلفة)
+    await lock_save(db, ("sequence", "inventory", data.company_code,
+                         data.branch_code, data.store_code, data.date))
 
     try:
         # ------------------------------------------------------
@@ -369,6 +375,22 @@ async def save_inventory(
         # ------------------------------------------------------
 
         else:
+            # السيرفر يخصص الرقم التسلسلي عندما يرسل العميل 0 (سجل جديد):
+            # أعلى رقم نشط لنفس النطاق (شركة+فرع+مخزن+تاريخ) + 1 — نفس نطاق
+            # الحساب المحلي في inventory_service حتى يبقى السلوك واحدًا
+            assigned_serial = data.serial
+            if not assigned_serial or assigned_serial <= 0:
+                last = await db.scalar(
+                    select(func.max(InventoryRecord.serial)).where(
+                        InventoryRecord.company_code == data.company_code,
+                        InventoryRecord.branch_code == data.branch_code,
+                        InventoryRecord.store_code == data.store_code,
+                        InventoryRecord.date == data.date,
+                        InventoryRecord.is_deleted.is_(False),
+                    )
+                )
+                assigned_serial = int(last or 0) + 1
+
             new_record = InventoryRecord(
                 company_code=data.company_code,
                 branch_code=data.branch_code,
@@ -378,7 +400,7 @@ async def save_inventory(
                 items=items_json,
                 total_wholesale=data.total_wholesale,
                 total_retail=data.total_retail,
-                serial=data.serial,
+                serial=assigned_serial,
                 updated_at=datetime.datetime.utcnow(),
                 is_deleted=False,
                 employee=data.employee,
@@ -423,6 +445,7 @@ async def save_inventory(
         return {
             "status": "success",
             "doc_id": record_id,
+            "serial": record.serial,
             "action": action,
         }
 
