@@ -14,9 +14,38 @@ from app.core.permissions import (
 )
 from app.core.schemas import CodingModel
 from app.core.sync import manager
+from app.core.save_locks import lock_save
 
 # اسم تصنيف صلاحيات التكويد
 _CATEGORY = "التكويد"
+
+# فئات كودها مش مرجع لأي سجل تاني: المتكرر فيها يتعاد ترقيمه تلقائيًا.
+# الفروع والمخازن مستثناة: كودها مرجع في المستندات وفي صلاحيات الفروع.
+_RENUMBER_CATEGORIES = {
+    "safes",
+    "banks",
+    "payment_methods",
+    "types",
+    "suppliers",
+    "customers",
+}
+
+
+# يحسب الكود التالي للفئة (أعلى كود رقمي + 1، شامل المحذوف)
+async def _next_code(db: AsyncSession, company_code: str, category: str) -> str:
+    stmt = select(CodingRecord.code).where(
+        CodingRecord.company_code == company_code,
+        CodingRecord.category == category,
+    )
+    last = 0
+    for value in (await db.execute(stmt)).scalars().all():
+        try:
+            number = int(str(value).strip())
+        except (TypeError, ValueError):
+            continue
+        if number > last:
+            last = number
+    return str(last + 1)
 
 # نفس خريطة الواجهة (coding_page._canAddSelectedCategory): القسم → مفتاح الإضافة
 _ADD_PERMISSION_BY_CATEGORY = {
@@ -226,6 +255,9 @@ async def save_code(
         category = data.category
         code = data.code
 
+        # قفل تسلسل لكل (شركة، فئة): تخصيص الكود التالي يبقى واحد في نفس اللحظة
+        await lock_save(db, ("coding", company_code, category))
+
         # ------------------------------------------------------
         # التحقق من الكود
         # ------------------------------------------------------
@@ -257,6 +289,21 @@ async def save_code(
         result = await db.execute(stmt)
 
         existing = result.scalar_one_or_none()
+
+        # كود مولَّد تلقائيًا واتصادم: إعادة ترقيم للفئات الآمنة، ورفض واضح
+        # للفروع/المخازن (كودها مرجع في المستندات وفي صلاحيات الفروع).
+        if existing is not None and getattr(data, "provisional_code", False):
+            if category in _RENUMBER_CATEGORIES:
+                code = await _next_code(db, company_code, category)
+                existing = None
+            else:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"الكود {code} مستخدم بالفعل في هذا القسم. "
+                        "افتح العملية من شاشة المرفوضات وعدّل الكود ثم أعد المحاولة."
+                    ),
+                )
 
         # ------------------------------------------------------
         # تعديل موجود

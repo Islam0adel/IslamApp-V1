@@ -22,6 +22,7 @@ from app.core.schemas import EmployeeModel
 from app.core.hr_audience import HRTarget, own_access, amounts_allowed
 from app.core.hr_identity import employee_self_clause
 from app.core.sync import manager
+from app.core.save_locks import lock_save
 
 import datetime
 
@@ -201,17 +202,20 @@ async def _get_next_employee_code(
     - بيتجاهل الأكواد غير الرقمية (زي "E001")
     - لو مفيش أي كود رقمي → يرجع "1"
     """
-    from sqlalchemy import cast, Integer, func
-
-    stmt = select(func.max(cast(Employee.code, Integer))).where(
+    stmt = select(Employee.code).where(
         Employee.company_code == company_code,
-        Employee.code.op('~')('^[0-9]+$'),   # PostgreSQL regex
     )
 
-    result = await db.execute(stmt)
-    max_code = result.scalar()
+    max_code = 0
+    for value in (await db.execute(stmt)).scalars().all():
+        try:
+            number = int(str(value).strip())
+        except (TypeError, ValueError):
+            continue
+        if number > max_code:
+            max_code = number
 
-    return str((max_code or 0) + 1)
+    return str(max_code + 1)
 
 
 # ============================================================
@@ -418,8 +422,28 @@ async def save_employee(
         # ⭐ توليد كود تلقائي لو مش معبأ أو "auto"
         # ------------------------------------------------------
 
+        # قفل تسلسل لكل شركة: توليد الكود التالي وكشف التكرار ما يتزاحموش
+        await lock_save(db, ("employee", company_code))
+
         if not code or code.lower() in ("auto", "0", "new"):
             code = await _get_next_employee_code(db, company_code)
+        elif getattr(data, "provisional_code", False):
+            # كود مولَّد تلقائيًا على الجهاز واتصادم: رفض واضح بدل الاستبدال
+            # الصامت (كود الموظف مرجع في الحضور والإجازات والجزاءات).
+            _taken = await db.execute(
+                select(Employee).where(
+                    Employee.company_code == company_code,
+                    Employee.code == code,
+                )
+            )
+            if _taken.scalar_one_or_none() is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"الكود {code} مستخدم بالفعل لموظف آخر. "
+                        "افتح العملية من شاشة المرفوضات وعدّل الكود ثم أعد المحاولة."
+                    ),
+                )
 
         if not data.name or not data.name.strip():
             raise HTTPException(
