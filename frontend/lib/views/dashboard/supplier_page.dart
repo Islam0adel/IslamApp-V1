@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/supplier_page.dart
+import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 
 import 'package:flutter/material.dart';
@@ -2125,6 +2126,12 @@ class _SupplierPageState extends State<SupplierPage> {
     if (!PermissionsService().canShowSuppliers) {
       return Scaffold(
         appBar: AppBar(
+          actions: [
+            PageRefreshButton(
+              companyCode: widget.companyCode,
+              section: 'purchases',
+            ),
+          ],
           title: Text(
             'المشتريات',
             style: TextStyle(

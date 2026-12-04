@@ -84,7 +84,10 @@ class _CustomerBalancesPageState extends State<CustomerBalancesPage> {
   // يبني واجهة الصفحة
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
-      title: 'أرصدة العملاء',
+        companyCode: widget.companyCode,
+        lastSyncKey: 'last_sync_sales_${widget.companyCode}',
+        refreshSection: 'sales',
+        title: 'أرصدة العملاء',
       child: _busy
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(

@@ -13,6 +13,7 @@ import '../core/constants.dart';
 import '../core/hr_constants.dart';
 import 'auth_http.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'offline_write_queue.dart';
 
 // خدمة الموارد البشرية الموحدة: الحضور والإجازات والتسويات والإعدادات
 /// خدمة الموارد البشرية — موحدة
@@ -37,6 +38,13 @@ class HRService {
   /// بيانات HR (attendance, vacations, adjustments, settings)
   /// بتستخدم نفس نمط باقي النظام — `coding_box` + مفاتيح prefixed
   Box get _codingBox => CachePartitions.box('coding_box');
+
+  // صندوق معلقات الإجازات (طابور الكتابة)
+  static const vacationsPendingBox = 'vacations_pending_box';
+  late final VacationQueueAdapter _vacationsAdapter = VacationQueueAdapter(this);
+  static const employeeSettingsPendingBox = 'employee_settings_pending_box';
+  late final EmployeeSettingsQueueAdapter _settingsAdapter =
+      EmployeeSettingsQueueAdapter(this);
 
   // يعيد صندوق العمليات المعلقة
   /// طابور العمليات المعلقة (pending)
@@ -1557,6 +1565,8 @@ class HRService {
         readScope.check();
         await _codingBox.put(localKey, list);
         readScope.check();
+        // المزامنة الكاملة بتمسح الصفوف المعلقة محليًا — أعد دمجها
+        await _restorePendingVacations(companyCode);
 
         return list.map((e) => HRVacationModel.fromMap(e)).toList();
       } catch (e) {
@@ -1566,137 +1576,206 @@ class HRService {
     });
   }
 
-  // يحفظ أو يحدّث إجازة
-  /// حفظ / تحديث إجازة
+  // يحفظ أو يحدّث إجازة (متفائل: فوري محليًا + رفع في الخلفية)
+  /// حفظ / تحديث إجازة — نمط الحضور: الصف يظهر فورًا برقم محلي سالب،
+  /// والخادم يخصص الرقم الرسمي ويُثبَّت عند الإجابة. رفض الخادم يظهر في
+  /// شاشة الرفض بسبب نصي.
   Future<Map<String, dynamic>> saveVacation({
     required HRVacationModel model,
   }) async {
     return CachePartitions.run(() async {
-      final cacheScope = await ReadAuthorizationSnapshot.capture();
-      try {
-        cacheScope.check();
-        final response = await AuthHttp.post(
-          Uri.parse("$baseUrl/hr/vacations/save"),
-          headers: {"Content-Type": "application/json"},
-          body: jsonEncode(model.toMap()),
-        );
+      final localKey = _vacationKey(model.companyCode);
+      final int rowId = model.id ?? -DateTime.now().millisecondsSinceEpoch;
+      final row = <String, dynamic>{
+        ...model.toMap(),
+        'id': rowId,
+        'is_deleted': false,
+        'sync_status': 'pending',
+        if (rowId < 0) 'local_id': true,
+      };
 
-        if (!_ok(response.statusCode)) {
-          return {
-            'success': false,
-            'error': 'HTTP ${response.statusCode}: ${response.body}',
-          };
+      List<Map<String, dynamic>> current = [];
+      if (_codingBox.containsKey(localKey)) {
+        final raw = _codingBox.get(localKey);
+        if (raw is List) {
+          current = raw
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .where((e) => e['is_deleted'] != true)
+              .toList();
         }
-
-        final Map<String, dynamic> result = jsonDecode(response.body);
-        if (!cacheScope.isCurrent)
-          return {
-            'success': true,
-            'id': result['id'],
-            'action': result['action'],
-            'scope_changed': true
-          };
-        final localKey = _vacationKey(model.companyCode);
-
-        // تحديث Hive
-        List<Map<String, dynamic>> currentList = [];
-        if (_codingBox.containsKey(localKey)) {
-          final raw = _codingBox.get(localKey);
-          if (raw is List) {
-            currentList = raw
-                .whereType<Map>()
-                .map((e) => Map<String, dynamic>.from(e))
-                .where((e) => e['is_deleted'] != true)
-                .toList();
-          }
-        }
-
-        final newItem = model.toMap();
-        newItem['is_deleted'] = false;
-        if (result['id'] != null) {
-          newItem['id'] = result['id'];
-        }
-
-        // إزالة أي عنصر بنفس id
-        if (result['id'] != null) {
-          currentList.removeWhere(
-            (e) => e['id']?.toString() == result['id'].toString(),
-          );
-        }
-
-        // إزالة أي عنصر بنفس (date + branch_code + employee_code)
-        currentList.removeWhere(
-          (e) =>
-              e['date']?.toString() == model.date &&
+      }
+      current.removeWhere((e) =>
+          e['id']?.toString() == rowId.toString() ||
+          (e['date']?.toString() == model.date &&
               (e['branch_code']?.toString() ?? '') ==
                   (model.branchCode ?? '') &&
               (e['employee_code']?.toString() ?? '') ==
-                  (model.employeeCode ?? ''),
-        );
+                  (model.employeeCode ?? '')));
+      current.add(row);
+      await _codingBox.put(localKey, current);
 
-        currentList.add(newItem);
-
-        await _codingBox.put(localKey, currentList);
-
-        return {
-          'success': true,
-          'id': result['id'],
-          'action': result['action'],
-        };
-      } catch (e) {
-        return {
-          'success': false,
-          'error': e.toString(),
-        };
-      }
+      await OfflineWriteQueue.instance.enqueueSave(
+        _vacationsAdapter,
+        key: 'v$rowId',
+        companyCode: model.companyCode,
+        data: row,
+      );
+      unawaited(OfflineWriteQueue.instance
+          .syncPending(_vacationsAdapter, model.companyCode));
+      return {'success': true, 'id': rowId, 'action': 'pending'};
     });
   }
 
-  // يحذف إجازة
-  /// حذف إجازة
+  // يحذف إجازة (متفائل: تختفي فورًا + الحذف يكسب)
+  /// حذف إجازة — صف لم يصل الخادم بعد (رقم سالب) يُسقط من الطابور فقط.
   Future<bool> deleteVacation({
     required String companyCode,
     required int vacationId,
   }) async {
     return CachePartitions.run(() async {
-      try {
-        final response = await AuthHttp.delete(
-          Uri.parse(
-            "$baseUrl/hr/vacations/delete/$companyCode/$vacationId",
-          ),
-        );
-
-        if (!_ok(response.statusCode)) {
-          print("❌ [vacation delete] HTTP ${response.statusCode}");
-          return false;
-        }
-
-        final localKey = _vacationKey(companyCode);
-        if (_codingBox.containsKey(localKey)) {
-          final raw = _codingBox.get(localKey);
-          if (raw is List) {
-            final safeList = raw
-                .whereType<Map>()
-                .map((e) => Map<String, dynamic>.from(e))
-                .where(
-                  (e) =>
-                      e['id']?.toString() != vacationId.toString() &&
-                      e['is_deleted'] != true,
-                )
-                .toList();
-
-            if (safeList.isEmpty) {
-              await _codingBox.delete(localKey);
-            } else {
-              await _codingBox.put(localKey, safeList);
-            }
+      final localKey = _vacationKey(companyCode);
+      if (_codingBox.containsKey(localKey)) {
+        final raw = _codingBox.get(localKey);
+        if (raw is List) {
+          final safeList = raw
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .where((e) =>
+                  e['id']?.toString() != vacationId.toString() &&
+                  e['is_deleted'] != true)
+              .toList();
+          if (safeList.isEmpty) {
+            await _codingBox.delete(localKey);
+          } else {
+            await _codingBox.put(localKey, safeList);
           }
         }
-
+      }
+      final key = 'v$vacationId';
+      if (vacationId < 0) {
+        if (CachePartitions.isBoxOpen(vacationsPendingBox)) {
+          await CachePartitions.box(vacationsPendingBox).delete(key);
+        }
         return true;
-      } catch (e) {
-        print("❌ [vacation delete] $e");
-        return false;
+      }
+      await OfflineWriteQueue.instance.enqueueDelete(
+        _vacationsAdapter,
+        key: key,
+        companyCode: companyCode,
+        data: {'id': vacationId},
+      );
+      unawaited(OfflineWriteQueue.instance
+          .syncPending(_vacationsAdapter, companyCode));
+      return true;
+    });
+  }
+
+  // ============================================================
+  // طابور الإجازات: إجابة الخادم، إعادة دمج المعلّقات، واجهة الطابور
+  // ============================================================
+
+  // يثبّت الرقم الرسمي على الصف المحلي بعد قبول الخادم
+  Future<void> _applyVacationAck(
+      String company, int localId, Map result) async {
+    return CachePartitions.run(() async {
+      final localKey = _vacationKey(company);
+      final raw = _codingBox.get(localKey);
+      if (raw is! List) return;
+      final serverId = (result['id'] as num?)?.toInt();
+      final updated = <Map<String, dynamic>>[];
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        if (map['id']?.toString() == localId.toString()) {
+          if (serverId != null) map['id'] = serverId;
+          map['sync_status'] = 'synced';
+          map.remove('local_id');
+        }
+        if (map['is_deleted'] == true) continue;
+        updated.add(map);
+      }
+      if (updated.isEmpty) {
+        await _codingBox.delete(localKey);
+      } else {
+        await _codingBox.put(localKey, updated);
+      }
+    });
+  }
+
+  // يعيد دمج الصفوف المعلقة بعد مزامنة كاملة (استبدال للقائمة)
+  Future<void> _restorePendingVacations(String company) async {
+    return CachePartitions.run(() async {
+      if (!CachePartitions.isBoxOpen(vacationsPendingBox)) return;
+      final box = CachePartitions.box(vacationsPendingBox);
+      final localKey = _vacationKey(company);
+      final raw = _codingBox.get(localKey);
+      final rows = raw is List
+          ? raw
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .where((e) => e['is_deleted'] != true)
+              .toList()
+          : <Map<String, dynamic>>[];
+      var changed = false;
+      for (final key in box.keys.toList()) {
+        final op = box.get(key);
+        if (op is! Map ||
+            op['action'] != 'save' ||
+            op['discarded'] == true ||
+            op['company_code']?.toString() != company) continue;
+        final data = op['data'];
+        if (data is! Map) continue;
+        final map = Map<String, dynamic>.from(data);
+        final id = map['id']?.toString() ?? '';
+        if (id.isEmpty) continue;
+        if (rows.any((e) => e['id']?.toString() == id)) continue;
+        map['sync_status'] =
+            op['blocked_conflict'] == true ? 'rejected' : 'pending';
+        rows.add(map);
+        changed = true;
+      }
+      if (changed) await _codingBox.put(localKey, rows);
+    });
+  }
+
+  // يدفع معلقات الإجازات (التزامن المركزي)
+  Future<void> syncPendingVacations(String companyCode) =>
+      OfflineWriteQueue.instance.syncPending(_vacationsAdapter, companyCode);
+
+  // يعيد عدد الإجازات المعلقة
+  int pendingVacationsCount(String companyCode) =>
+      OfflineWriteQueue.instance.pendingCount(_vacationsAdapter, companyCode);
+
+  // يعيد الإجازات المرفوضة (شاشة الرفض)
+  List<Map<String, dynamic>> rejectedVacations(String companyCode) =>
+      OfflineWriteQueue.instance.rejectedOps(_vacationsAdapter, companyCode);
+
+  // يسقط إجازة مرفوضة بقرار المستخدم
+  Future<void> discardRejectedVacation(String companyCode, String key) async {
+    final box = CachePartitions.isBoxOpen(vacationsPendingBox)
+        ? CachePartitions.box(vacationsPendingBox)
+        : null;
+    final raw = box?.get(key);
+    final data = raw is Map && raw['data'] is Map
+        ? Map<String, dynamic>.from(raw['data'] as Map)
+        : <String, dynamic>{};
+    await OfflineWriteQueue.instance.discard(_vacationsAdapter, key);
+    final id = data['id']?.toString() ?? '';
+    if (id.isEmpty) return;
+    await CachePartitions.run(() async {
+      final localKey = _vacationKey(companyCode);
+      final current = _codingBox.get(localKey);
+      if (current is! List) return;
+      final kept = current
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) => e['id']?.toString() != id && e['is_deleted'] != true)
+          .toList();
+      if (kept.isEmpty) {
+        await _codingBox.delete(localKey);
+      } else {
+        await _codingBox.put(localKey, kept);
       }
     });
   }
@@ -2050,11 +2129,20 @@ class HRService {
       final cacheScope = await ReadAuthorizationSnapshot.capture();
       try {
         cacheScope.check();
+        // عملية منتظِرة للخادم (قرار المستخدم): فحص مسبق — بلا شبكة
+        // تفشل فورًا برسالة واضحة بدل تعليق المؤشر بلا نهاية
+        if (!connectivityLooksOnline()) {
+          return {
+            'success': false,
+            'error':
+                'هذه العملية تحتاج اتصالاً بالإنترنت. لم يُحفظ شيء — أعد المحاولة عند عودة الاتصال.',
+          };
+        }
         final response = await AuthHttp.post(
           Uri.parse("$baseUrl/hr/adjustments/save"),
           headers: {"Content-Type": "application/json"},
           body: jsonEncode(model.toMap()),
-        );
+        ).timeout(const Duration(seconds: 15));
 
         if (!_ok(response.statusCode)) {
           return {
@@ -2109,7 +2197,7 @@ class HRService {
       } catch (e) {
         return {
           'success': false,
-          'error': e.toString(),
+          'error': friendlyConnectivityError(e),
         };
       }
     });
@@ -2428,52 +2516,143 @@ class HRService {
     });
   }
 
-  // يحفظ إعدادات الموظف
-  /// حفظ إعدادات الموظف
+  // يحفظ إعدادات الموظف (متفائل: فوري محليًا + رفع في الخلفية)
+  /// إعدادات الموظف صف واحد لكل موظف (المفتاح employee_code)، فالكتابة المحلية
+  /// استبدال مباشر والرفع في الخلفية. الرقم الرسمي (id) يأتي من الخادم.
   Future<Map<String, dynamic>> saveEmployeeSettings({
     required HREmployeeSettingsModel model,
   }) async {
     return CachePartitions.run(() async {
-      final cacheScope = await ReadAuthorizationSnapshot.capture();
-      try {
-        cacheScope.check();
-        final response = await AuthHttp.post(
-          Uri.parse("$baseUrl/hr/employee-settings/save"),
-          headers: {"Content-Type": "application/json"},
-          body: jsonEncode(model.toMap()),
-        );
+      final localKey = _employeeSettingsKey(model.companyCode);
+      final int rowId = model.id ?? -DateTime.now().millisecondsSinceEpoch;
+      final row = <String, dynamic>{
+        ...model.toMap(),
+        'id': rowId,
+        'sync_status': 'pending',
+        if (rowId < 0) 'local_id': true,
+      };
 
-        if (!_ok(response.statusCode)) {
-          return {
-            'success': false,
-            'error': 'HTTP ${response.statusCode}: ${response.body}',
-          };
+      List<Map<String, dynamic>> current = [];
+      if (_codingBox.containsKey(localKey)) {
+        final raw = _codingBox.get(localKey);
+        if (raw is List) {
+          current = raw
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
         }
-
-        final result = jsonDecode(response.body);
-        if (!cacheScope.isCurrent)
-          return {
-            'success': true,
-            'id': result['id'],
-            'action': result['action'],
-            'scope_changed': true
-          };
-
-        final localKey = _employeeSettingsKey(model.companyCode);
-        final updated = model.copyWith(id: result['id']);
-        await _saveToSettingsHive(localKey, updated);
-
-        return {
-          'success': true,
-          'id': result['id'],
-          'action': result['action'],
-        };
-      } catch (e) {
-        return {
-          'success': false,
-          'error': e.toString(),
-        };
       }
+      current.removeWhere(
+        (e) => e['employee_code']?.toString() == model.employeeCode,
+      );
+      current.add(row);
+      await _codingBox.put(localKey, current);
+
+      await OfflineWriteQueue.instance.enqueueSave(
+        _settingsAdapter,
+        key: 's${model.companyCode}_${model.employeeCode}',
+        companyCode: model.companyCode,
+        data: row,
+      );
+      unawaited(OfflineWriteQueue.instance
+          .syncPending(_settingsAdapter, model.companyCode));
+      return {'success': true, 'id': rowId, 'action': 'pending'};
+    });
+  }
+
+  // يثبّت رقم الخادم على صف الإعدادات المحلي
+  Future<void> _applySettingsAck(
+      String company, String employeeCode, Map result) async {
+    return CachePartitions.run(() async {
+      final localKey = _employeeSettingsKey(company);
+      final raw = _codingBox.get(localKey);
+      if (raw is! List) return;
+      final serverId = (result['id'] as num?)?.toInt();
+      final updated = <Map<String, dynamic>>[];
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        if (map['employee_code']?.toString() == employeeCode) {
+          if (serverId != null) map['id'] = serverId;
+          map['sync_status'] = 'synced';
+          map.remove('local_id');
+        }
+        updated.add(map);
+      }
+      await _codingBox.put(localKey, updated);
+    });
+  }
+
+  // يعيد دمج إعدادات معلقة بعد مزامنة كاملة (استبدال للقائمة)
+  Future<void> _restorePendingSettings(String company) async {
+    return CachePartitions.run(() async {
+      if (!CachePartitions.isBoxOpen(employeeSettingsPendingBox)) return;
+      final box = CachePartitions.box(employeeSettingsPendingBox);
+      final localKey = _employeeSettingsKey(company);
+      final raw = _codingBox.get(localKey);
+      final rows = raw is List
+          ? raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+          : <Map<String, dynamic>>[];
+      var changed = false;
+      for (final key in box.keys.toList()) {
+        final op = box.get(key);
+        if (op is! Map ||
+            op['action'] != 'save' ||
+            op['discarded'] == true ||
+            op['company_code']?.toString() != company) continue;
+        final data = op['data'];
+        if (data is! Map) continue;
+        final map = Map<String, dynamic>.from(data);
+        final employee = map['employee_code']?.toString() ?? '';
+        if (employee.isEmpty) continue;
+        final index = rows.indexWhere(
+            (e) => e['employee_code']?.toString() == employee);
+        if (index >= 0) {
+          rows[index] = map;
+        } else {
+          rows.add(map);
+        }
+        changed = true;
+      }
+      if (changed) await _codingBox.put(localKey, rows);
+    });
+  }
+
+  // يدفع معلقات إعدادات الموظفين
+  Future<void> syncPendingEmployeeSettings(String companyCode) =>
+      OfflineWriteQueue.instance.syncPending(_settingsAdapter, companyCode);
+
+  // عدد إعدادات الموظفين المعلقة
+  int pendingEmployeeSettingsCount(String companyCode) =>
+      OfflineWriteQueue.instance.pendingCount(_settingsAdapter, companyCode);
+
+  // الإعدادات المرفوضة (شاشة الرفض)
+  List<Map<String, dynamic>> rejectedEmployeeSettings(String companyCode) =>
+      OfflineWriteQueue.instance.rejectedOps(_settingsAdapter, companyCode);
+
+  // يسقط إعدادات مرفوضة بقرار المستخدم
+  Future<void> discardRejectedEmployeeSettings(
+      String companyCode, String key) async {
+    final box = CachePartitions.isBoxOpen(employeeSettingsPendingBox)
+        ? CachePartitions.box(employeeSettingsPendingBox)
+        : null;
+    final raw = box?.get(key);
+    final data = raw is Map && raw['data'] is Map
+        ? Map<String, dynamic>.from(raw['data'] as Map)
+        : <String, dynamic>{};
+    await OfflineWriteQueue.instance.discard(_settingsAdapter, key);
+    final employee = data['employee_code']?.toString() ?? '';
+    if (employee.isEmpty) return;
+    await CachePartitions.run(() async {
+      final localKey = _employeeSettingsKey(companyCode);
+      final current = _codingBox.get(localKey);
+      if (current is! List) return;
+      final kept = current
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) => e['employee_code']?.toString() != employee)
+          .toList();
+      await _codingBox.put(localKey, kept);
     });
   }
 
@@ -2521,6 +2700,8 @@ class HRService {
         readScope.check();
         await _codingBox.put(_employeeSettingsKey(companyCode), list);
         readScope.check();
+        // الصفوف المعلقة ليست عند الخادم — أعد دمجها بعد الاستبدال
+        await _restorePendingSettings(companyCode);
 
         print("✅ [employee-settings] FULL SYNC: ${list.length} سجل");
       } catch (e) {
@@ -2860,3 +3041,133 @@ class HRService {
 // - لازم CachePartitions.openBox('hr_pending_box') في main.dart
 // - لازم CachePartitions.openBox('coding_box') في main.dart
 // ============================================================
+
+
+/// موائم قسم الإجازات لطابور الكتابة
+class VacationQueueAdapter extends QueueSectionAdapter {
+  final HRService _svc;
+  VacationQueueAdapter(this._svc);
+
+  @override
+  String get section => 'vacations';
+
+  @override
+  Future<QueueUploadResult> upload(Map<String, dynamic> op) async {
+    final rawData = op['data'];
+    if (rawData is! Map) {
+      return const QueueUploadResult.rejected('عملية بلا بيانات');
+    }
+    final data = Map<String, dynamic>.from(rawData);
+    final company = op['company_code']?.toString() ?? '';
+    final int id = (data['id'] as num?)?.toInt() ?? 0;
+    if (company.isEmpty || id == 0) {
+      return const QueueUploadResult.rejected('عملية إجازة غير صالحة');
+    }
+
+    try {
+      if (op['action'] == 'delete') {
+        final r = await AuthHttp.delete(Uri.parse(
+                '${ApiConstants.baseUrl}/hr/vacations/delete/$company/$id'))
+            .timeout(const Duration(seconds: 15));
+        // 404 = السجل غير موجود أصلًا: تقارب، لا رفض
+        if (r.statusCode == 200 || r.statusCode == 404) {
+          return const QueueUploadResult.ok();
+        }
+        if (r.statusCode >= 500) {
+          return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})');
+        }
+        return QueueUploadResult.rejected(_serverDetailHr(r.body));
+      }
+
+      final payload = Map<String, dynamic>.from(data)
+        ..remove('sync_status')
+        ..remove('local_id');
+      if (id < 0) payload.remove('id');
+      final r = await AuthHttp.post(
+        Uri.parse('${ApiConstants.baseUrl}/hr/vacations/save'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      ).timeout(const Duration(seconds: 15));
+      if (r.statusCode == 200) {
+        final decoded = jsonDecode(r.body);
+        if (decoded is! Map) {
+          return const QueueUploadResult.retry('لم تصل نتيجة حفظ صالحة');
+        }
+        await _svc._applyVacationAck(company, id, decoded);
+        return const QueueUploadResult.ok();
+      }
+      if (r.statusCode >= 500) {
+        return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})');
+      }
+      return QueueUploadResult.rejected(_serverDetailHr(r.body));
+    } catch (e) {
+      return QueueUploadResult.retry(friendlyConnectivityError(e));
+    }
+  }
+}
+
+// يستخرج رسالة الخادم العربية من جسم الرد
+String _serverDetailHr(String body) {
+  try {
+    final j = jsonDecode(body);
+    final d = j is Map ? j['detail'] : null;
+    if (d is String && d.trim().isNotEmpty) return d.trim();
+    if (d is List && d.isNotEmpty) return d.first.toString();
+  } catch (_) {}
+  return 'رفض الخادم العملية';
+}
+
+
+/// موائم قسم إعدادات الموظفين لطابور الكتابة
+class EmployeeSettingsQueueAdapter extends QueueSectionAdapter {
+  final HRService _svc;
+  EmployeeSettingsQueueAdapter(this._svc);
+
+  @override
+  String get section => 'employee_settings';
+
+  @override
+  Future<QueueUploadResult> upload(Map<String, dynamic> op) async {
+    final rawData = op['data'];
+    if (rawData is! Map) {
+      return const QueueUploadResult.rejected('عملية بلا بيانات');
+    }
+    final data = Map<String, dynamic>.from(rawData);
+    final company = op['company_code']?.toString() ?? '';
+    final employee = data['employee_code']?.toString() ?? '';
+    if (company.isEmpty || employee.isEmpty) {
+      return const QueueUploadResult.rejected('إعدادات موظف غير صالحة');
+    }
+    if (op['action'] == 'delete') {
+      return const QueueUploadResult.rejected('إعدادات الموظف لا تُحذف من هنا');
+    }
+
+    final payload = Map<String, dynamic>.from(data)
+      ..remove('sync_status')
+      ..remove('local_id');
+    final id = (payload['id'] as num?)?.toInt() ?? 0;
+    if (id < 0) payload.remove('id');
+
+    try {
+      final r = await AuthHttp.post(
+        Uri.parse('${ApiConstants.baseUrl}/hr/employee-settings/save'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      ).timeout(const Duration(seconds: 15));
+      if (r.statusCode == 200) {
+        final decoded = jsonDecode(r.body);
+        if (decoded is! Map) {
+          return const QueueUploadResult.retry('لم تصل نتيجة حفظ صالحة');
+        }
+        await _svc._applySettingsAck(company, employee, decoded);
+        return const QueueUploadResult.ok();
+      }
+      if (r.statusCode >= 500) {
+        return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})');
+      }
+      return QueueUploadResult.rejected(_serverDetailHr(r.body));
+    } catch (e) {
+      return QueueUploadResult.retry(friendlyConnectivityError(e));
+    }
+  }
+}

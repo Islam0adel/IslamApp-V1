@@ -8,6 +8,7 @@ import '../../services/notifications_service.dart';
 import '../../services/fcm_service.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/permissions_service.dart';
+import '../widgets/page_refresh_button.dart';
 
 // شرح إعدادات إشعارات النظام
 /// Explains how the browser permission, the mute switch and background
@@ -402,6 +403,13 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       extendBodyBehindAppBar: true,
       backgroundColor: Colors.transparent,
       appBar: AppBar(
+        actions: [
+          PageRefreshButton(
+            companyCode: widget.companyCode,
+            localOnly: true,
+            onRefreshed: () async { if (mounted) setState(() {}); },
+          ),
+        ],
         backgroundColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,

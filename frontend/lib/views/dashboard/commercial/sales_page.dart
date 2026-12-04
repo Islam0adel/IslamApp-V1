@@ -1617,6 +1617,9 @@ class _SalesPageState extends State<SalesPage> {
   // يبني واجهة العنصر ويعيد شجرة العناصر
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
+        companyCode: widget.companyCode,
+        lastSyncKey: 'last_sync_sales_${widget.companyCode}',
+        refreshSection: 'sales',
         title:
             widget.editItem == null ? 'فاتورة مبيعات' : 'تعديل فاتورة مبيعات',
         child: _loading

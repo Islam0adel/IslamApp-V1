@@ -15,6 +15,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../../services/permissions_service.dart'; // ✅ استيراد خدمة الصلاحيات
 import '../../services/notification_focus.dart';
 import '../../services/export_service.dart';
+import '../widgets/page_refresh_button.dart';
 // import '../../core/constants.dart'; // ✅ استيراد الثوابت لـ LAST_SYNC_DAILY
 
 // صفحة سجل اليومية
@@ -563,6 +564,13 @@ class _DailyHistoryPageState extends State<DailyHistoryPage> {
       return Scaffold(
         extendBodyBehindAppBar: true,
         appBar: AppBar(
+        actions: [
+          PageRefreshButton(
+            companyCode: widget.companyCode,
+            localOnly: true,
+            onRefreshed: () async { if (mounted) setState(() {}); },
+          ),
+        ],
           title: Text("سجل الحركات",
               style: TextStyle(
                   fontFamily: 'Cairo', color: AppTheme.textMainFor(context))),

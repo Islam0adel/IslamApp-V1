@@ -78,7 +78,10 @@ class _SalesTreasuryBalancesPageState extends State<SalesTreasuryBalancesPage> {
   // يبني واجهة الصفحة
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
-      title: 'أرصدة خزائن المبيعات',
+        companyCode: widget.companyCode,
+        lastSyncKey: 'last_sync_sales_${widget.companyCode}',
+        refreshSection: 'sales',
+        title: 'أرصدة خزائن المبيعات',
       child: _busy
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(

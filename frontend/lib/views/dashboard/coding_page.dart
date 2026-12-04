@@ -32,6 +32,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   final CodingService _codingService = CodingService();
 
   bool _isLoading = false;
+  bool _saveInFlight = false;
   bool _isEditMode = false;
 
   final TextEditingController _nameController = TextEditingController();
@@ -207,8 +208,22 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
             bottom: false,
             child: _isLoading
                 ? Center(
-                    child: CircularProgressIndicator(
-                        color: AppTheme.textMainFor(context)))
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(
+                            color: AppTheme.textMainFor(context)),
+                        if (_saveInFlight) ...[
+                          const SizedBox(height: 12),
+                          Text("جارٍ الحفظ…",
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 13,
+                                  color: AppTheme.textMainFor(context))),
+                        ],
+                      ],
+                    ),
+                  )
                 : SingleChildScrollView(
                     padding: EdgeInsets.fromLTRB(15, 15, 15, 15 + MediaQuery.viewPaddingOf(context).bottom),
                     child: Column(
@@ -575,7 +590,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
         return;
       }
 
-      setState(() => _isLoading = true);
+      setState(() { _isLoading = true; _saveInFlight = true; });
       try {
         // ✅ حفظ تكويد عادي
         double cleanPercent = double.tryParse(
@@ -616,7 +631,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
             ),
           );
           if (confirmed != true) {
-            setState(() => _isLoading = false);
+            setState(() { _isLoading = false; _saveInFlight = false; });
             return;
           }
           confirmZero = true;
@@ -660,7 +675,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
       } catch (e) {
         _showSnackBar("خطأ: $e", AppTheme.dangerStrongFor(context));
       } finally {
-        setState(() => _isLoading = false);
+        setState(() { _isLoading = false; _saveInFlight = false; });
       }
     });
   }
@@ -681,7 +696,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
           companyCode: widget.companyCode,
           category: _selectedCategory,
         );
-        setState(() => _isLoading = false);
+        setState(() { _isLoading = false; _saveInFlight = false; });
         if (!mounted) return;
 
         showModalBottomSheet(
@@ -691,7 +706,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
           builder: (ctx) => _buildModal(items),
         );
       } catch (e) {
-        setState(() => _isLoading = false);
+        setState(() { _isLoading = false; _saveInFlight = false; });
         _showSnackBar(
             "حدث خطأ أثناء المعاينة", AppTheme.dangerStrongFor(context));
       }
@@ -774,7 +789,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                     category: _selectedCategory,
                                     code: initialItems[i].code,
                                   );
-                                  setState(() => _isLoading = false);
+                                  setState(() { _isLoading = false; _saveInFlight = false; });
                                   if (isDeleted) {
                                     _showSnackBar(
                                       "تم الحذف بنجاح",

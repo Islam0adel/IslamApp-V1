@@ -6,6 +6,7 @@ import '../../services/permissions_service.dart';
 import '../../views/widgets/glass_card.dart';
 import 'reports_page.dart';
 import 'advanced_reports_page.dart';
+import '../widgets/page_refresh_button.dart';
 
 // لوحة التقارير
 class ReportsDashboardPage extends StatelessWidget {
@@ -232,6 +233,13 @@ class ReportsDashboardPage extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
+        actions: [
+          PageRefreshButton(
+            companyCode: companyCode,
+            localOnly: true,
+            onRefreshed: null,
+          ),
+        ],
         title: const Text('لوحة التقارير',
             style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
         backgroundColor: AppTheme.appBarBg,

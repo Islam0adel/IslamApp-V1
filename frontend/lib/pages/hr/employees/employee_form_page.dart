@@ -8,6 +8,7 @@ import '../../../core/theme.dart';
 import '../../../views/widgets/glass_card.dart';
 import '../../../services/employee_service.dart';
 import '../../../services/permissions_service.dart';
+import '../../../services/offline_write_queue.dart';
 import '../../../models/employee_model.dart';
 
 // صفحة إضافة أو تعديل موظف
@@ -282,6 +283,14 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
   // يتحقق من البيانات ويحفظها
   Future<void> _save() async {
     return CachePartitions.run(() async {
+      // صفحات الإدارة/الموظفين تنتظر الخادم (قراره): بلا شبكة رسالة فورية
+      // واضحة بدل التعليق أو استثناء خام.
+      if (!connectivityLooksOnline()) {
+        _showSnackBar(
+            'هذه العملية تحتاج اتصالاً بالإنترنت. لم يُحفظ شيء',
+            AppTheme.warningOrangeFor(context));
+        return;
+      }
       if (!_formKey.currentState!.validate()) {
         _showSnackBar(
           "يرجى تصحيح الأخطاء أولاً",
@@ -362,7 +371,7 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
         if (!mounted) return;
         setState(() => _isSaving = false);
         _showSnackBar(
-          "خطأ: $e",
+          friendlyConnectivityError(e),
           AppTheme.dangerStrongFor(context),
         );
       }

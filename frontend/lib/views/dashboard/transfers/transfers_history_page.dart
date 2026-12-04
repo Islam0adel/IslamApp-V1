@@ -92,6 +92,8 @@ class _TransfersHistoryPageState extends State<TransfersHistoryPage> {
   // يبني واجهة العنصر ويعيد شجرة العناصر
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
+        companyCode: widget.companyCode,
+        refreshSection: 'transfers',
         title: 'معاينة التحويلات المخزنية',
         child: _busy
             ? const Center(child: CircularProgressIndicator())

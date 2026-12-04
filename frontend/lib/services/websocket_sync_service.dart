@@ -896,6 +896,15 @@ class WebSocketSyncService {
       return;
     }
 
+    // لا تدهس عملية معلقة: التعديل المحلي أحدث من صدى الخادم
+    final pendingCod = CachePartitions.box('coding_pending_box')
+        .get('${companyCode}_${category}_$code');
+    if (pendingCod is Map &&
+        pendingCod['discarded'] != true &&
+        pendingCod['action'] == 'save') {
+      return;
+    }
+
     final String key = "${companyCode}_$category";
 
     List<Map<String, dynamic>> list = [];
@@ -1010,6 +1019,15 @@ class WebSocketSyncService {
         print(
           "⚠️ لا يوجد doc_id في رسالة الجرد",
         );
+        return;
+      }
+
+      // لا تدهس عملية معلقة: التعديل المحلي أحدث من صدى الخادم
+      final pendingInv =
+          CachePartitions.box('inventory_pending_box').get(docId);
+      if (pendingInv is Map &&
+          pendingInv['discarded'] != true &&
+          pendingInv['action'] == 'save') {
         return;
       }
 
@@ -1147,6 +1165,15 @@ class WebSocketSyncService {
         print(
           '⚠️ لا يوجد doc_id في رسالة المورد',
         );
+        return;
+      }
+
+      // لا تدهس عملية معلقة: التعديل المحلي أحدث من صدى الخادم
+      final pendingRaw =
+          CachePartitions.box('purchases_pending_box').get(docId);
+      if (pendingRaw is Map &&
+          pendingRaw['discarded'] != true &&
+          pendingRaw['action'] == 'save') {
         return;
       }
 
@@ -1313,6 +1340,16 @@ class WebSocketSyncService {
         print(
           "⚠️ لا يوجد doc_id في رسالة التسوية",
         );
+        return;
+      }
+
+      // لا تدهس عملية معلقة: التعديل المحلي أحدث من صدى الخادم
+      final pendingSet =
+          CachePartitions.box('supplier_settlement_pending_box')
+              .get(docId);
+      if (pendingSet is Map &&
+          pendingSet['discarded'] != true &&
+          pendingSet['action'] == 'save') {
         return;
       }
 

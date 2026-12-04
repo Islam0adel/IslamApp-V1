@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/inventory_page.dart
+import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 
 import 'dart:io';
@@ -1327,6 +1328,12 @@ class _InventoryPageState extends State<InventoryPage> {
     if (!PermissionsService().canShowInventory) {
       return Scaffold(
         appBar: AppBar(
+          actions: [
+            PageRefreshButton(
+              companyCode: widget.companyCode,
+              section: 'inventory',
+            ),
+          ],
           title: Text(
             'الجرد',
             style: TextStyle(

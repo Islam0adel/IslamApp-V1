@@ -104,7 +104,10 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
   // يبني واجهة الصفحة
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
-      title: 'تحصيل من عميل',
+        companyCode: widget.companyCode,
+        lastSyncKey: 'last_sync_customer_payments_${widget.companyCode}',
+        refreshSection: 'customer-payments',
+        title: 'تحصيل من عميل',
       child: ListView(padding: const EdgeInsets.all(16), children: [
         DropdownButtonFormField<String>(
             initialValue: _customers.any((c) => '${c['code']}' == _customer)

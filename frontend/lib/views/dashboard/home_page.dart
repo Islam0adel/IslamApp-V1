@@ -33,6 +33,8 @@ import '../../services/web_loading_helper.dart';
 import '../../pages/hr/hr_dashboard_page.dart'; // ← NEW
 import '../../services/notification_router.dart'; // ⭐ Deep Link
 import '../../services/deep_link_service.dart'; // ⭐ Pending pattern
+import 'rejected_operations_page.dart';
+import '../widgets/sync_status_chip.dart';
 
 // الصفحة الرئيسية
 class HomePage extends StatefulWidget {
@@ -1034,6 +1036,8 @@ class _HomePageState extends State<HomePage>
                 const SizedBox(height: 10),
                 _buildHeader(),
                 const SizedBox(height: 15),
+                RejectedOperationsBanner(companyCode: widget.companyCode),
+                SyncStatusChip(companyCode: widget.companyCode),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [

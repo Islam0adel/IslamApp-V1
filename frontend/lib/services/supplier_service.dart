@@ -1,4 +1,6 @@
 // frontend/lib/services/supplier_service.dart
+import 'dart:async';
+
 import 'cache_partitions.dart';
 
 import 'dart:convert';
@@ -12,6 +14,7 @@ import 'permissions_service.dart';
 import 'read_authorization_snapshot.dart';
 import 'staged_changes.dart';
 import 'sync_read_access.dart';
+import 'offline_write_queue.dart';
 
 // خدمة الموردين: تجلب معاملات الموردين وتخزنها محليًا وتزامنها مع الخادم
 class SupplierService {
@@ -199,42 +202,47 @@ class SupplierService {
         model.paidAmount = 0.0;
 
         // --------------------------------------------------------
-        // الحفظ في السيرفر
+        // حفظ محلي فوري + رفع في الخلفية (نمط الحضور)
+        //
+        // قرار المستخدم: كل صفحات الحفظ تعمل بأسلوب الحضور —
+        // تحديث محلي فوري والصفحة جاهزة لإدخال جديد، والخادم
+        // يلحق عند توفر الاتصال، ورفضه يظهر في شاشة الرفض.
         // --------------------------------------------------------
 
-        final response = await AuthHttp.post(
-          Uri.parse(
-            '$baseUrl/supplier/save',
-          ),
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode(
-            model.toMap(),
-          ),
+        final bool isNewLocalDoc =
+            model.docId == null || model.docId.toString().isEmpty;
+
+        if (isNewLocalDoc) {
+          model.docId = _newLocalDocId();
+        }
+
+        final String docId = model.docId.toString();
+
+        await _saveLocalTransaction(
+          model,
+          syncStatus: 'pending',
         );
 
-        if (response.statusCode != 200) {
-          return {
-            'success': false,
-            'error': 'فشل حفظ الفاتورة في السيرفر '
-                'HTTP ${response.statusCode}: '
-                '${response.body}',
-          };
+        // العملية المعلقة تحمل القيم الكاملة (بلا إخفاء التكلفة) —
+        // الخادم يحتاجها؛ الحفظ المحلي أعلاه هو الذي يخفيها.
+        final Map<String, dynamic> opData = _toMapString(model.toMap());
+        opData['doc_id'] = docId;
+        if (isNewLocalDoc) {
+          opData['provisional_serial'] = true;
         }
 
-        final result = jsonDecode(response.body) as Map<String, dynamic>;
+        await OfflineWriteQueue.instance.enqueueSave(
+          _purchasesAdapter,
+          key: docId,
+          companyCode: model.companyCode,
+          data: opData,
+        );
 
-        final docId = result['doc_id']?.toString() ?? '';
-
-        if (docId.isEmpty) {
-          return {
-            'success': false,
-            'error': 'السيرفر لم يرجع doc_id',
-          };
-        }
-
-        model.docId = docId;
+        // رفع خلفية فوري إن وُجد اتصال — لا يُنتظَر
+        unawaited(
+          OfflineWriteQueue.instance
+              .syncPending(_purchasesAdapter, model.companyCode),
+        );
 
         // --------------------------------------------------------
         // حفظ محلي
@@ -266,7 +274,7 @@ class SupplierService {
           'success': true,
           'doc_id': docId,
           'serial': model.serial,
-          'action': result['action']?.toString() ?? 'update',
+          'action': 'pending',
         };
       } catch (e) {
         return {
@@ -283,8 +291,9 @@ class SupplierService {
 
   // يحفظ معاملة المورد في التخزين المحلي
   Future<void> _saveLocalTransaction(
-    SupplierTransactionModel model,
-  ) async {
+    SupplierTransactionModel model, {
+    String syncStatus = 'synced',
+  }) async {
     return CachePartitions.run(() async {
       try {
         final String newKey = '${model.companyCode}_'
@@ -372,6 +381,7 @@ class SupplierService {
 
         localItem['doc_id'] = docId;
         localItem['is_deleted'] = false;
+        localItem['sync_status'] = syncStatus;
 
         // من لا يملك حق التكلفة: لا تُخزَّن أسعار ولا إجماليات على
         // الجهاز (الخادم يحفظ القيم الصحيحة ويزوّد بها أصحاب الحق
@@ -473,6 +483,21 @@ class SupplierService {
         final serial = _toInt(map['serial']);
         if (serial > maxSerial) maxSerial = serial;
       }
+    }
+
+    // المعلّقات غير المرفوعة تحجز أرقامها أيضًا — لا رقم مكرر محليًا
+    final pendingBox = CachePartitions.box('purchases_pending_box');
+    for (final key in pendingBox.keys) {
+      final raw = pendingBox.get(key);
+      if (raw is! Map || raw['discarded'] == true) continue;
+      final data = raw['data'];
+      if (data is! Map) continue;
+      if (data['company_code']?.toString() != companyCode ||
+          data['branch_code']?.toString() != branchCode) {
+        continue;
+      }
+      final serial = _toInt(data['serial']);
+      if (serial > maxSerial) maxSerial = serial;
     }
 
     return maxSerial + 1;
@@ -840,22 +865,34 @@ class SupplierService {
   ) async {
     return CachePartitions.run(() async {
       try {
-        final response = await AuthHttp.delete(
-          Uri.parse(
-            '$baseUrl/supplier/delete/'
-            '$companyCode/$docId',
-          ),
+        // حذف متفائل: يظهر محذوفًا فورًا + يدخل الطابور (الحذف يكسب)
+        await _softDeleteLocalTransaction(companyCode, docId);
+        await OfflineWriteQueue.instance.enqueueDelete(
+          _purchasesAdapter,
+          key: docId,
+          companyCode: companyCode,
+        );
+        unawaited(
+          OfflineWriteQueue.instance
+              .syncPending(_purchasesAdapter, companyCode),
+        );
+        return true;
+      } catch (e) {
+        print(
+          '❌ خطأ أثناء حذف حركة المورد: $e',
         );
 
-        if (response.statusCode != 200) {
-          print(
-            '❌ فشل حذف حركة المورد: '
-            '${response.statusCode}',
-          );
+        return false;
+      }
+    });
+  }
 
-          return false;
-        }
-
+  // Soft Delete محلي فوري لحركة مورد (يستدعيه الحذف المتفائل)
+  Future<void> _softDeleteLocalTransaction(
+    String companyCode,
+    String docId,
+  ) async {
+    return CachePartitions.run(() async {
         // ============================================================
         // Soft Delete محلياً
         //
@@ -914,14 +951,6 @@ class SupplierService {
           break;
         }
 
-        return true;
-      } catch (e) {
-        print(
-          '❌ خطأ أثناء حذف حركة المورد: $e',
-        );
-
-        return false;
-      }
     });
   }
 
@@ -1016,6 +1045,9 @@ class SupplierService {
           '(${data.length} حركة)',
         );
         await _commitV2(companyCode, v2Candidate);
+        // المعلّقات غير المرفوعة لا يعرفها الخادم — أعد دمجها بعد أي تحديث
+        await _restorePendingLocalRows(companyCode);
+
       } catch (e) {
         print(
           '❌ فشل FULL SYNC للموردين: $e',
@@ -1493,4 +1525,239 @@ class SupplierService {
         ) ??
         0;
   }
+
+  // ============================================================
+  // طابور عدم الاتصال — مشتريات
+  // ============================================================
+
+  static int _localDocSeq = 0;
+
+  late final PurchasesQueueAdapter _purchasesAdapter =
+      PurchasesQueueAdapter(this);
+
+  String _newLocalDocId() {
+    _localDocSeq += 1;
+    return 'local-${DateTime.now().toUtc().microsecondsSinceEpoch}-$_localDocSeq';
+  }
+
+  /// يستدعيه main.dart عند عودة الاتصال/المزامنة لدفع معلّقات المشتريات
+  Future<void> syncPendingPurchases([String? companyCode]) {
+    return OfflineWriteQueue.instance
+        .syncPending(_purchasesAdapter, companyCode);
+  }
+
+  /// عدد معلّقات الشركة (للعرض: مؤشر "يُرفع في الخلفية")
+  int pendingPurchasesCount(String companyCode) {
+    return OfflineWriteQueue.instance
+        .pendingCount(_purchasesAdapter, companyCode);
+  }
+
+  /// معلّقات مرفوضة من الخادم (تغذي شاشة الرفض)
+  List<Map<String, dynamic>> rejectedPurchases(String companyCode) {
+    return OfflineWriteQueue.instance
+        .rejectedOps(_purchasesAdapter, companyCode);
+  }
+
+  /// يسقط عملية شراء مرفوضة بقرار المستخدم: تُسقط من الطابور وتُخفى محليًا
+  /// (لا تُرفع أبدًا بعدها، ولا تبقى ظاهرة كأنها محفوظة).
+  Future<void> discardRejectedPurchase(
+      String companyCode, String docId) async {
+    await OfflineWriteQueue.instance.discard(_purchasesAdapter, docId);
+    await _softDeleteLocalTransaction(companyCode, docId);
+  }
+
+  /// عند إجابة الخادم: يثبّت doc_id/الرقم الرسميين على الصف المحلي
+  Future<void> _applySaveAck(
+    String oldDocId,
+    String newDocId,
+    int serial,
+    String? updatedAt,
+  ) async {
+    return CachePartitions.run(() async {
+      for (final key in _supplierBox.keys.toList()) {
+        final raw = _supplierBox.get(key);
+        if (raw is! List) continue;
+        bool changed = false;
+        final List<dynamic> list = [];
+        for (final item in raw) {
+          if (item is Map &&
+              item['doc_id']?.toString() == oldDocId) {
+            final m = _toMapString(item);
+            m['doc_id'] = newDocId;
+            if (serial > 0) m['serial'] = serial;
+            if (updatedAt != null) m['updated_at'] = updatedAt;
+            m['sync_status'] = 'synced';
+            m.remove('provisional_serial');
+            list.add(m);
+            changed = true;
+          } else {
+            list.add(item);
+          }
+        }
+        if (changed) {
+          await _supplierBox.put(key, list);
+        }
+      }
+    });
+  }
+
+  /// بعد FULL SYNC (replace): صفوف المعلّقات ليست عند الخادم — أعد دمجها
+  Future<void> _restorePendingLocalRows(String companyCode) async {
+    return CachePartitions.run(() async {
+      final pendingBox = CachePartitions.box('purchases_pending_box');
+      for (final key in pendingBox.keys.toList()) {
+        final raw = pendingBox.get(key);
+        if (raw is! Map ||
+            raw['discarded'] == true ||
+            raw['action'] != 'save' ||
+            raw['company_code']?.toString() != companyCode) {
+          continue;
+        }
+        final data = raw['data'];
+        if (data is! Map) continue;
+        final map = _toMapString(data);
+        final docId = map['doc_id']?.toString() ?? '';
+        if (docId.isEmpty) continue;
+
+        bool exists = false;
+        for (final k in _supplierBox.keys) {
+          final rawList = _supplierBox.get(k);
+          if (rawList is! List) continue;
+          for (final item in rawList) {
+            if (item is Map && item['doc_id']?.toString() == docId) {
+              exists = true;
+              break;
+            }
+          }
+          if (exists) break;
+        }
+        if (exists) continue;
+
+        map['is_deleted'] = false;
+        map['sync_status'] = 'pending';
+        if (!PermissionsService().canViewCostPrices) {
+          map.remove('total_amount');
+          map.remove('totalAmount');
+          final rawItems = map['items'];
+          if (rawItems is List) {
+            map['items'] = rawItems.map((e) {
+              if (e is Map) {
+                final m = Map<String, dynamic>.from(e);
+                m.remove('price');
+                m.remove('total');
+                m.remove('discountAmount');
+                m.remove('discountRate');
+                return m;
+              }
+              return e;
+            }).toList();
+          }
+        }
+
+        final listKey = '${map['company_code']}_'
+            '${map['branch_code']}_'
+            '${map['date']}';
+        final rawList = _supplierBox.get(listKey);
+        final List<dynamic> list = rawList is List ? List.from(rawList) : [];
+        list.add(map);
+        await _supplierBox.put(listKey, list);
+      }
+    });
+  }
+
+  int _toIntLocal(dynamic v) => _toInt(v);
 }
+
+/// موائم قسم المشتريات لطابور الكتابة — يرفع للخادم ويطبّق الإجابة محليًا
+class PurchasesQueueAdapter extends QueueSectionAdapter {
+  final SupplierService _svc;
+  PurchasesQueueAdapter(this._svc);
+
+  @override
+  String get section => 'purchases';
+
+  @override
+  Future<QueueUploadResult> upload(Map<String, dynamic> op) async {
+    final company = op['company_code']?.toString() ?? '';
+
+    if (op['action'] == 'delete') {
+      final data = op['data'];
+      final docId =
+          data is Map ? data['doc_id']?.toString() ?? '' : '';
+      if (docId.isEmpty) return const QueueUploadResult.ok();
+      // حذف مستند محلي لم يصل الخادم أصلًا: لا شيء يُحذف هناك
+      if (docId.startsWith('local-')) {
+        return const QueueUploadResult.ok();
+      }
+      try {
+        final r = await AuthHttp.delete(
+          Uri.parse('${ApiConstants.baseUrl}/supplier/delete/$company/$docId'),
+        ).timeout(const Duration(seconds: 15));
+        if (r.statusCode == 200 || r.statusCode == 404) {
+          return const QueueUploadResult.ok();
+        }
+        if (r.statusCode >= 500) {
+          return QueueUploadResult.retry(
+            'خطأ خادم مؤقت (HTTP ${r.statusCode})',
+          );
+        }
+        return QueueUploadResult.rejected(_serverDetail(r.body));
+      } catch (e) {
+        return QueueUploadResult.retry(friendlyConnectivityError(e));
+      }
+    }
+
+    final rawData = op['data'];
+    if (rawData is! Map) {
+      return const QueueUploadResult.rejected('عملية بلا بيانات');
+    }
+    final data = Map<String, dynamic>.from(rawData);
+    if (data['provisional_serial'] == true) {
+      data['serial'] = 0; // الخادم يخصص الرقم الرسمي (المرحلة 1ب)
+    }
+
+    try {
+      final r = await AuthHttp.post(
+        Uri.parse('${ApiConstants.baseUrl}/supplier/save'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(data),
+      ).timeout(const Duration(seconds: 15));
+
+      if (r.statusCode == 200) {
+        final result = jsonDecode(r.body) as Map<String, dynamic>;
+        final newDocId = result['doc_id']?.toString() ?? '';
+        final newSerial =
+            (result['serial'] as num?)?.toInt() ??
+                _svc._toIntLocal(data['serial']);
+        if (newDocId.isNotEmpty) {
+          await _svc._applySaveAck(
+            data['doc_id']?.toString() ?? '',
+            newDocId,
+            newSerial,
+            result['updated_at']?.toString(),
+          );
+        }
+        return const QueueUploadResult.ok();
+      }
+      if (r.statusCode >= 500) {
+        return QueueUploadResult.retry(
+          'خطأ خادم مؤقت (HTTP ${r.statusCode})',
+        );
+      }
+      return QueueUploadResult.rejected(_serverDetail(r.body));
+    } catch (e) {
+      return QueueUploadResult.retry(friendlyConnectivityError(e));
+    }
+  }
+}
+
+String _serverDetail(String body) {
+  try {
+    final j = jsonDecode(body);
+    final d = j['detail'];
+    if (d is String && d.isNotEmpty) return d;
+    if (d is List && d.isNotEmpty) return d.first.toString();
+  } catch (_) {}
+  return 'رفض الخادم العملية';
+}
+

@@ -18,6 +18,7 @@ import '../../services/permissions_service.dart';
 import '../../services/export_service.dart';
 import '../../services/stock_balance_service.dart';
 import '../../services/commercial_service.dart';
+import '../widgets/page_refresh_button.dart';
 
 // صفحة التقارير
 class ReportsPage extends StatefulWidget {
@@ -1057,6 +1058,11 @@ class _ReportsPageState extends State<ReportsPage> {
         backgroundColor: AppTheme.appBarBgTint,
         elevation: 0,
         actions: [
+          PageRefreshButton(
+            companyCode: widget.companyCode,
+            localOnly: true,
+            onRefreshed: () async { if (mounted) setState(() {}); },
+          ),
           if (PermissionsService().canShareReports)
             Padding(
               padding:

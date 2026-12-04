@@ -14,6 +14,7 @@ import '../../views/dashboard/reset_page.dart';
 import '../../views/auth/forgot_password_screen.dart';
 import 'notification_settings_page.dart';
 import 'pending_ownership_page.dart';
+import '../widgets/page_refresh_button.dart';
 
 // صفحة الإعدادات
 class SettingsPage extends StatefulWidget {
@@ -92,6 +93,13 @@ class _SettingsPageState extends State<SettingsPage>
       child: Scaffold(
         extendBodyBehindAppBar: true,
         appBar: AppBar(
+        actions: [
+          PageRefreshButton(
+            companyCode: _companyCode,
+            localOnly: true,
+            onRefreshed: () async { if (mounted) setState(() {}); },
+          ),
+        ],
           title: Text('الإعدادات',
               style: TextStyle(
                   fontFamily: 'Cairo',

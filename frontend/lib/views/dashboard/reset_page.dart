@@ -5,6 +5,7 @@ import '../../views/widgets/glass_card.dart';
 import '../../core/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/reset_data_service.dart';
+import '../widgets/page_refresh_button.dart';
 
 // صفحة إعادة ضبط البيانات
 class ResetPage extends StatefulWidget {
@@ -132,6 +133,13 @@ class _ResetPageState extends State<ResetPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        actions: [
+          PageRefreshButton(
+            companyCode: _companyCode,
+            localOnly: true,
+            onRefreshed: () async { if (mounted) setState(() {}); },
+          ),
+        ],
         title: Text(
           'إعادة تعيين البيانات',
           style: TextStyle(

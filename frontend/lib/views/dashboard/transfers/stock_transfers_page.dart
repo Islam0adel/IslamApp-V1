@@ -243,7 +243,9 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
   @override
   Widget build(BuildContext context) {
     return CommercialPageFrame(
-      title: widget.editItem == null ? 'تحويل مخزني' : 'تعديل تحويل مخزني',
+        companyCode: widget.companyCode,
+        refreshSection: 'transfers',
+        title: widget.editItem == null ? 'تحويل مخزني' : 'تعديل تحويل مخزني',
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [

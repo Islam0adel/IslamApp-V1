@@ -1,0 +1,487 @@
+// frontend/lib/views/dashboard/rejected_operations_page.dart
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../models/inventory_model.dart';
+import '../../models/supplier_settlement_model.dart';
+import '../../models/supplier_transaction_model.dart';
+import '../../services/coding_service.dart';
+import '../../services/hr_service.dart';
+import '../../services/inventory_service.dart';
+import '../../services/supplier_service.dart';
+import '../../services/supplier_settlement_service.dart';
+import '../../services/treasury_transfer_service.dart';
+import 'inventory_page.dart';
+import 'supplier_page.dart';
+import 'supplier_settlement_page.dart';
+import 'treasury_transfer_page.dart';
+
+// عنصر مرفوض واحد معروض في الشاشة
+class RejectedOperation {
+  final String section; // purchases | inventory | settlements | coding | treasury
+  final String sectionLabel;
+  final String key;
+  final Map<String, dynamic> op;
+
+  const RejectedOperation({
+    required this.section,
+    required this.sectionLabel,
+    required this.key,
+    required this.op,
+  });
+
+  // الحمولة التي أُنشئت محليًا
+  Map<String, dynamic> get data => op['data'] is Map
+      ? Map<String, dynamic>.from(op['data'] as Map)
+      : <String, dynamic>{};
+
+  // سبب الرفض النصي من الخادم
+  String get reason {
+    final raw = op['last_error']?.toString() ?? '';
+    return raw.isEmpty ? 'رفض الخادم العملية' : raw;
+  }
+
+  // سطور وصفية مختصرة (الحقول الموجودة فقط)
+  List<String> get summary {
+    final d = data;
+    String value(List<String> keys) {
+      for (final k in keys) {
+        final v = d[k]?.toString() ?? '';
+        if (v.isNotEmpty && v != 'null' && v != '0') return v;
+      }
+      return '';
+    }
+
+    final parts = <String>[];
+    void add(String label, List<String> keys) {
+      final v = value(keys);
+      if (v.isNotEmpty) parts.add('$label $v');
+    }
+
+    switch (section) {
+      case 'purchases':
+        add('المستند', ['doc_id']);
+        add('المورد', ['supplier_name', 'supplier']);
+        add('الفاتورة', ['serial']);
+        add('القيمة', ['total_amount', 'totalAmount', 'amount']);
+        break;
+      case 'inventory':
+        add('المستند', ['doc_id']);
+        add('الجرد', ['serial']);
+        add('المخزن', ['store_name', 'store', 'warehouse', 'warehouse_name']);
+        add('الكمية', ['total_quantity', 'quantity']);
+        break;
+      case 'settlements':
+        add('المستند', ['doc_id']);
+        add('التسوية', ['serial']);
+        add('المورد', ['supplier_name', 'supplier']);
+        add('المبلغ', ['amount', 'total_amount']);
+        break;
+      case 'coding':
+        add('الكود', ['code']);
+        add('الاسم', ['name']);
+        add('التصنيف', ['category']);
+        break;
+      case 'employee_settings':
+        add('الموظف', ['employee_code']);
+        add('الحضور', ['default_check_in']);
+        add('الانصراف', ['default_check_out']);
+        break;
+      case 'vacations':
+        add('الإجازة', ['name']);
+        add('الموظف', ['employee_code']);
+        add('النوع', ['type']);
+        break;
+      case 'treasury':
+        add('التحويل', ['serial']);
+        add('من', ['from_treasury']);
+        add('إلى', ['to_treasury']);
+        add('المبلغ', ['amount']);
+        break;
+    }
+    add('التاريخ', ['date']);
+    add('الفرع', ['branch_code']);
+    return parts;
+  }
+}
+
+// شاشة العمليات المرفوضة: الخادم رفضها بعد الحفظ المحلي
+/// كل عملية محفوظة محليًا ولم يقبلها الخادم تظهر هنا بسببها النصي، مع قرار
+/// واحد صريح: تجاهلها (تُسقط من الطابور وتُخفى محليًا) أو الرجوع للقسم لعمل
+/// إدخال جديد. لا إعادة محاولة تلقائية لعملية مرفوضة (ستُرفض بنفس السبب).
+class RejectedOperationsPage extends StatefulWidget {
+  final String companyCode;
+
+  const RejectedOperationsPage({super.key, required this.companyCode});
+
+  // مجموع العمليات المرفوضة (للمؤشر في الصفحة الرئيسية)
+  static int totalRejected(String companyCode) {
+    return collect(companyCode).length;
+  }
+
+  // يجمع المرفوضات من كل الأقسام (كل قسم يقرأ صندوقه فقط)
+  static List<RejectedOperation> collect(String companyCode) {
+    final out = <RejectedOperation>[];
+    void add(String section, String label,
+        List<Map<String, dynamic>> ops) {
+      for (final op in ops) {
+        final key = op['_key']?.toString() ?? '';
+        if (key.isEmpty) continue;
+        out.add(RejectedOperation(
+            section: section, sectionLabel: label, key: key, op: op));
+      }
+    }
+
+    try {
+      add('purchases', 'مشتريات', SupplierService().rejectedPurchases(companyCode));
+    } catch (_) {}
+    try {
+      add('inventory', 'جرد', InventoryService().rejectedInventory(companyCode));
+    } catch (_) {}
+    try {
+      add('settlements', 'تسويات موردين',
+          SupplierSettlementService().rejectedSettlements(companyCode));
+    } catch (_) {}
+    try {
+      add('coding', 'تكويد', CodingService().rejectedCoding(companyCode));
+    } catch (_) {}
+    try {
+      add('vacations', 'إجازات', HRService().rejectedVacations(companyCode));
+    } catch (_) {}
+    try {
+      add('employee_settings', 'إعدادات موظفين',
+          HRService().rejectedEmployeeSettings(companyCode));
+    } catch (_) {}
+    try {
+      add('treasury', 'تحويلات خزنة',
+          TreasuryTransferService().rejectedTransfers(companyCode));
+    } catch (_) {}
+    return out;
+  }
+
+  // ينشئ كائن الحالة المرتبط بهذا العنصر
+  @override
+  State<RejectedOperationsPage> createState() => _RejectedOperationsPageState();
+}
+
+// حالة شاشة العمليات المرفوضة
+class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
+  List<RejectedOperation> _items = const [];
+  bool _busy = false;
+
+  // يهيّئ حالة الشاشة عند إنشائها
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  // يعيد تحميل المرفوضات
+  void _reload() {
+    final items = RejectedOperationsPage.collect(widget.companyCode);
+    if (mounted) setState(() => _items = items);
+  }
+
+  // يسقط العملية المرفوضة بقرار المستخدم
+  Future<void> _discard(RejectedOperation item) async {
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تجاهل العملية المرفوضة؟'),
+        content: Text(
+            '${item.sectionLabel} · ${item.summary.take(3).join(' · ')}\n\n'
+            'لن تُرفع للخادم بعد الآن، وستختفي من القوائم. الإدخال نفسه لن يُحفظ على الخادم — إن كان مطلوبًا فأعد إدخاله من القسم.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تجاهل')),
+        ],
+      ),
+    );
+    if (agreed != true) return;
+    setState(() => _busy = true);
+    try {
+      switch (item.section) {
+        case 'purchases':
+          await SupplierService()
+              .discardRejectedPurchase(widget.companyCode, item.key);
+          break;
+        case 'inventory':
+          await InventoryService().discardRejectedInventory(item.key);
+          break;
+        case 'settlements':
+          await SupplierSettlementService()
+              .discardRejectedSettlement(item.key);
+          break;
+        case 'coding':
+          await CodingService().discardRejectedCoding(item.key);
+          break;
+        case 'vacations':
+          await HRService()
+              .discardRejectedVacation(widget.companyCode, item.key);
+          break;
+        case 'employee_settings':
+          await HRService()
+              .discardRejectedEmployeeSettings(widget.companyCode, item.key);
+          break;
+        case 'treasury':
+          await TreasuryTransferService().discardRejectedTransfer(item.key);
+          break;
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _busy = false);
+    _reload();
+  }
+
+  // يفتح القسم نفسه في وضع التعديل على نفس السجل المرفوض.
+  // الحفظ من الصفحة يعيد إدراج العملية في الطابور كعملية عادية معلّقة
+  // (نفس المفتاح ونفس الهوية، مراجعة أعلى، وبدون سبب الرفض القديم).
+  Future<void> _editRejected(RejectedOperation item) async {
+    final raw = item.op['data'];
+    if (raw is! Map) return;
+    final data = Map<String, dynamic>.from(raw);
+    final prefs = await SharedPreferences.getInstance();
+    final userName = prefs.getString('user_name');
+    if (!mounted) return;
+
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تعديل العملية وإعادة رفعها'),
+        content: const Text(
+            'هتفتح شاشة القسم على نفس السجل. عدّل اللي اتسبب في الرفض واحفظ.\n\n'
+            'السجل هيبقى في الطابور من جديد، وهيرجع يترفع تلقائيًا لما النت يبقى موجود. '
+            'لو الخادم رفضه تاني، هيرجع هنا بالسبب الجديد.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تعديل')),
+        ],
+      ),
+    );
+    if (agreed != true || !mounted) return;
+
+    Widget? page;
+    switch (item.section) {
+      case 'purchases':
+        page = SupplierPage(
+          companyCode: widget.companyCode,
+          selectedBranchCode: data['branch_code']?.toString(),
+          userName: userName,
+          editItem: SupplierTransactionModel.fromMap(data),
+        );
+        break;
+      case 'inventory':
+        page = InventoryPage(
+          companyCode: widget.companyCode,
+          selectedBranchCode: data['branch_code']?.toString(),
+          editItem: InventoryModel.fromMap(data),
+        );
+        break;
+      case 'settlements':
+        page = SupplierSettlementPage(
+          companyCode: widget.companyCode,
+          selectedBranchCode: data['branch_code']?.toString(),
+          userName: userName,
+          editItem: SupplierSettlementModel.fromMap(data),
+        );
+        break;
+      case 'treasury':
+        page = TreasuryTransferPage(
+          companyCode: widget.companyCode,
+          userName: userName,
+          selectedBranchCode: data['branch_code']?.toString(),
+          editItem: data,
+        );
+        break;
+      default:
+        page = null;
+    }
+
+    if (page == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+            content: Text('التعديل مش متاح للقسم ده — افتح القسم وأعد الإدخال')),
+      );
+      return;
+    }
+
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page!));
+    if (mounted) _reload();
+  }
+
+  // يبني الواجهة
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('عمليات لم تُقبل من الخادم')),
+        body: Column(children: [
+          const Padding(
+            padding: EdgeInsets.all(12),
+            child: Text(
+                'هذه عمليات حُفظت على جهازك ورفضها الخادم. البيانات لم تُحفظ على الخادم بعد.'),
+          ),
+          if (_busy) const LinearProgressIndicator(),
+          Expanded(
+            child: _items.isEmpty
+                ? const Center(child: Text('لا توجد عمليات مرفوضة.'))
+                : ListView.builder(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: _items.length,
+                    itemBuilder: (context, index) {
+                      final item = _items[index];
+                      return Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(item.sectionLabel,
+                                  style:
+                                      Theme.of(context).textTheme.titleMedium),
+                              const SizedBox(height: 4),
+                              for (final line in item.summary)
+                                Text(line,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium),
+                              const SizedBox(height: 6),
+                              Text('سبب الرفض: ${item.reason}',
+                                  style: TextStyle(
+                                      color:
+                                          Theme.of(context).colorScheme.error)),
+                              Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TextButton.icon(
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _editRejected(item),
+                                      icon: const Icon(Icons.edit_outlined),
+                                      label: const Text('تعديل'),
+                                    ),
+                                    TextButton.icon(
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _discard(item),
+                                      icon: const Icon(Icons.delete_outline),
+                                      label: const Text('تجاهل'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+// شريط تنبيه في الصفحة الرئيسية يظهر فقط عند وجود مرفوضات
+class RejectedOperationsBanner extends StatefulWidget {
+  final String companyCode;
+
+  const RejectedOperationsBanner({super.key, required this.companyCode});
+
+  // ينشئ كائن الحالة المرتبط بهذا العنصر
+  @override
+  State<RejectedOperationsBanner> createState() =>
+      _RejectedOperationsBannerState();
+}
+
+// حالة شريط التنبيه
+class _RejectedOperationsBannerState extends State<RejectedOperationsBanner> {
+  int _count = 0;
+  Timer? _timer;
+
+  // يهيّئ حالة الشاشة عند إنشائها
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    // رفض الخادم يحدث في الخلفية: التنبيه يظهر دون انتظار تفاعل
+    _timer = Timer.periodic(const Duration(seconds: 20), (_) => _load());
+  }
+
+  // يحرّر الموارد المستخدمة عند إغلاق الشاشة
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  // يقرأ عدد المرفوضات
+  void _load() {
+    int count = 0;
+    try {
+      count = RejectedOperationsPage.totalRejected(widget.companyCode);
+    } catch (_) {}
+    if (mounted && count != _count) setState(() => _count = count);
+  }
+
+  // يفتح الشاشة ثم يعيد القراءة
+  Future<void> _open() async {
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) =>
+                RejectedOperationsPage(companyCode: widget.companyCode)));
+    _load();
+  }
+
+  // يبني الواجهة
+  @override
+  Widget build(BuildContext context) {
+    if (_count <= 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: Theme.of(context).colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          onTap: _open,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(children: [
+              Icon(Icons.report_problem_outlined,
+                  color: Theme.of(context).colorScheme.onErrorContainer),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$_count عملية لم يقبلها الخادم — اضغط للمراجعة',
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onErrorContainer,
+                      fontWeight: FontWeight.bold),
+                ),
+              ),
+              Icon(Icons.chevron_left,
+                  color: Theme.of(context).colorScheme.onErrorContainer),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}

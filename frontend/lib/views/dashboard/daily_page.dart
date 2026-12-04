@@ -19,6 +19,7 @@ import 'daily_history_page.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../services/permissions_service.dart'; // ✅ استيراد خدمة الصلاحيات
 import '../../services/supplier_settlement_service.dart';
+import '../widgets/page_refresh_button.dart';
 
 // صفحة إدخال اليومية
 class DailyPage extends StatefulWidget {
@@ -486,6 +487,11 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
           centerTitle: true,
           toolbarHeight: 70,
           actions: [
+            PageRefreshButton(
+              companyCode: widget.companyCode,
+              localOnly: true,
+              onRefreshed: () async { if (mounted) setState(() {}); },
+            ),
             // ✅ صلاحية استيراد من اكسل
             if (!isEditMode && canImport)
               Padding(

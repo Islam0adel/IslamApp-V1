@@ -274,6 +274,16 @@
 
   <!-- تحميل سكربت قراءة التغييرات المؤقتة من جهة الصفحة -->
   <script src="staged-sync-page.js"></script>
+
+  <!-- ⭐ تسجيل عامل خدمة هيكل التطبيق (فتح بدون إنترنت بعد أول تحميل) -->
+  <!-- شبكة أولًا مع رجوع للكاش؛ لا يخزّن بيانات، ملفات التطبيق فقط -->
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.register("app-shell-sw.js").catch(function () {});
+      });
+    }
+  </script>
   <!-- ⭐ ========== App Badge Helper ========== -->
   <!-- سكربت شارة التطبيق: يعرض رقم الإشعارات على الأيقونة ويمسحه -->
   <script>

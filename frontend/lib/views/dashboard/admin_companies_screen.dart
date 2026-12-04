@@ -8,6 +8,7 @@ import '../../core/theme.dart';
 import '../../services/company_service.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/permissions_service.dart';
+import '../../services/offline_write_queue.dart';
 
 // شاشة إدارة الشركات للمدير العام
 class AdminCompaniesScreen extends StatefulWidget {
@@ -84,6 +85,14 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
   // يضيف شركة جديدة
   Future<void> _addCompany() async {
     return CachePartitions.run(() async {
+      // صفحات الإدارة/الموظفين تنتظر الخادم (قراره): بلا شبكة رسالة فورية
+      // واضحة بدل التعليق أو استثناء خام.
+      if (!connectivityLooksOnline()) {
+        _showSnackBar(
+            'هذه العملية تحتاج اتصالاً بالإنترنت. لم يُحفظ شيء',
+            AppTheme.warningOrangeFor(context));
+        return;
+      }
       if (!_formKey.currentState!.validate()) return;
       setState(() => _isLoading = true);
       try {
@@ -111,6 +120,14 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
   // يعدّل بيانات الشركة
   Future<void> _updateCompany() async {
     return CachePartitions.run(() async {
+      // صفحات الإدارة/الموظفين تنتظر الخادم (قراره): بلا شبكة رسالة فورية
+      // واضحة بدل التعليق أو استثناء خام.
+      if (!connectivityLooksOnline()) {
+        _showSnackBar(
+            'هذه العملية تحتاج اتصالاً بالإنترنت. لم يُحفظ شيء',
+            AppTheme.warningOrangeFor(context));
+        return;
+      }
       if (!_editFormKey.currentState!.validate()) return;
       setState(() => _isLoading = true);
       try {

@@ -45,6 +45,23 @@ class ResetDataService {
     });
   }
 
+  // يمسح عمليات الطابور المعلقة للشركة (وإلا رفعها الطابور بعد إعادة البناء)
+  Future<void> _clearPendingQueue(String boxName, String companyCode) async {
+    return CachePartitions.run(() async {
+      if (!CachePartitions.isBoxOpen(boxName)) return;
+      final box = CachePartitions.box(boxName);
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null || uid.isEmpty) return;
+      final keys = box.keys.where((key) {
+        final op = box.get(key);
+        return op is Map &&
+            op['company_code']?.toString() == companyCode &&
+            op['user_uid'] == uid;
+      }).toList();
+      if (keys.isNotEmpty) await box.deleteAll(keys);
+    });
+  }
+
   // ============================================================
   // إعادة تعيين اليوميات
   // ============================================================
@@ -102,6 +119,7 @@ class ResetDataService {
         await box.delete(k);
       }
 
+      await _clearPendingQueue('coding_pending_box', companyCode);
       await _codingService.fetchAllCoding(companyCode);
     });
   }
@@ -114,6 +132,7 @@ class ResetDataService {
     return CachePartitions.run(() async {
       final box = CachePartitions.box('inventory_box');
       await _clearCompanyRecords(box, companyCode);
+      await _clearPendingQueue('inventory_pending_box', companyCode);
       await _inventoryService.fetchAllInventory(companyCode);
     });
   }
@@ -126,6 +145,7 @@ class ResetDataService {
     return CachePartitions.run(() async {
       final box = CachePartitions.box('supplier_box');
       await _clearCompanyRecords(box, companyCode);
+      await _clearPendingQueue('purchases_pending_box', companyCode);
       await _supplierService.fetchAllSupplier(companyCode);
     });
   }
@@ -170,6 +190,10 @@ class ResetDataService {
           await pending.deleteAll(keys);
         }
       }
+
+      // 2ب) امسح طابور الإجازات المعلق
+      await _clearPendingQueue('vacations_pending_box', companyCode);
+      await _clearPendingQueue('employee_settings_pending_box', companyCode);
 
       // 3) امسح كاش التقارير المالية
       final cacheToDelete = <dynamic>[];

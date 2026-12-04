@@ -557,6 +557,24 @@ Future<bool> _runDataSync(String companyCode) async {
         }
 
         // ──────────────────────────────────────────────────────
+        // دفع طوابير الكتابة (مشتريات/جرد/تسويات/تكويد/خزنة) عند عودة الاتصال
+        // ──────────────────────────────────────────────────────
+        try {
+          await SupplierService().syncPendingPurchases(companyCode);
+          await InventoryService().syncPendingInventory(companyCode);
+          await SupplierSettlementService()
+              .syncPendingSettlements(companyCode);
+          await CodingService().syncPendingCoding(companyCode);
+          await TreasuryTransferService().syncPendingTransfers(companyCode);
+          await HRService().syncPendingVacations(companyCode);
+          await HRService().syncPendingEmployeeSettings(companyCode);
+          print("  ✅ طوابير الكتابة");
+        } catch (e) {
+          succeeded = false;
+          print("  ❌ طوابير الكتابة: $e");
+        }
+
+        // ──────────────────────────────────────────────────────
         // الأرصدة المحلية
         // ──────────────────────────────────────────────────────
         try {

@@ -602,6 +602,9 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
   // يبني واجهة العنصر ويعيد شجرة العناصر
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
+        companyCode: widget.companyCode,
+        lastSyncKey: 'last_sync_returns_${widget.companyCode}',
+        refreshSection: 'returns',
         title: widget.editItem == null ? 'مرتجع مبيعات' : 'تعديل مرتجع مبيعات',
         child: ListView(padding: const EdgeInsets.all(16), children: [
           DropdownButtonFormField<JMap>(

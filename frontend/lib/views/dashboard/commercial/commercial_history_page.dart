@@ -103,6 +103,13 @@ class _CommercialHistoryPageState extends State<CommercialHistoryPage> {
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
       title: widget.title,
+      companyCode: widget.companyCode,
+      refreshSection:
+          widget.kind == 'returns' ? 'returns' : 'customer-payments',
+      lastSyncKey: widget.kind == 'returns'
+          ? 'last_sync_returns'
+          : 'last_sync_customer_payments',
+      onRefreshed: _load,
       child: _busy
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(

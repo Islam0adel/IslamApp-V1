@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/treasury_transfer_page.dart
+import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
@@ -226,6 +227,12 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
               canPop: !_isLoading,
               child: Scaffold(
                 appBar: AppBar(
+                  actions: [
+                    PageRefreshButton(
+                      companyCode: widget.companyCode,
+                      section: 'treasury',
+                    ),
+                  ],
                   title: const Text("تحويل بين الخزائن",
                       style: TextStyle(
                           fontFamily: 'Cairo', fontWeight: FontWeight.bold)),

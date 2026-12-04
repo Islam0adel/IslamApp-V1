@@ -9,6 +9,7 @@ import '../widgets/permission_editor_state.dart';
 import '../../services/permission_hierarchy.dart';
 import '../../services/permission_editor_snapshot.dart';
 import '../../services/read_authorization_snapshot.dart';
+import '../../services/offline_write_queue.dart';
 import '../../services/websocket_sync_service.dart';
 import 'dart:async'; // ← NEW: للـ StreamSubscription
 import 'package:flutter/material.dart';
@@ -294,6 +295,14 @@ class _PermissionsPageState extends State<PermissionsPage> {
   Future<void> savePermissions() async {
     return CachePartitions.run(() async {
       if (!_editorReady || selectedUserId == null) return;
+      // حفظ الصلاحيات ينتظر الخادم (قراره): بلا شبكة رسالة فورية واضحة
+      if (!connectivityLooksOnline()) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: const Text(
+                'هذه العملية تحتاج اتصالاً بالإنترنت. لم يُحفظ شيء'),
+            backgroundColor: AppTheme.warningOrangeFor(context)));
+        return;
+      }
       final editor = _editor!;
       final target = selectedUserId!;
       final requestId = _loadUserRequestId;

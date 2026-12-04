@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/supplier_settlement_page.dart
+import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 
 import 'package:flutter/material.dart';
@@ -503,6 +504,12 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
 
     return Scaffold(
       appBar: AppBar(
+        actions: [
+          PageRefreshButton(
+            companyCode: widget.companyCode,
+            section: 'settlements',
+          ),
+        ],
         title: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
