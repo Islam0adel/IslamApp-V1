@@ -1,6 +1,7 @@
 // frontend/lib/views/dashboard/supplier_settlement_history_page.dart
 import '../../services/cache_partitions.dart';
 
+import '../widgets/glass_dropdown.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import 'package:intl/intl.dart';
@@ -1183,7 +1184,7 @@ class _SupplierSettlementHistoryPageState
                                 Row(
                                   children: [
                                     Expanded(
-                                      child: DropdownButtonFormField<String?>(
+                                      child: GlassDropdownField<String?>(
                                         initialValue: _selectedSupplier,
                                         dropdownColor:
                                             AppTheme.dropdownBackground(

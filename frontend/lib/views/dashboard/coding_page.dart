@@ -7,6 +7,7 @@ import '../../services/coding_service.dart';
 import '../../models/coding_model.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../services/permissions_service.dart';
+import '../../services/form_draft_store.dart';
 
 // امتداد يعيد أول عنصر أو null
 extension _CodingFirstOrNull<T> on Iterable<T> {
@@ -53,6 +54,14 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   String? _selectedStoreBranch;
   List<Map<String, String>> _storeBranches = [];
 
+  // مسودة الكتابة المحلية
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.coding,
+    recordId: null,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -74,7 +83,63 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     _selectedStoreBranch = _storeBranches.firstOrNull?['code'];
     _wholesalePriceController.addListener(_calculateProfit);
     _sellingPriceController.addListener(_calculateProfit);
+    _draft.bind([
+      _nameController,
+      _codeController,
+      _barcodeController,
+      _wholesalePriceController,
+      _sellingPriceController,
+    ]);
     _loadNextCode();
+    _draft.load().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  // يلتقط ما كُتب في الصفحة للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final name = _nameController.text.trim();
+    final barcode = _barcodeController.text.trim();
+    final wholesale = _wholesalePriceController.text.trim();
+    final selling = _sellingPriceController.text.trim();
+    if (name.isEmpty &&
+        barcode.isEmpty &&
+        wholesale.isEmpty &&
+        selling.isEmpty &&
+        _selectedType == null) {
+      return const {};
+    }
+    return {
+      'name': _nameController.text,
+      'code': _codeController.text,
+      'barcode': _barcodeController.text,
+      'wholesale': _wholesalePriceController.text,
+      'selling': _sellingPriceController.text,
+      'category': _selectedCategory,
+      'type': _selectedType,
+      'branch': _selectedStoreBranch,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      final category = data['category']?.toString();
+      if (category != null && category.isNotEmpty) {
+        _selectedCategory = category;
+        _isEditMode = false;
+      }
+      final type = data['type']?.toString();
+      _selectedType = (type == null || type.isEmpty) ? null : type;
+      final branch = data['branch']?.toString();
+      if (branch != null && branch.isNotEmpty) _selectedStoreBranch = branch;
+      _nameController.text = data['name']?.toString() ?? '';
+      _codeController.text = data['code']?.toString() ?? '';
+      _barcodeController.text = data['barcode']?.toString() ?? '';
+      _wholesalePriceController.text = data['wholesale']?.toString() ?? '';
+      _sellingPriceController.text = data['selling']?.toString() ?? '';
+    });
   }
 
   // يحسب هامش الربح من سعري الجملة والقطاعي
@@ -240,6 +305,8 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                     padding: EdgeInsets.fromLTRB(15, 15, 15, 15 + MediaQuery.viewPaddingOf(context).bottom),
                     child: Column(
                       children: [
+                        FormDraftBar(
+                            draft: _draft, onResolved: () => setState(() {})),
                         GlassCard(
                           child: Column(
                             children: [
@@ -867,6 +934,8 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
 
   // يمسح حقول الإدخال
   void _clearControllers() {
+    // الصفحة اتفرغت بقصد: المسودة القديمة تُمسح
+    _draft.clear();
     _nameController.clear();
     _codeController.clear();
     _barcodeController.clear();
@@ -905,6 +974,8 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _nameController.dispose();
     _codeController.dispose();
     _barcodeController.dispose();

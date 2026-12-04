@@ -2,6 +2,7 @@
 import '../widgets/visibility_page_shell.dart';
 import '../../services/cache_partitions.dart';
 import '../../services/staged_inbox.dart';
+import '../../services/form_draft_store.dart';
 import 'treasury_transfers_page.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -1660,6 +1661,12 @@ class _HomePageState extends State<HomePage>
     // ... باقي الكود زي ما هو
 
     disposeGlobalListener();
+    // مسودات الكتابة تُمسح عند تسجيل الخروج (قرار المستخدم)
+    try {
+      await FormDraftStore.clearForSession();
+    } catch (e) {
+      print('⚠️ Draft clear on logout: $e');
+    }
     CachePartitions.suspend();
 
     // 3) امسح prefs

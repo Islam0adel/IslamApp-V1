@@ -493,8 +493,15 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
         });
       },
       child: Scaffold(
+          extendBodyBehindAppBar: true,
           appBar: AppBar(
-              title: Text('مراجعة صلاحيات ${widget.companyName}'),
+              backgroundColor: AppTheme.appBarBg,
+              elevation: 0,
+              iconTheme: IconThemeData(color: AppTheme.textMainFor(context)),
+              title: Text('مراجعة صلاحيات ${widget.companyName}',
+                  style: TextStyle(
+                      color: AppTheme.textMainFor(context),
+                      fontFamily: 'Cairo')),
               actions: [
                 IconButton(
                     tooltip: 'إعادة تحميل المراجعة',
@@ -507,7 +514,18 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
                           },
                     icon: const Icon(Icons.refresh))
               ]),
-          body: Directionality(
+          body: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: AppTheme.dashGradientIndigo(context),
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: SafeArea(
+                  child: Padding(
+                      padding: const EdgeInsets.only(top: kToolbarHeight),
+                      child: Directionality(
               textDirection: TextDirection.rtl,
               child: _busy && _review == null
                   ? const Center(child: CircularProgressIndicator())
@@ -657,5 +675,5 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
                               'توجد تعديلات غير محفوظة. احفظ المسودة ثم راجعها قبل التفعيل.'),
                         if (_busy) const LinearProgressIndicator(),
                       ]
-                    ]))));
+                    ])))))));
 }

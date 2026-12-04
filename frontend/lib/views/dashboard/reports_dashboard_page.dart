@@ -143,6 +143,8 @@ class ReportsDashboardPage extends StatelessWidget {
   Widget _card(BuildContext context, String title, IconData icon, Color color,
           VoidCallback onTap) =>
       GlassCard(
+          // مسافة موحّدة بين كروت اللوحات في كل التطبيق
+          margin: const EdgeInsets.only(bottom: 12),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Row(

@@ -1,5 +1,6 @@
 // frontend/lib/services/revocation_service.dart
 import 'cache_partitions.dart';
+import 'form_draft_store.dart';
 import 'hr_cache_scope.dart';
 import 'journal_cache.dart';
 import 'staged_inbox.dart';
@@ -63,6 +64,25 @@ class RevocationService {
   // ----------------------------------------------------------
 
   /// صناديق كاملة لكل قسم (تُحذف منها مفاتيح الشركة عند السحب).
+  /// مسودات الكتابة المملوكة لكل قسم: تُمسح مع سحب الصلاحية.
+  static const Map<String, List<String>> _sectionDrafts = {
+    'حركة الجرد': [DraftPages.inventory],
+    'حسابات الموردين': [DraftPages.purchase],
+    'تسويات الموردين': [DraftPages.supplierSettlement],
+    'المبيعات': [DraftPages.sales],
+    'المرتجعات': [DraftPages.saleReturn],
+    'التحويلات المخزنية': [DraftPages.stockTransfer],
+    'حسابات العملاء': [DraftPages.customerPayment],
+    'حركة الخزينة': [DraftPages.journal, DraftPages.treasuryTransfer],
+    'أرصدة خزائن المبيعات': [DraftPages.journal, DraftPages.treasuryTransfer],
+    'التكويد': [DraftPages.coding],
+    'الموارد البشرية': [
+      DraftPages.employee,
+      DraftPages.attendance,
+      DraftPages.vacation
+    ],
+  };
+
   static const Map<String, List<String>> _sectionBoxes = {
     'حركة الجرد': ['inventory_box'],
     'حسابات الموردين': ['supplier_box'],
@@ -805,6 +825,9 @@ class RevocationService {
             filter: (k) =>
                 k.startsWith('${companyCode}_hr') ||
                 k == '${companyCode}_employees');
+      }
+      for (final page in _sectionDrafts[section] ?? const <String>[]) {
+        await FormDraftStore.clearPage(page);
       }
       await _holdOps(companyCode, section, ownerUid: ownerUid);
     });

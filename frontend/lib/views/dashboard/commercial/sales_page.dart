@@ -10,9 +10,11 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../../../core/theme.dart';
+import '../../widgets/glass_card.dart';
 import '../../../services/commercial_service.dart';
 import '../../../services/permissions_service.dart';
 import '../../../services/stock_balance_service.dart';
+import '../../../services/form_draft_store.dart';
 import 'commercial_shared.dart';
 
 // صفحة فاتورة المبيعات
@@ -35,7 +37,11 @@ class SalesPage extends StatefulWidget {
 
 // حالة الويدجت SalesPage: تدير بيانات الشاشة وتفاعلاتها
 class _SalesPageState extends State<SalesPage> {
-  static const double _wideBreakpoint = 760;
+  // حقول أصغر على الهاتف
+  bool _mini = false;
+  // أوزان أعمدة سطر الصنف (كود، صنف، كمية، سعر، جملة، إجمالي) وتُضبط بالسحب
+  final List<double> _colW = [2, 5, 2, 2, 2, 2];
+  final ValueNotifier<int> _colTick = ValueNotifier<int>(0);
 
   final _service = CommercialService();
   final _discount = TextEditingController(text: '0');
@@ -68,6 +74,17 @@ class _SalesPageState extends State<SalesPage> {
 
   StreamSubscription<BoxEvent>? _catalogSubscription;
   Timer? _catalogDebounce;
+
+  // القيم الافتراضية عند الفتح
+  String? _initialBranch, _initialStore, _initialCustomer;
+
+  // مسودة الكتابة المحلية
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.sales,
+    recordId: widget.editItem?['id']?.toString(),
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
 
   // ───────────────────────── الحسابات ─────────────────────────
   // يعيد سطور البيع الصالحة
@@ -260,6 +277,8 @@ class _SalesPageState extends State<SalesPage> {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _catalogSubscription?.cancel();
     _catalogDebounce?.cancel();
     _totals.dispose();
@@ -390,7 +409,144 @@ class _SalesPageState extends State<SalesPage> {
       _ensureEntryRow();
       _discountByPct = false;
       _setDiscountPctFromAmount();
+      _initialBranch = _branch;
+      _initialStore = _store;
+      _initialCustomer = _customer;
+      _draft.bind(_draftControllers());
+      _draft.load().then((_) {
+        if (mounted) setState(() {});
+      });
       if (mounted) setState(() => _loading = false);
+    });
+  }
+
+  // كل حقول النص التي تهم المسودة
+  List<TextEditingController> _draftControllers() => [
+        _discount,
+        _discountPct,
+        for (final line in _lines) ...[
+          line.code,
+          line.name,
+          line.qty,
+          line.price
+        ],
+        for (final payment in _payments) payment.amount,
+      ];
+
+  // يلتقط ما كُتب في الفاتورة للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final lines = _lines
+        .where((line) =>
+            !line.isEmpty ||
+            line.qty.text.trim().isNotEmpty ||
+            line.price.text.trim().isNotEmpty)
+        .map((line) => {
+              'code': line.code.text,
+              'name': line.name.text,
+              'qty': line.qty.text,
+              'price': line.price.text,
+            })
+        .toList();
+    final payments = _payments
+        .where((payment) => payment.amount.text.trim().isNotEmpty)
+        .map((payment) => {
+              'method': payment.method,
+              'treasury': payment.treasury,
+              'amount': payment.amount.text,
+            })
+        .toList();
+    final discount = _discount.text.trim();
+    final discountPct = _discountPct.text.trim();
+    final discountTouched = (discount.isNotEmpty && discount != '0') ||
+        (discountPct.isNotEmpty && discountPct != '0');
+    final unchanged = _branch == _initialBranch &&
+        _store == _initialStore &&
+        _customer == _initialCustomer;
+    if (lines.isEmpty &&
+        payments.isEmpty &&
+        !discountTouched &&
+        !_credit &&
+        unchanged) {
+      return const {};
+    }
+    return {
+      'branch': _branch,
+      'store': _store,
+      'customer': _customer,
+      'credit': _credit,
+      'discount': _discount.text,
+      'discount_pct': _discountPct.text,
+      'discount_by_pct': _discountByPct,
+      'lines': lines,
+      'payments': payments,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الفاتورة
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    final branch = data['branch']?.toString();
+    final oldLines = List<SaleLine>.from(_lines);
+    final oldPayments = List<PayLine>.from(_payments);
+    setState(() {
+      if (branch != null && _branches.any((b) => '${b['code']}' == branch)) {
+        _branch = branch;
+        _stores = storesForBranch(widget.companyCode, _branch);
+      }
+      final store = data['store']?.toString();
+      if (store != null && _stores.any((s) => '${s['code']}' == store)) {
+        _store = store;
+      }
+      final customer = data['customer']?.toString();
+      if (customer != null &&
+          _customers.any((c) => '${c['code']}' == customer)) {
+        _customer = customer;
+      }
+      _credit = data['credit'] == true;
+      _discountByPct = data['discount_by_pct'] == true;
+      _lines.clear();
+      for (final row in (data['lines'] as List? ?? const [])) {
+        if (row is! Map) continue;
+        final code = row['code']?.toString() ?? '';
+        final name = row['name']?.toString() ?? '';
+        final product = code.isEmpty
+            ? <String, dynamic>{}
+            : (_productIndex.byCodeOrBarcode(code) ??
+                <String, dynamic>{'code': code, 'name': name});
+        final line = _newSaleLine(product, 0, 0);
+        line.code.text = code;
+        line.name.text = name;
+        line.qty.text = row['qty']?.toString() ?? '';
+        line.price.text = row['price']?.toString() ?? '';
+        _lines.add(line);
+      }
+      _payments.clear();
+      for (final row in (data['payments'] as List? ?? const [])) {
+        if (row is! Map) continue;
+        _payments.add(PayLine(
+          method: row['method']?.toString() ?? '',
+          treasury: row['treasury']?.toString() ?? '',
+          value: n(row['amount']?.toString() ?? ''),
+        ));
+      }
+      if (_payments.isEmpty && _methods.isNotEmpty && _safes.isNotEmpty) {
+        _payments.add(PayLine(
+            method: '${_methods.first['name']}',
+            treasury: '${_safes.first['name']}'));
+      }
+      _discount.text = data['discount']?.toString() ?? '0';
+      _discountPct.text = data['discount_pct']?.toString() ?? '0';
+      _ensureEntryRow();
+    });
+    _draft.bind(_draftControllers());
+    _bumpTotals();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final line in oldLines) {
+        line.dispose();
+      }
+      for (final payment in oldPayments) {
+        payment.dispose();
+      }
     });
   }
 
@@ -403,6 +559,8 @@ class _SalesPageState extends State<SalesPage> {
     if (_lines.isEmpty || !_lines.first.isEmpty) {
       _lines.insert(0, _newSaleLine({}, 0, 0));
     }
+    // سطور جديدة تعني حقولًا جديدة للمسودة
+    _draft.bind(_draftControllers());
   }
 
   // ينقل التركيز إلى صف الإدخال
@@ -567,11 +725,14 @@ class _SalesPageState extends State<SalesPage> {
               alwaysFloat ? FloatingLabelBehavior.always : null,
           isDense: true,
           border: const OutlineInputBorder(),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 12));
+          labelStyle: _mini ? const TextStyle(fontSize: 11) : null,
+          contentPadding: _mini
+              ? const EdgeInsets.symmetric(horizontal: 8, vertical: 7)
+              : const EdgeInsets.symmetric(horizontal: 12, vertical: 12));
 
   // يبني حقولًا متجاوبة مع العرض
   /// يوزّع الحقول في أعمدة حسب عرض الشاشة (1 / 2 / 3 / 6 أعمدة).
+  // ignore: unused_element
   Widget _responsiveFields(List<Widget> children, {double spacing = 10}) =>
       LayoutBuilder(builder: (context, c) {
         final w = c.maxWidth;
@@ -607,6 +768,7 @@ class _SalesPageState extends State<SalesPage> {
       {Color? color, bool big = false}) {
     final c = color ?? AppTheme.accentFor(context);
     return Container(
+      constraints: const BoxConstraints(minHeight: 68),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
           color: c.withAlpha(AppTheme.isDark(context) ? 26 : 15),
@@ -624,7 +786,7 @@ class _SalesPageState extends State<SalesPage> {
               alignment: AlignmentDirectional.centerStart,
               child: Text(value,
                   style: TextStyle(
-                      fontSize: big ? 22 : 17,
+                      fontSize: 18,
                       fontWeight: FontWeight.bold,
                       fontFamily: 'Cairo',
                       color: c)),
@@ -653,6 +815,9 @@ class _SalesPageState extends State<SalesPage> {
           ValueChanged<String?> onChanged) =>
       DropdownButtonFormField<String>(
           isExpanded: true,
+          style: _mini
+              ? TextStyle(fontSize: 12, color: AppTheme.textMainFor(context))
+              : null,
           initialValue: list.any((e) => '${e['code']}' == value) ? value : null,
           decoration: _fieldDecoration(label),
           items: list
@@ -673,6 +838,9 @@ class _SalesPageState extends State<SalesPage> {
         .toList();
     return DropdownButtonFormField<String>(
         isExpanded: true,
+        style: _mini
+            ? TextStyle(fontSize: 12, color: AppTheme.textMainFor(context))
+            : null,
         initialValue: names.contains(current) ? current : null,
         decoration: _fieldDecoration(label),
         items: names
@@ -684,8 +852,14 @@ class _SalesPageState extends State<SalesPage> {
 
   // يبني زر المسح
   Widget _scanButton() => SizedBox(
-        height: 48,
+        height: _mini ? 38 : 48,
         child: FilledButton.tonalIcon(
+          style: AppTheme.isDark(context)
+              ? FilledButton.styleFrom(
+                  backgroundColor: Colors.white.withValues(alpha: 0.05),
+                  foregroundColor: AppTheme.textMainFor(context),
+                  side: BorderSide(color: GlassStyle.cardBorder(context)))
+              : null,
           onPressed: _scan,
           icon: const Icon(Icons.qr_code_scanner),
           label: const FittedBox(
@@ -878,15 +1052,10 @@ class _SalesPageState extends State<SalesPage> {
 
   // يبني تنسيق خلفية السطر
   BoxDecoration _rowDecoration(bool isEntry) {
-    final accent = AppTheme.accentFor(context);
-    final card = AppTheme.surface(context);
     return BoxDecoration(
-      color: isEntry ? Color.alphaBlend(accent.withAlpha(28), card) : card,
-      borderRadius: BorderRadius.circular(10),
-      border: Border.all(
-          color:
-              isEntry ? accent : Theme.of(context).dividerColor.withAlpha(90),
-          width: 1.5),
+      color: GlassStyle.cardFill(context),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: GlassStyle.cardBorder(context), width: 1),
     );
   }
 
@@ -899,31 +1068,35 @@ class _SalesPageState extends State<SalesPage> {
                 fontFamily: 'Cairo',
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
-                color: AppTheme.accentFor(context))),
+                color: AppTheme.textMutedFor(context))),
       );
 
   // يبني رأس جدول الأصناف
   Widget _tableHeader() {
     final showWholesale = PermissionsService().canViewWholesaleInSale;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(7.5, 0, 7.5, 2),
-      child: Row(children: [
-        _headerCell('الكود', 2),
-        const SizedBox(width: 6),
-        _headerCell('الصنف', 5),
-        const SizedBox(width: 6),
-        _headerCell('الكمية', 2),
-        const SizedBox(width: 6),
-        _headerCell('سعر البيع', 2),
-        if (showWholesale) ...[
-          const SizedBox(width: 6),
-          _headerCell('الجملة', 2)
-        ],
-        const SizedBox(width: 6),
-        _headerCell('الإجمالي', 2),
-        const SizedBox(width: 48),
-      ]),
-    );
+    final cols = <(String, int)>[
+      ('الكود', 0),
+      ('الصنف', 1),
+      ('الكمية', 2),
+      ('سعر البيع', 3),
+      if (showWholesale) ('الجملة', 4),
+      ('الإجمالي', 5),
+    ];
+    return LayoutBuilder(builder: (context, c) {
+      return ListenableBuilder(
+        listenable: _colTick,
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.fromLTRB(7.5, 0, 7.5, 2),
+          child: Row(children: [
+            for (var k = 0; k < cols.length; k++) ...[
+              if (k > 0) const SizedBox(width: 6),
+              _headerCell(cols[k].$1, (_colW[cols[k].$2] * 100).round()),
+            ],
+            const SizedBox(width: 48),
+          ]),
+        ),
+      );
+    });
   }
 
   // يبني صفًا للشاشات العريضة
@@ -936,17 +1109,17 @@ class _SalesPageState extends State<SalesPage> {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: _rowDecoration(index == 0),
       child: Row(children: [
-        Expanded(flex: 2, child: _codeField(line, compact: false)),
+        Expanded(flex: (_colW[0] * 100).round(), child: _codeField(line, compact: false)),
         const SizedBox(width: 6),
-        Expanded(flex: 5, child: _nameField(line, compact: false)),
+        Expanded(flex: (_colW[1] * 100).round(), child: _nameField(line, compact: false)),
         const SizedBox(width: 6),
-        Expanded(flex: 2, child: _qtyField(line, compact: false)),
+        Expanded(flex: (_colW[2] * 100).round(), child: _qtyField(line, compact: false)),
         const SizedBox(width: 6),
-        Expanded(flex: 2, child: _priceField(line, compact: false)),
+        Expanded(flex: (_colW[3] * 100).round(), child: _priceField(line, compact: false)),
         if (showWholesale) ...[
           const SizedBox(width: 6),
           Expanded(
-              flex: 2,
+              flex: (_colW[4] * 100).round(),
               child: Text(
                   money(n(line.product['wholesale_price'] ??
                       line.product['wholesalePrice'])),
@@ -954,7 +1127,7 @@ class _SalesPageState extends State<SalesPage> {
         ],
         const SizedBox(width: 6),
         Expanded(
-            flex: 2,
+            flex: (_colW[5] * 100).round(),
             child: Text(money(line.amount),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontWeight: FontWeight.bold))),
@@ -963,6 +1136,7 @@ class _SalesPageState extends State<SalesPage> {
     );
   }
 
+  // ignore: unused_element
   // يبني صفًا مضغوطًا للهاتف
   /// بطاقة للهاتف: الكود والصنف في سطر، والكمية والسعر والإجمالي في سطر.
   Widget _buildCompactRow(int index) {
@@ -1009,7 +1183,7 @@ class _SalesPageState extends State<SalesPage> {
     return KeyedSubtree(
       key: ObjectKey(line),
       child: ListenableBuilder(
-        listenable: Listenable.merge([line.qty, line.price]),
+        listenable: Listenable.merge([line.qty, line.price, _colTick]),
         builder: (context, _) {
           final i = _lines.indexOf(line);
           if (i < 0) return const SizedBox.shrink();
@@ -1021,12 +1195,24 @@ class _SalesPageState extends State<SalesPage> {
 
   // يبني قسم أصناف البيع
   Widget _buildSalesItems() => LayoutBuilder(builder: (context, c) {
-        final wide = c.maxWidth >= _wideBreakpoint;
-        return Column(
+        const wide = true; // سطر واحد لكل صنف على كل المقاسات
+        // على الهاتف عرض الجدول أوسع من الشاشة ويُمرَّر أفقيًا لرؤية باقي الأعمدة
+        const minTableWidth = 720.0;
+        final table = Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (wide) _tableHeader(),
               for (var i = 0; i < _lines.length; i++) _lineRow(i, wide),
+            ]);
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (c.maxWidth < minTableWidth)
+                SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(width: minTableWidth, child: table))
+              else
+                table,
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton.icon(
@@ -1105,7 +1291,7 @@ class _SalesPageState extends State<SalesPage> {
   Widget _creditSwitch() {
     final color = _credit
         ? AppTheme.warningOrangeFor(context)
-        : AppTheme.successFor(context);
+        : AppTheme.extraTealFor(context);
     return Material(
       color: color.withAlpha(28),
       clipBehavior: Clip.antiAlias,
@@ -1113,26 +1299,41 @@ class _SalesPageState extends State<SalesPage> {
         borderRadius: BorderRadius.circular(10),
         side: BorderSide(color: color.withAlpha(160)),
       ),
-      child: SwitchListTile(
-        value: _credit,
-        onChanged: _busy ? null : (v) => setState(() => _credit = v),
-        secondary: Icon(_credit ? Icons.schedule : Icons.payments_outlined,
-            color: color),
-        title: Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const Text('فاتورة آجل',
-                  style: TextStyle(
-                      fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
-              _badge(_credit ? 'مفعّل' : 'متوقف', color),
-            ]),
-        subtitle: Text(
-          _credit
-              ? 'المتبقي بعد المدفوع يُسجَّل على العميل: ${nameOf(_customers, _customer ?? '')}'
-              : 'فاتورة نقدية: تُحصَّل كاملة، واترك المبلغ فارغًا للدفع الكامل.',
-          style: const TextStyle(fontFamily: 'Cairo', fontSize: 12),
-        ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Row(children: [
+          Icon(_credit ? Icons.schedule : Icons.payments_outlined,
+              color: color, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                Row(children: [
+                  const Text('فاتورة آجل',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontFamily: 'Cairo',
+                          fontSize: 13)),
+                  const SizedBox(width: 8),
+                  _badge(_credit ? 'مفعّل' : 'متوقف', color),
+                ]),
+                const SizedBox(height: 2),
+                Text(
+                  _credit
+                      ? 'المتبقي بعد المدفوع يُسجَّل على العميل: ${nameOf(_customers, _customer ?? '')}'
+                      : 'فاتورة نقدية: تُحصَّل كاملة، واترك المبلغ فارغًا للدفع الكامل.',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                ),
+              ])),
+          const SizedBox(width: 8),
+          Switch(
+              value: _credit,
+              onChanged: _busy ? null : (v) => setState(() => _credit = v)),
+        ]),
       ),
     );
   }
@@ -1295,8 +1496,6 @@ class _SalesPageState extends State<SalesPage> {
   // يبني قسم الدفع
   Widget _buildPaymentSection() =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _creditSwitch(),
-        const SizedBox(height: 12),
         Text(
             _credit
                 ? 'المبلغ المدفوع الآن (اختياري)'
@@ -1327,6 +1526,8 @@ class _SalesPageState extends State<SalesPage> {
         ),
         const SizedBox(height: 6),
         _paymentStatus(),
+        const SizedBox(height: 10),
+        _creditSwitch(),
       ]);
 
   // ───────────────────────── الحفظ والطباعة ─────────────────────────
@@ -1425,6 +1626,8 @@ class _SalesPageState extends State<SalesPage> {
           return;
         }
         final saved = await _service.save('sales', data);
+        // دخل الطابور أو حُفظ على الخادم: المسودة انتهت مهمتها
+        await _draft.clear();
         if (printAfter || shareAfter) {
           // المستلم والباقي للعميل للطباعة فقط ولا يُرسلان مع الحفظ.
           await _outputInvoice({
@@ -1568,50 +1771,90 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   // يبني أزرار الإجراءات
-  Widget _buildActions() {
+  Widget _buildActions({bool mini = false}) {
     final canPrint = PermissionsService().hasPermission('المبيعات', 'طباعة');
     final canShare = PermissionsService().hasPermission('المبيعات', 'مشاركة');
+    final h = mini ? 38.0 : 44.0;
+    final pad = EdgeInsets.symmetric(horizontal: mini ? 10 : 14);
+    Widget out(VoidCallback f, IconData i, String t) => SizedBox(
+        height: h,
+        child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+                padding: pad, visualDensity: VisualDensity.compact),
+            onPressed: _busy ? null : f,
+            icon: Icon(i, size: 18),
+            label: Text(t, style: const TextStyle(fontSize: 12))));
     final buttons = <Widget>[
-      FilledButton.icon(
-          onPressed: _busy ? null : () => _save(),
-          icon: const Icon(Icons.save),
-          label: const Text('حفظ')),
+      SizedBox(
+          height: h,
+          child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                  padding: pad, visualDensity: VisualDensity.compact),
+              onPressed: _busy ? null : () => _save(),
+              icon: const Icon(Icons.save, size: 18),
+              label: const Text('حفظ'))),
       if (canPrint) ...[
-        OutlinedButton.icon(
-            onPressed: _busy ? null : () => _save(printAfter: true),
-            icon: const Icon(Icons.print),
-            label: const Text('حفظ وطباعة')),
-        OutlinedButton.icon(
-            onPressed: _busy
-                ? null
-                : () => _outputInvoice(_draftPrintData(), share: false),
-            icon: const Icon(Icons.print_outlined),
-            label: const Text('طباعة بدون حفظ')),
+        out(() => _save(printAfter: true), Icons.print, 'حفظ وطباعة'),
+        out(() => _outputInvoice(_draftPrintData(), share: false),
+            Icons.print_outlined, 'طباعة بدون حفظ'),
       ],
       if (canShare)
-        OutlinedButton.icon(
-            onPressed: _busy ? null : () => _save(shareAfter: true),
-            icon: const Icon(Icons.share),
-            label: const Text('حفظ ومشاركة PDF')),
+        out(() => _save(shareAfter: true), Icons.share, 'حفظ ومشاركة PDF'),
     ];
-    return LayoutBuilder(builder: (context, c) {
-      if (c.maxWidth < 560) {
-        return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final b in buttons)
-                Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: SizedBox(height: 48, child: b)),
-            ]);
-      }
-      return Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          alignment: WrapAlignment.center,
-          children: buttons);
-    });
+    if (mini) {
+      return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            for (var i = 0; i < buttons.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              buttons[i],
+            ]
+          ]));
+    }
+    // شبكة 2×2 محاذية للبداية: أزرار بنفس العرض بدون زر شارد
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (var i = 0; i < buttons.length; i += 2) ...[
+        if (i > 0) const SizedBox(height: 8),
+        Row(children: [
+          Expanded(child: buttons[i]),
+          const SizedBox(width: 8),
+          Expanded(
+              child: i + 1 < buttons.length
+                  ? buttons[i + 1]
+                  : const SizedBox.shrink()),
+        ]),
+      ]
+    ]);
   }
+
+  // شريط سفلي ثابت على الموبايل: الإجمالي المطلوب + الحفظ
+  Widget _mobileBar() => ListenableBuilder(
+      listenable: _totals,
+      builder: (context, _) => Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            decoration: BoxDecoration(
+                color: const Color(0xCC020617),
+                border: Border(
+                    top: BorderSide(color: GlassStyle.line10For(context)))),
+            child: Row(children: [
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                    Text('الإجمالي المطلوب',
+                        style: TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.textMutedFor(context))),
+                    Text(money(_total),
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold)),
+                  ])),
+              const SizedBox(width: 10),
+              Expanded(child: _buildActions(mini: true)),
+            ]),
+          ));
+
 
   // ───────────────────────── البناء ─────────────────────────
   // رقم الإذن المعروض فوق: بيتحسب مرة لكل فرع (عرض فقط، السيرفر يخصص الفعلي)
@@ -1623,6 +1866,52 @@ class _SalesPageState extends State<SalesPage> {
     final n = _serialMemo.putIfAbsent(
         branch, () => _service.nextSerialPreview('sales', widget.companyCode, branch));
     return 'إذن رقم: $n';
+  }
+
+  // حقول الرأس: على الهاتف ستة حقول في سطرين، وعلى الشاشات الكبيرة الأساسية + خيارات إضافية
+  List<Widget> _headerFields(bool mobile) {
+    final prevMini = _mini;
+    _mini = true; // حقول الرأس أصغر على كل المقاسات
+    final branch = _drop('الفرع', _branch, _branches, (v) {
+                            setState(() {
+                              _branch = v;
+                              _stores = storesForBranch(widget.companyCode, v);
+                              if (!_stores.any((e) => '${e['code']}' == _store))
+                                _store =
+                                    _stores.firstOrNull?['code']?.toString();
+                            });
+                          });
+    final store = _drop('المخزن', _store, _stores,
+                              (v) => setState(() => _store = v));
+    final customer = _drop('العميل', _customer, _customers,
+                              (v) => setState(() => _customer = v));
+    final cashier = _peopleDrop('الكاشير', _cashier,
+                                    (v) => setState(() => _cashier = v ?? ''));
+    final seller = _peopleDrop('البائع', _seller,
+                                    (v) => setState(() => _seller = v ?? ''));
+    final scan = _scanButton();
+    _mini = prevMini;
+    if (mobile) {
+      Widget row(List<Widget> w) => Row(children: [
+            for (var i = 0; i < w.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              Expanded(child: w[i]),
+            ]
+          ]);
+      return [
+        row([branch, store, customer]),
+        const SizedBox(height: 6),
+        row([cashier, seller, scan]),
+      ];
+    }
+    return [
+      Row(children: [
+        for (final w in [branch, store, customer, cashier, seller, scan]) ...[
+          Expanded(child: w),
+          if (w != scan) const SizedBox(width: 6),
+        ]
+      ]),
+    ];
   }
 
   // يبني واجهة العنصر ويعيد شجرة العناصر
@@ -1640,31 +1929,69 @@ class _SalesPageState extends State<SalesPage> {
                 key: _form,
                 child: LayoutBuilder(builder: (context, c) {
                   final pad = c.maxWidth < 600 ? 10.0 : 16.0;
-                  return Align(
+                  final mobile = c.maxWidth < 600;
+                  _mini = mobile;
+                  final wide2 = c.maxWidth >= 1000;
+                  return Column(children: [
+                   Expanded(child: Align(
                     alignment: Alignment.topCenter,
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1100),
-                      child: ListView(padding: EdgeInsets.all(pad), children: [
-                        _responsiveFields([
-                          _drop('الفرع', _branch, _branches, (v) {
-                            setState(() {
-                              _branch = v;
-                              _stores = storesForBranch(widget.companyCode, v);
-                              if (!_stores.any((e) => '${e['code']}' == _store))
-                                _store =
-                                    _stores.firstOrNull?['code']?.toString();
-                            });
-                          }),
-                          _drop('المخزن', _store, _stores,
-                              (v) => setState(() => _store = v)),
-                          _drop('العميل', _customer, _customers,
-                              (v) => setState(() => _customer = v)),
-                          _peopleDrop('الكاشير', _cashier,
-                              (v) => setState(() => _cashier = v ?? '')),
-                          _peopleDrop('البائع', _seller,
-                              (v) => setState(() => _seller = v ?? '')),
-                          _scanButton(),
-                        ]),
+                      constraints: BoxConstraints(maxWidth: wide2 ? 1400 : 1100),
+                      child: wide2
+                      ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Expanded(
+                              child: ListView(
+                                  padding: EdgeInsets.all(pad),
+                                  children: [
+                        FormDraftBar(
+                            draft: _draft, onResolved: () => setState(() {})),
+                        ..._headerFields(mobile),
+                        const SizedBox(height: 14),
+                        ListenableBuilder(
+                          listenable: _totals,
+                          builder: (context, _) => _sectionTitle(
+                              'الأصناف (${_validSaleLines.length})',
+                              Icons.shopping_cart_outlined),
+                        ),
+                        _buildSalesItems(),
+                              ])),
+                          SizedBox(
+                              width: 460,
+                              child: ListView(
+                                  padding: EdgeInsets.all(pad),
+                                  children: [
+                        const SizedBox(height: 12),
+                        ListenableBuilder(
+                          listenable: _totals,
+                          builder: (context, _) => Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                GlassCard(
+                                    margin: const EdgeInsets.all(4),
+                                    padding: const EdgeInsets.all(12),
+                                    child: _buildDiscountAndTotals()),
+                                const SizedBox(height: 8),
+                                GlassCard(
+                                    margin: const EdgeInsets.all(4),
+                                    padding: const EdgeInsets.all(12),
+                                    child: _buildPaymentSection()),
+                              ]),
+                        ),
+                                    const SizedBox(height: 14),
+                                    Align(
+                                        alignment: AlignmentDirectional.centerStart,
+                                        child: _buildActions()),
+                        if (_busy)
+                          const Padding(
+                              padding: EdgeInsets.all(16),
+                              child:
+                                  Center(child: CircularProgressIndicator())),
+                              ])),
+                        ])
+                      : ListView(padding: EdgeInsets.all(pad), children: [
+                        FormDraftBar(
+                            draft: _draft, onResolved: () => setState(() {})),
+                        ..._headerFields(mobile),
                         const SizedBox(height: 14),
                         ListenableBuilder(
                           listenable: _totals,
@@ -1679,19 +2006,19 @@ class _SalesPageState extends State<SalesPage> {
                           builder: (context, _) => Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Card(
-                                    child: Padding(
-                                        padding: const EdgeInsets.all(12),
-                                        child: _buildDiscountAndTotals())),
+                                GlassCard(
+                                    margin: const EdgeInsets.all(4),
+                                    padding: const EdgeInsets.all(12),
+                                    child: _buildDiscountAndTotals()),
                                 const SizedBox(height: 8),
-                                Card(
-                                    child: Padding(
-                                        padding: const EdgeInsets.all(12),
-                                        child: _buildPaymentSection())),
+                                GlassCard(
+                                    margin: const EdgeInsets.all(4),
+                                    padding: const EdgeInsets.all(12),
+                                    child: _buildPaymentSection()),
                               ]),
                         ),
                         const SizedBox(height: 14),
-                        _buildActions(),
+                        if (!mobile) _buildActions(),
                         if (_busy)
                           const Padding(
                               padding: EdgeInsets.all(16),
@@ -1699,7 +2026,9 @@ class _SalesPageState extends State<SalesPage> {
                                   Center(child: CircularProgressIndicator())),
                       ]),
                     ),
-                  );
+                  )),
+                  if (mobile) _mobileBar(),
+                  ]);
                 })),
       );
 }

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/theme.dart';
 
 import '../../models/inventory_model.dart';
 import '../../models/supplier_settlement_model.dart';
@@ -405,8 +406,27 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(title: const Text('عمليات لم تُقبل من الخادم')),
-        body: Column(children: [
+        extendBodyBehindAppBar: true,
+        appBar: AppBar(
+            backgroundColor: AppTheme.appBarBg,
+            elevation: 0,
+            iconTheme: IconThemeData(color: AppTheme.textMainFor(context)),
+            title: Text('عمليات لم تُقبل من الخادم',
+                style: TextStyle(
+                    color: AppTheme.textMainFor(context),
+                    fontFamily: 'Cairo'))),
+        body: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: AppTheme.dashGradientIndigo(context),
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+          child: SafeArea(
+              child: Padding(
+                  padding: const EdgeInsets.only(top: kToolbarHeight),
+                  child: Column(children: [
           const Padding(
             padding: EdgeInsets.all(12),
             child: Text(
@@ -477,7 +497,7 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
                     },
                   ),
           ),
-        ]),
+        ])))),
       ),
     );
   }

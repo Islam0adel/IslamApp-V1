@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../../core/theme.dart';
 import '../../../views/widgets/glass_card.dart';
 import '../../../services/employee_service.dart';
+import '../../../services/form_draft_store.dart';
 import '../../../services/permissions_service.dart';
 import '../../../services/offline_write_queue.dart';
 import '../../../models/employee_model.dart';
@@ -103,6 +104,14 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
   DateTime? _hireDate;
   DateTime? _endDate;
 
+  // مسودة الكتابة المحلية
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.employee,
+    recordId: widget.employee?.code,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
   // ============================================================
   // Lifecycle
   // ============================================================
@@ -115,7 +124,115 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
     _initializeForm();
     _attachListeners();
     _fillNextCode();
+    _draft.bind([
+      _codeCtrl,
+      _nameCtrl,
+      _phoneCtrl,
+      _emailCtrl,
+      _nationalIdCtrl,
+      _addressCtrl,
+      _jobTitleCtrl,
+      _departmentCtrl,
+      _salaryCtrl,
+      _userUidCtrl,
+      _userEmailCtrl,
+      _emergencyCtrl,
+      _bankNameCtrl,
+      _bankAccountCtrl,
+      _notesCtrl,
+    ]);
+    _draft.load().then((_) {
+      if (mounted) setState(() {});
+    });
   }
+
+  // يلتقط ما كُتب في استمارة الموظف للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final texts = [
+      _nameCtrl,
+      _phoneCtrl,
+      _emailCtrl,
+      _nationalIdCtrl,
+      _addressCtrl,
+      _jobTitleCtrl,
+      _departmentCtrl,
+      _salaryCtrl,
+      _userUidCtrl,
+      _userEmailCtrl,
+      _emergencyCtrl,
+      _bankNameCtrl,
+      _bankAccountCtrl,
+      _notesCtrl,
+    ];
+    final hasText = texts.any((c) => c.text.trim().isNotEmpty);
+    if (!hasText &&
+        _gender.isEmpty &&
+        _contractType.isEmpty &&
+        _branchCode == null &&
+        _birthDate == null &&
+        _hireDate == null &&
+        _endDate == null) {
+      return const {};
+    }
+    return {
+      'code': _codeCtrl.text,
+      'name': _nameCtrl.text,
+      'phone': _phoneCtrl.text,
+      'email': _emailCtrl.text,
+      'national_id': _nationalIdCtrl.text,
+      'address': _addressCtrl.text,
+      'job_title': _jobTitleCtrl.text,
+      'department': _departmentCtrl.text,
+      'salary': _salaryCtrl.text,
+      'user_uid': _userUidCtrl.text,
+      'user_email': _userEmailCtrl.text,
+      'emergency': _emergencyCtrl.text,
+      'bank_name': _bankNameCtrl.text,
+      'bank_account': _bankAccountCtrl.text,
+      'notes': _notesCtrl.text,
+      'gender': _gender,
+      'contract_type': _contractType,
+      'status': _status,
+      'branch': _branchCode,
+      'birth_date': _dateToStr(_birthDate),
+      'hire_date': _dateToStr(_hireDate),
+      'end_date': _dateToStr(_endDate),
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      _codeCtrl.text = data['code']?.toString() ?? _codeCtrl.text;
+      _nameCtrl.text = data['name']?.toString() ?? '';
+      _phoneCtrl.text = data['phone']?.toString() ?? '';
+      _emailCtrl.text = data['email']?.toString() ?? '';
+      _nationalIdCtrl.text = data['national_id']?.toString() ?? '';
+      _addressCtrl.text = data['address']?.toString() ?? '';
+      _jobTitleCtrl.text = data['job_title']?.toString() ?? '';
+      _departmentCtrl.text = data['department']?.toString() ?? '';
+      _salaryCtrl.text = data['salary']?.toString() ?? '';
+      _userUidCtrl.text = data['user_uid']?.toString() ?? '';
+      _userEmailCtrl.text = data['user_email']?.toString() ?? '';
+      _emergencyCtrl.text = data['emergency']?.toString() ?? '';
+      _bankNameCtrl.text = data['bank_name']?.toString() ?? '';
+      _bankAccountCtrl.text = data['bank_account']?.toString() ?? '';
+      _notesCtrl.text = data['notes']?.toString() ?? '';
+      _gender = data['gender']?.toString() ?? '';
+      _contractType = data['contract_type']?.toString() ?? '';
+      final status = data['status']?.toString();
+      if (status != null && status.isNotEmpty) _status = status;
+      final branch = data['branch']?.toString();
+      _branchCode = (branch == null || branch.isEmpty) ? null : branch;
+      _birthDate = _parseDate(data['birth_date']?.toString() ?? '');
+      _hireDate = _parseDate(data['hire_date']?.toString() ?? '');
+      _endDate = _parseDate(data['end_date']?.toString() ?? '');
+      _hasChanges = true;
+    });
+  }
+
+
 
   // إضافة موظف جديد: يعرض الكود التالي (أعلى كود رقمي + 1) في خانة مقفولة.
   // عرض فقط: السيرفر يخصص الكود النهائي كما هو اليوم.
@@ -141,6 +258,8 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _codeCtrl.dispose();
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
@@ -378,6 +497,8 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
         if (!mounted) return;
 
         if (result['success'] == true) {
+          // دخل الطابور أو حُفظ على الخادم: المسودة انتهت مهمتها
+          await _draft.clear();
           _showSnackBar(
             _isEditMode ? "تم تحديث الموظف" : "تم إضافة الموظف",
             AppTheme.successStrongFor(context),
@@ -583,6 +704,8 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    FormDraftBar(
+                        draft: _draft, onResolved: () => setState(() {})),
                     _buildSection1_Basic(),
                     const SizedBox(height: 16),
                     _buildSection2_Personal(),

@@ -2,6 +2,7 @@
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 
+import '../widgets/glass_dropdown.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import 'package:intl/intl.dart';
@@ -10,6 +11,7 @@ import '../../models/supplier_settlement_model.dart';
 import '../../services/supplier_service.dart';
 import '../../services/supplier_settlement_service.dart';
 import '../../services/permissions_service.dart';
+import '../../services/form_draft_store.dart';
 import '../../views/widgets/glass_card.dart';
 import 'supplier_settlement_history_page.dart';
 
@@ -79,6 +81,19 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
   bool _isLoading = true;
   bool _isSaving = false;
 
+  // القيم الافتراضية عند فتح الصفحة (لمعرفة هل المستخدم غيّر اختيارًا)
+  String? _initialSupplier;
+  String? _initialTreasury;
+  String? _initialMethod;
+
+  // مسودة الكتابة المحلية
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.supplierSettlement,
+    recordId: widget.editItem?.docId,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -87,8 +102,63 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
     _dateController.text = DateFormat('yyyy-MM-dd').format(DateTime.now());
 
     _amountController.addListener(_updateExpectedBalance);
-    _loadData();
+    _draft.bind([_amountController, _statementController, _dateController]);
+    _loadData().then((_) {
+      if (!mounted) return;
+      _initialSupplier = _selectedSupplier;
+      _initialTreasury = _selectedTreasury;
+      _initialMethod = _selectedPaymentMethod;
+      _draft.load().then((_) {
+        if (mounted) setState(() {});
+      });
+    });
   }
+
+  // يلتقط ما كُتب في الصفحة للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final amount = _amountController.text.trim();
+    final statement = _statementController.text.trim();
+    final unchanged = _selectedSupplier == _initialSupplier &&
+        _selectedTreasury == _initialTreasury &&
+        _selectedPaymentMethod == _initialMethod &&
+        !_addSettlementToDaily;
+    if (amount.isEmpty && statement.isEmpty && unchanged) return const {};
+    return {
+      'amount': amount,
+      'statement': statement,
+      'date': _dateController.text,
+      'supplier': _selectedSupplier,
+      'treasury': _selectedTreasury,
+      'method': _selectedPaymentMethod,
+      'add_to_daily': _addSettlementToDaily,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    final supplier = data['supplier']?.toString();
+    setState(() {
+      _amountController.text = data['amount']?.toString() ?? '';
+      _statementController.text = data['statement']?.toString() ?? '';
+      final date = data['date']?.toString();
+      if (date != null && date.isNotEmpty) _dateController.text = date;
+      if (supplier != null && supplier.isNotEmpty) _selectedSupplier = supplier;
+      final treasury = data['treasury']?.toString();
+      if (treasury != null && treasury.isNotEmpty) _selectedTreasury = treasury;
+      final method = data['method']?.toString();
+      if (method != null && method.isNotEmpty) {
+        _selectedPaymentMethod = method;
+      }
+      _addSettlementToDaily = data['add_to_daily'] == true;
+    });
+    if (supplier != null && supplier.isNotEmpty) {
+      await _loadBalance();
+      if (mounted) setState(() {});
+    }
+  }
+
+
 
   // ============================================================
   // تحميل البيانات
@@ -385,6 +455,8 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
         final result = await _service.saveSettlement(model);
 
         if (result['success'] == true) {
+          // دخل الطابور أو حُفظ على الخادم: المسودة انتهت مهمتها
+          await _draft.clear();
           final savedSerial = result['serial'] is num
               ? (result['serial'] as num).toInt()
               : model.serial;
@@ -565,6 +637,8 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
                   padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + MediaQuery.viewPaddingOf(context).bottom),
                   child: Column(
                     children: [
+                      FormDraftBar(
+                          draft: _draft, onResolved: () => setState(() {})),
                       _buildBalanceCard(),
                       const SizedBox(height: 10),
                       _buildForm(),
@@ -717,7 +791,7 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
         child: Column(
           children: [
             // المورد
-            DropdownButtonFormField<String>(
+            GlassDropdownField<String>(
               initialValue: _selectedSupplier,
               dropdownColor: AppTheme.dropdownBackground(context),
               style: TextStyle(color: AppTheme.textMainFor(context)),
@@ -790,7 +864,7 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
             Row(
               children: [
                 Expanded(
-                  child: DropdownButtonFormField<String>(
+                  child: GlassDropdownField<String>(
                     initialValue: _selectedPaymentMethod,
                     dropdownColor: AppTheme.dropdownBackground(context),
                     style: TextStyle(color: AppTheme.textMainFor(context)),
@@ -818,7 +892,7 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: DropdownButtonFormField<String>(
+                  child: GlassDropdownField<String>(
                     initialValue: _selectedTreasury,
                     dropdownColor: AppTheme.dropdownBackground(context),
                     style: TextStyle(color: AppTheme.textMainFor(context)),
@@ -902,6 +976,8 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _amountController.removeListener(_updateExpectedBalance);
     _amountController.dispose();
     _statementController.dispose();

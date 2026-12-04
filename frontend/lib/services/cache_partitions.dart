@@ -42,6 +42,7 @@ class CachePartitions {
     'users_box',
     'journal_save_intents_box',
     'journal_import_batches_box',
+    'form_drafts_box',
   ];
   static const _zoneKey = #islamAppCachePartition;
   static bool _enabled = false;

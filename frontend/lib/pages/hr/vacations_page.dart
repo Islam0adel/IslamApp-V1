@@ -10,6 +10,7 @@ import '../../views/widgets/glass_card.dart';
 import '../../services/employee_service.dart';
 import '../../services/hr_service.dart';
 import '../../services/hr_report_service.dart';
+import '../../services/form_draft_store.dart';
 import '../../models/employee_model.dart';
 import '../../models/hr_models.dart';
 
@@ -298,6 +299,11 @@ class _VacationsPageState extends State<VacationsPage>
       if (!mounted) return;
 
       if (saveResult['success'] == true) {
+        // الإجازة دخلت الطابور المحلي: المسودة انتهت مهمتها
+        await FormDraftStore.clear(
+          page: DraftPages.vacation,
+          record: 'general',
+        );
         // ⭐ الإجازة العامة تؤثر على كل الموظفين → مسح كاش الشركة
         await _invalidateCacheForCompany();
 
@@ -628,6 +634,12 @@ class _VacationsPageState extends State<VacationsPage>
         if (result['success'] == true) {
           setState(() => _settings = updated);
 
+          // مواعيد العمل دخلت الطابور المحلي: المسودة انتهت مهمتها
+          await FormDraftStore.clear(
+            page: DraftPages.vacation,
+            record: 'schedule_${updated.employeeCode}',
+          );
+
           // ⭐ تغيير مواعيد العمل → يؤثر على حسابات كل الشهور
           await _invalidateCacheForEmployee();
 
@@ -682,6 +694,12 @@ class _VacationsPageState extends State<VacationsPage>
 
         if (result['success'] == true) {
           setState(() => _settings = updated);
+
+          // قواعد التأخير دخلت الطابور المحلي: المسودة انتهت مهمتها
+          await FormDraftStore.clear(
+            page: DraftPages.vacation,
+            record: 'delay_${updated.employeeCode}',
+          );
 
           // ⭐ تغيير قواعد التأخير → يؤثر على حسابات كل الشهور
           await _invalidateCacheForEmployee();
@@ -738,6 +756,7 @@ class _VacationsPageState extends State<VacationsPage>
         builder: (ctx) => _AddAdjustmentDialog(
           employeeName: _selectedEmployee!.name,
           month: _currentMonth(),
+          draftId: 'adj_${_currentMonth()}_${_selectedEmployee!.code}',
         ),
       );
 
@@ -832,6 +851,12 @@ class _VacationsPageState extends State<VacationsPage>
             AppTheme.successStrongFor(context),
           );
         }
+
+        // التسوية دخلت الطابور المحلي: المسودة انتهت مهمتها
+        await FormDraftStore.clear(
+          page: DraftPages.vacation,
+          record: 'adj_${_currentMonth()}_${_selectedEmployee!.code}',
+        );
 
         _loadEmployeeData(showLoader: false);
       } catch (e) {
@@ -1945,9 +1970,51 @@ class _AddGeneralVacationDialogState extends State<_AddGeneralVacationDialog> {
   final _nameCtrl = TextEditingController(text: 'عيد');
   DateTime _date = DateTime.now();
 
+  // مسودة صامتة لنافذة الإجازة العامة: تتفتح على ما كُتب آخر مرة بدون شريط
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.vacation,
+    recordId: 'general',
+    silent: true,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
+  // يهيّئ الحالة عند فتح النافذة
+  @override
+  void initState() {
+    super.initState();
+    _draft.bind([_nameCtrl]);
+    _draft.load();
+  }
+
+  // يلتقط ما كُتب في النافذة
+  Map<String, dynamic> _draftSnapshot() {
+    final name = _nameCtrl.text.trim();
+    final date = HRConstants.dateToStr(_date);
+    final today = HRConstants.dateToStr(DateTime.now());
+    if ((name.isEmpty || name == 'عيد') && date == today) return const {};
+    return {'name': _nameCtrl.text, 'date': date};
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    final name = data['name']?.toString();
+    final date = data['date']?.toString();
+    setState(() {
+      if (name != null) _nameCtrl.text = name;
+      if (date != null && date.isNotEmpty) {
+        final parsed = DateTime.tryParse(date);
+        if (parsed != null) _date = parsed;
+      }
+    });
+  }
+
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _nameCtrl.dispose();
     super.dispose();
   }
@@ -2187,6 +2254,45 @@ class _WorkScheduleEditorState extends State<_WorkScheduleEditor> {
   late bool _flexible;
   late bool _useFixedMonthDays; // ⭐ جديد
 
+  // مسودة صامتة لمواعيد العمل: تتفتح على ما كُتب آخر مرة بدون شريط
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.vacation,
+    recordId: 'schedule_${widget.settings.employeeCode}',
+    silent: true,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
+  // يلتقط ما كُتب في الشاشة
+  Map<String, dynamic> _draftSnapshot() {
+    final unchanged = _checkIn == widget.settings.defaultCheckIn &&
+        _checkOut == widget.settings.defaultCheckOut &&
+        _flexible == widget.settings.flexibleHours &&
+        _useFixedMonthDays == widget.settings.useFixedMonthDays;
+    if (unchanged) return const {};
+    return {
+      'check_in': _checkIn,
+      'check_out': _checkOut,
+      'flexible': _flexible,
+      'use_fixed_month_days': _useFixedMonthDays,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      final checkIn = data['check_in']?.toString();
+      if (checkIn != null && checkIn.isNotEmpty) _checkIn = checkIn;
+      final checkOut = data['check_out']?.toString();
+      if (checkOut != null && checkOut.isNotEmpty) _checkOut = checkOut;
+      if (data['flexible'] is bool) _flexible = data['flexible'] as bool;
+      if (data['use_fixed_month_days'] is bool) {
+        _useFixedMonthDays = data['use_fixed_month_days'] as bool;
+      }
+    });
+  }
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -2195,6 +2301,15 @@ class _WorkScheduleEditorState extends State<_WorkScheduleEditor> {
     _checkOut = widget.settings.defaultCheckOut;
     _flexible = widget.settings.flexibleHours;
     _useFixedMonthDays = widget.settings.useFixedMonthDays;
+    _draft.load();
+  }
+
+  // يحرّر الموارد المستخدمة عند إغلاق الشاشة
+  @override
+  void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
+    super.dispose();
   }
 
   // يستجيب لتحديث إعدادات العنصر
@@ -2606,6 +2721,40 @@ class _DelayRulesEditorState extends State<_DelayRulesEditor> {
   late Map<String, double> _rules;
   late Map<String, TextEditingController> _controllers;
 
+  // مسودة صامتة لقواعد التأخير: تتفتح على ما كُتب آخر مرة بدون شريط
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.vacation,
+    recordId: 'delay_${widget.settings.employeeCode}',
+    silent: true,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
+  // يلتقط ما كُتب في الشاشة
+  Map<String, dynamic> _draftSnapshot() {
+    final data = <String, dynamic>{};
+    for (final key in _order) {
+      final text = _controllers[key]?.text ?? '';
+      final parsed = double.tryParse(text);
+      final saved = widget.settings.delayRules[key] ?? 0;
+      if (parsed == null || (parsed - saved).abs() > 0.0001) {
+        data[key] = text;
+      }
+    }
+    return data;
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      for (final entry in data.entries) {
+        final controller = _controllers[entry.key];
+        if (controller != null) controller.text = entry.value?.toString() ?? '';
+      }
+    });
+  }
+
   /// ترتيب عرض القواعد (مطابق للقديم)
   static const List<String> _order = [
     'delay_10min',
@@ -2628,6 +2777,8 @@ class _DelayRulesEditorState extends State<_DelayRulesEditor> {
           text: (_rules[key] ?? 0).toStringAsFixed(2),
         ),
     };
+    _draft.bind(_controllers.values.toList());
+    _draft.load();
   }
 
   // يستجيب لتحديث إعدادات العنصر
@@ -2650,12 +2801,15 @@ class _DelayRulesEditorState extends State<_DelayRulesEditor> {
             ),
         };
       });
+      _draft.bind(_controllers.values.toList());
     }
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     for (final c in _controllers.values) {
       c.dispose();
     }
@@ -2923,10 +3077,12 @@ class _DelayRulesEditorState extends State<_DelayRulesEditor> {
 class _AddAdjustmentDialog extends StatefulWidget {
   final String employeeName;
   final String month;
+  final String draftId;
 
   const _AddAdjustmentDialog({
     required this.employeeName,
     required this.month,
+    required this.draftId,
   });
 
   // ينشئ كائن الحالة المرتبط بهذا العنصر
@@ -2942,10 +3098,53 @@ class _AddAdjustmentDialogState extends State<_AddAdjustmentDialog> {
 
   String _type = 'bonus';
 
+  // مسودة صامتة لنافذة المكافأة/السلفة: تتفتح على ما كُتب آخر مرة بدون شريط
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.vacation,
+    recordId: widget.draftId,
+    silent: true,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
+  // يلتقط ما كُتب في النافذة
+  Map<String, dynamic> _draftSnapshot() {
+    final amount = _amountCtrl.text.trim();
+    final reason = _reasonCtrl.text.trim();
+    final installments = _installmentsCtrl.text.trim();
+    if (amount.isEmpty &&
+        reason.isEmpty &&
+        (installments.isEmpty || installments == '1')) {
+      return const {};
+    }
+    return {
+      'type': _type,
+      'amount': _amountCtrl.text,
+      'reason': _reasonCtrl.text,
+      'installments': _installmentsCtrl.text,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      final type = data['type']?.toString();
+      if (type != null && type.isNotEmpty) _type = type;
+      _amountCtrl.text = data['amount']?.toString() ?? '';
+      _reasonCtrl.text = data['reason']?.toString() ?? '';
+      final installments = data['installments']?.toString();
+      if (installments != null && installments.isNotEmpty) {
+        _installmentsCtrl.text = installments;
+      }
+    });
+  }
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
     super.initState();
+    _draft.bind([_amountCtrl, _reasonCtrl, _installmentsCtrl]);
 
     // ⭐ Default type حسب الصلاحيات
     final ps = PermissionsService();
@@ -2955,11 +3154,14 @@ class _AddAdjustmentDialogState extends State<_AddAdjustmentDialog> {
       _type = 'bonus';
     }
     // لو عنده الاتنين → bonus (default)
+    _draft.load();
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _amountCtrl.dispose();
     _reasonCtrl.dispose();
     _installmentsCtrl.dispose();

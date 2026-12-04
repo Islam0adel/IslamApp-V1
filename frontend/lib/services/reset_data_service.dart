@@ -11,6 +11,7 @@ import 'inventory_service.dart';
 import 'supplier_service.dart';
 import 'hr_service.dart';
 import 'employee_service.dart';
+import 'form_draft_store.dart';
 
 // خدمة إعادة ضبط البيانات المحلية للشركة
 class ResetDataService {
@@ -70,6 +71,8 @@ class ResetDataService {
     return CachePartitions.run(() async {
       final box = CachePartitions.box('daily_transactions_box');
       await JournalCache.deleteCompany(box, companyCode);
+      // مسودة اليومية غير المحفوظة تُمسح مع إعادة الضبط
+      await FormDraftStore.clearPage(DraftPages.journal);
       await _dailyService.fetchAllTransactions(companyCode);
     });
   }
@@ -120,6 +123,7 @@ class ResetDataService {
       }
 
       await _clearPendingQueue('coding_pending_box', companyCode);
+      await FormDraftStore.clearPage(DraftPages.coding);
       await _codingService.fetchAllCoding(companyCode);
     });
   }
@@ -133,6 +137,7 @@ class ResetDataService {
       final box = CachePartitions.box('inventory_box');
       await _clearCompanyRecords(box, companyCode);
       await _clearPendingQueue('inventory_pending_box', companyCode);
+      await FormDraftStore.clearPage(DraftPages.inventory);
       await _inventoryService.fetchAllInventory(companyCode);
     });
   }
@@ -146,6 +151,8 @@ class ResetDataService {
       final box = CachePartitions.box('supplier_box');
       await _clearCompanyRecords(box, companyCode);
       await _clearPendingQueue('purchases_pending_box', companyCode);
+      await FormDraftStore.clearPage(DraftPages.purchase);
+      await FormDraftStore.clearPage(DraftPages.supplierSettlement);
       await _supplierService.fetchAllSupplier(companyCode);
     });
   }
@@ -194,6 +201,9 @@ class ResetDataService {
       // 2ب) امسح طابور الإجازات المعلق
       await _clearPendingQueue('vacations_pending_box', companyCode);
       await _clearPendingQueue('employee_settings_pending_box', companyCode);
+      await FormDraftStore.clearPage(DraftPages.employee);
+      await FormDraftStore.clearPage(DraftPages.attendance);
+      await FormDraftStore.clearPage(DraftPages.vacation);
 
       // 3) امسح كاش التقارير المالية
       final cacheToDelete = <dynamic>[];
@@ -243,6 +253,8 @@ class ResetDataService {
       await resetSupplier(companyCode);
       await resetHR(companyCode);
       await TreasuryTransferService().reset(companyCode);
+      // كل مسودات الشركة بعد إعادة الضبط الكامل
+      await FormDraftStore.clearCompany(companyCode);
     });
   }
 }

@@ -2,11 +2,13 @@
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 
+import '../widgets/glass_dropdown.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import 'package:intl/intl.dart';
 
 import '../../services/supplier_service.dart';
+import '../../services/form_draft_store.dart';
 import '../../services/coding_service.dart';
 import '../../models/supplier_transaction_model.dart';
 import '../../views/widgets/glass_card.dart';
@@ -110,6 +112,14 @@ class _SupplierPageState extends State<SupplierPage> {
   bool _isLoading = false;
   bool _isSaving = false;
 
+  // مسودة الكتابة المحلية
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.purchase,
+    recordId: widget.editItem?.docId,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -119,7 +129,103 @@ class _SupplierPageState extends State<SupplierPage> {
 
     _isReturn = widget.startAsReturn;
     if (_isReturn) _isAddToStore = true;
-    _loadDropdowns();
+    _draft.bind(_draftControllers());
+    _loadDropdowns().then((_) {
+      if (!mounted) return;
+      _draft.bind(_draftControllers());
+      _draft.load().then((_) {
+        if (mounted) setState(() {});
+      });
+    });
+  }
+
+  // كل حقول النص التي تهم المسودة
+  List<TextEditingController> _draftControllers() => [
+        _discountPercentController,
+        _discountAmountController,
+        for (final row in _controllers) ...row,
+      ];
+
+  // يلتقط ما كُتب في فاتورة المشتريات للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final items = _items
+        .where((item) =>
+            item.code.trim().isNotEmpty ||
+            item.name.trim().isNotEmpty ||
+            item.quantity != 0 ||
+            item.price != 0)
+        .map((item) => {
+              'code': item.code,
+              'name': item.name,
+              'quantity': item.quantity,
+              'price': item.price,
+            })
+        .toList();
+    final pct = _discountPercentController.text.trim();
+    final amount = _discountAmountController.text.trim();
+    final discountTouched =
+        (pct.isNotEmpty && pct != '0') && (amount.isNotEmpty && amount != '0.00');
+    if (items.isEmpty && !discountTouched) return const {};
+    return {
+      'branch': _selectedBranchCode,
+      'store': _selectedStoreCode,
+      'supplier': _selectedSupplier,
+      'date': _selectedDate,
+      'add_to_store': _isAddToStore,
+      'is_return': _isReturn,
+      'add_to_coding': _isAddToCoding,
+      'discount_pct': _discountPercentController.text,
+      'discount_amount': _discountAmountController.text,
+      'items': items,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الفاتورة
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      final branch = data['branch']?.toString();
+      if (branch != null && branch.isNotEmpty) _selectedBranchCode = branch;
+      final store = data['store']?.toString();
+      if (store != null && store.isNotEmpty) _selectedStoreCode = store;
+      final supplier = data['supplier']?.toString();
+      if (supplier != null && supplier.isNotEmpty) _selectedSupplier = supplier;
+      final date = data['date']?.toString();
+      if (date != null && date.isNotEmpty) _selectedDate = date;
+      _isAddToStore = data['add_to_store'] != false;
+      _isReturn = data['is_return'] == true;
+      _isAddToCoding = data['add_to_coding'] == true;
+      _items = [
+        for (final row in (data['items'] as List? ?? const []))
+          if (row is Map)
+            SupplierItem(
+              code: row['code']?.toString() ?? '',
+              name: row['name']?.toString() ?? '',
+              quantity: double.tryParse(row['quantity']?.toString() ?? '') ??
+                  0.0,
+              price: double.tryParse(row['price']?.toString() ?? '') ?? 0.0,
+              total: (double.tryParse(row['quantity']?.toString() ?? '') ??
+                      0.0) *
+                  (double.tryParse(row['price']?.toString() ?? '') ?? 0.0),
+            )
+      ];
+      if (_items.isEmpty) {
+        _items.add(SupplierItem(code: '', name: ''));
+      }
+      _rebuildControllersAndFocus();
+      _isUpdating = true;
+      _discountPercentController.text =
+          data['discount_pct']?.toString() ?? '0';
+      _discountAmountController.text =
+          data['discount_amount']?.toString() ?? '0.00';
+      _isUpdating = false;
+    });
+    _draft.bind(_draftControllers());
+    _recalcTotals();
+    if (_selectedSupplier != null && _selectedSupplier!.isNotEmpty) {
+      await _loadSupplierBalance(_selectedSupplier!);
+      if (mounted) setState(() {});
+    }
   }
 
   // ============================================================
@@ -618,6 +724,7 @@ class _SupplierPageState extends State<SupplierPage> {
       ]);
       _nameFieldLinks.add(LayerLink());
     });
+    _draft.bind(_draftControllers());
   }
 
   // يحذف صفًا
@@ -1054,6 +1161,8 @@ class _SupplierPageState extends State<SupplierPage> {
           return;
         }
 
+        // دخل الطابور أو حُفظ على الخادم: المسودة انتهت مهمتها
+        await _draft.clear();
         _showSnackBar(
           widget.editItem != null
               ? 'تم تعديل حركة المورد بنجاح'
@@ -1733,12 +1842,10 @@ class _SupplierPageState extends State<SupplierPage> {
               widthFactor: 1.0,
               heightFactor: 1.0,
               child: Material(
-                elevation: 8,
-                color: AppTheme.dropdownBackground(context),
-                borderRadius: BorderRadius.circular(8),
-                child: Container(
+                type: MaterialType.transparency,
+                child: GlassMenuBox(
                   width: boxWidth,
-                  constraints: const BoxConstraints(maxHeight: 200),
+                  maxHeight: 200,
                   child: ListView.builder(
                     padding: EdgeInsets.zero,
                     shrinkWrap: true,
@@ -1873,7 +1980,7 @@ class _SupplierPageState extends State<SupplierPage> {
 
   // يبني قائمة المخازن
   Widget _buildStoreDropdown() {
-    return DropdownButtonFormField<String?>(
+    return GlassDropdownField<String?>(
       initialValue: _selectedStoreCode,
       dropdownColor: AppTheme.dropdownBackground(context),
       style: TextStyle(
@@ -2029,7 +2136,7 @@ class _SupplierPageState extends State<SupplierPage> {
 
   // يبني قائمة الموردين
   Widget _buildSupplierDropdown() {
-    return DropdownButtonFormField<String?>(
+    return GlassDropdownField<String?>(
       initialValue: _selectedSupplier,
       dropdownColor: AppTheme.dropdownBackground(context),
       style: TextStyle(
@@ -2265,6 +2372,8 @@ class _SupplierPageState extends State<SupplierPage> {
                     padding: EdgeInsets.fromLTRB(6, 4, 6, 4 + MediaQuery.viewPaddingOf(context).bottom),
                     child: Column(
                       children: [
+                        FormDraftBar(
+                            draft: _draft, onResolved: () => setState(() {})),
                         // ========================
                         // الرصيد
                         // ========================
@@ -2693,6 +2802,8 @@ class _SupplierPageState extends State<SupplierPage> {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     for (final row in _controllers) {
       for (final controller in row) {
         controller.dispose();

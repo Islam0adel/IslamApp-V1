@@ -170,7 +170,6 @@ class SuppliersDashboardPage extends StatelessWidget {
                       );
                     },
                   ),
-                const SizedBox(height: 20),
                 const SizedBox(height: 16),
 
                 if (PermissionsService().pageVisible('التحويلات المخزنية',
@@ -239,6 +238,8 @@ class SuppliersDashboardPage extends StatelessWidget {
     return GlassCard(
         onTap: onTap,
         opensPage: true,
+        // مسافة موحّدة بين كروت اللوحات في كل التطبيق
+        margin: const EdgeInsets.only(bottom: 12),
         child: Padding(
           padding: const EdgeInsets.all(16.0),
           child: Row(

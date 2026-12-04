@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/commercial/commercial_history_page.dart
+import '../../widgets/glass_card.dart';
 import '../../../services/cache_partitions.dart';
 
 import 'dart:async';
@@ -130,7 +131,9 @@ class _CommercialHistoryPageState extends State<CommercialHistoryPage> {
                                         sum +
                                         n(item['quantity']) * n(item['price']))
                             : 0));
-                    return Card(
+                    return GlassCard(
+                        margin: const EdgeInsets.all(4),
+                        padding: EdgeInsets.zero,
                         child: ListTile(
                             title: Text(title),
                             subtitle: Text(

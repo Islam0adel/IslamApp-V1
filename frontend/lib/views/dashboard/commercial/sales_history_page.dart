@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/commercial/sales_history_page.dart
+import '../../widgets/glass_card.dart';
 import '../../../services/cache_partitions.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -98,7 +99,9 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
               child: ListView(
                 padding: const EdgeInsets.all(14),
                 children: _records
-                    .map<Widget>((r) => Card(
+                    .map<Widget>((r) => GlassCard(
+                          margin: const EdgeInsets.all(4),
+                          padding: EdgeInsets.zero,
                           child: ListTile(
                             title: Text(
                                 'فاتورة ${r['serial']} · ${r['customer_name']}'),

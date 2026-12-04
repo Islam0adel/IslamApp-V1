@@ -1,12 +1,14 @@
 // frontend/lib/views/dashboard/treasury_transfer_page.dart
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
+import '../widgets/glass_dropdown.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import 'package:intl/intl.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/treasury_transfer_service.dart';
 import '../../services/permissions_service.dart';
+import '../../services/form_draft_store.dart';
 // import '../../models/coding_model.dart';
 
 // صفحة تحويل بين الخزائن
@@ -47,6 +49,14 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
   }
   late String _recordId;
   Map<String, dynamic>? _submittedPayload;
+
+  // مسودة الكتابة المحلية لهذه الصفحة
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.treasuryTransfer,
+    recordId: widget.editItem?['id']?.toString(),
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
   final TextEditingController _amountController = TextEditingController();
   final TextEditingController _statementController = TextEditingController();
 
@@ -70,11 +80,57 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
       _amountController.text = edit['amount'].toString();
       _statementController.text = edit['statement']?.toString() ?? '';
     }
+    _draft.bind([_amountController, _statementController]);
+    _draft.load().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  // يلتقط ما كُتب في الصفحة للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final amount = _amountController.text.trim();
+    final statement = _statementController.text.trim();
+    final defaults = _treasuriesList;
+    final first = defaults.isNotEmpty ? defaults.first : '';
+    final second = defaults.length > 1 ? defaults[1] : first;
+    final untouched = _fromTreasury == first && _toTreasury == second;
+    if (amount.isEmpty && statement.isEmpty && untouched) return const {};
+    return {
+      'amount': amount,
+      'statement': statement,
+      'from': _fromTreasury,
+      'to': _toTreasury,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      final from = data['from']?.toString();
+      final to = data['to']?.toString();
+      if (from != null && from.isNotEmpty) {
+        if (!_treasuriesList.contains(from)) {
+          _treasuriesList = [..._treasuriesList, from];
+        }
+        _fromTreasury = from;
+      }
+      if (to != null && to.isNotEmpty) {
+        if (!_treasuriesList.contains(to)) {
+          _treasuriesList = [..._treasuriesList, to];
+        }
+        _toTreasury = to;
+      }
+      _amountController.text = data['amount']?.toString() ?? '';
+      _statementController.text = data['statement']?.toString() ?? '';
+    });
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _amountController.dispose();
     _statementController.dispose();
     super.dispose();
@@ -186,6 +242,8 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
         final result = await _transferService.save(_submittedPayload!);
         if (!mounted) return;
         setState(() => _isLoading = false);
+        // دخل الطابور أو حُفظ على الخادم: المسودة انتهت مهمتها
+        await _draft.clear();
         _showSnackBar(
             result['refresh_pending'] == true
                 ? 'تم حفظ التحويل، لكن تحديث الأرصدة لم يكتمل. اضغط تحديث في السجل.'
@@ -276,7 +334,13 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
                   child: SafeArea(
                     child: Center(
                       child: SingleChildScrollView(
-                        child: Padding(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            FormDraftBar(
+                                draft: _draft,
+                                onResolved: () => setState(() {})),
+                            Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 20),
                           child: GlassCard(
                             child: Padding(
@@ -373,6 +437,8 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
                             ),
                           ),
                         ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -401,23 +467,25 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: GlassStyle.line20For(context)),
           ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<String>(
-              value: _treasuriesList.contains(value) ? value : null,
-              dropdownColor: AppTheme.dropdownBackground(context),
-              isExpanded: true,
-              style: TextStyle(
-                  color: AppTheme.textMainFor(context),
-                  fontFamily: 'Cairo',
-                  fontSize: 14),
-              icon: Icon(Icons.arrow_drop_down,
-                  color: AppTheme.textSoftFor(context)),
-              items: _treasuriesList.map((String t) {
-                return DropdownMenuItem(value: t, child: Text(t));
-              }).toList(),
-              onChanged:
-                  _isLoading || _submittedPayload != null ? null : onChanged,
-            ),
+          child: GlassDropdownField<String>(
+            value: _treasuriesList.contains(value) ? value : null,
+            isExpanded: true,
+            decoration: const InputDecoration(
+                filled: false,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: EdgeInsets.symmetric(vertical: 12)),
+            style: TextStyle(
+                color: AppTheme.textMainFor(context),
+                fontFamily: 'Cairo',
+                fontSize: 14),
+            items: _treasuriesList.map((String t) {
+              return DropdownMenuItem(value: t, child: Text(t));
+            }).toList(),
+            onChanged:
+                _isLoading || _submittedPayload != null ? null : onChanged,
           ),
         ),
       ],

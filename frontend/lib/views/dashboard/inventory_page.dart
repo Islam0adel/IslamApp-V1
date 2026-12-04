@@ -11,6 +11,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/inventory_service.dart';
+import '../../services/form_draft_store.dart';
 import '../../services/coding_service.dart';
 import '../../models/inventory_model.dart';
 import '../../views/widgets/glass_card.dart';
@@ -67,11 +68,98 @@ class _InventoryPageState extends State<InventoryPage> {
     'retailPrice',
   ];
 
+  // مسودة الكتابة المحلية
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.inventory,
+    recordId: widget.editItem?.docId,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
     super.initState();
-    _loadDropdowns();
+    _draft.bind(_draftControllers());
+    _loadDropdowns().then((_) {
+      if (!mounted) return;
+      _draft.bind(_draftControllers());
+      _draft.load().then((_) {
+        if (mounted) setState(() {});
+      });
+    });
+  }
+
+  // كل حقول النص التي تهم المسودة
+  List<TextEditingController> _draftControllers() => [
+        for (final row in _controllers) ...row
+      ];
+
+  // يلتقط ما كُتب في الجرد للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final items = _items
+        .where((item) =>
+            item.code.trim().isNotEmpty ||
+            item.name.trim().isNotEmpty ||
+            item.quantity != 0 ||
+            item.wholesalePrice != 0 ||
+            item.retailPrice != 0)
+        .map((item) => {
+              'code': item.code,
+              'name': item.name,
+              'quantity': item.quantity,
+              'wholesale': item.wholesalePrice,
+              'retail': item.retailPrice,
+            })
+        .toList();
+    if (items.isEmpty) return const {};
+    return {
+      'branch': _selectedBranchCode,
+      'store': _selectedStoreCode,
+      'date': _selectedDate,
+      'type': _inventoryType,
+      'items': items,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الجرد
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      final branch = data['branch']?.toString();
+      if (branch != null && branch.isNotEmpty) _selectedBranchCode = branch;
+      final store = data['store']?.toString();
+      if (store != null && store.isNotEmpty) _selectedStoreCode = store;
+      final date = data['date']?.toString();
+      if (date != null && date.isNotEmpty) _selectedDate = date;
+      final type = data['type']?.toString();
+      if (type != null && type.isNotEmpty) _inventoryType = type;
+      _items = [
+        for (final row in (data['items'] as List? ?? const []))
+          if (row is Map)
+            InventoryItem(
+              code: row['code']?.toString() ?? '',
+              name: row['name']?.toString() ?? '',
+              quantity: double.tryParse(row['quantity']?.toString() ?? '') ??
+                  0.0,
+              wholesalePrice:
+                  double.tryParse(row['wholesale']?.toString() ?? '') ?? 0.0,
+              retailPrice:
+                  double.tryParse(row['retail']?.toString() ?? '') ?? 0.0,
+            )
+      ];
+      if (_items.isEmpty) {
+        _items.add(InventoryItem(
+          code: '',
+          name: '',
+          quantity: 0,
+          wholesalePrice: 0,
+          retailPrice: 0,
+        ));
+      }
+      _rebuildControllersAndFocus();
+    });
+    _draft.bind(_draftControllers());
   }
 
   // ============================================================
@@ -277,6 +365,7 @@ class _InventoryPageState extends State<InventoryPage> {
     );
 
     _rebuildControllersAndFocus();
+    _draft.bind(_draftControllers());
   }
 
   // ============================================================
@@ -820,6 +909,8 @@ class _InventoryPageState extends State<InventoryPage> {
         );
 
         if (result['success'] == true) {
+          // دخل الطابور أو حُفظ على الخادم: المسودة انتهت مهمتها
+          await _draft.clear();
           _showSnackBar(
             isEdit ? 'تم تحديث الجرد بنجاح' : 'تم حفظ الجرد بنجاح',
             AppTheme.successStrongFor(context),
@@ -1454,6 +1545,9 @@ class _InventoryPageState extends State<InventoryPage> {
                       ),
                       child: Column(
                         children: [
+                          FormDraftBar(
+                              draft: _draft,
+                              onResolved: () => setState(() {})),
                           Padding(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -2638,6 +2732,8 @@ class _InventoryPageState extends State<InventoryPage> {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     for (final row in _controllers) {
       for (final controller in row) {
         controller.dispose();

@@ -3,6 +3,7 @@ import '../../services/cache_partitions.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import '../../core/theme.dart';
 import '../../services/permissions_service.dart';
 import '../../services/treasury_transfer_service.dart';
 import 'treasury_transfer_page.dart';
@@ -140,7 +141,16 @@ class _TreasuryTransfersPageState extends State<TreasuryTransfersPage> {
         return Directionality(
             textDirection: TextDirection.rtl,
             child: Scaffold(
-              appBar: AppBar(title: const Text('تحويلات الخزائن'), actions: [
+              extendBodyBehindAppBar: true,
+              appBar: AppBar(
+                  backgroundColor: AppTheme.appBarBg,
+                  elevation: 0,
+                  iconTheme: IconThemeData(color: AppTheme.textMainFor(context)),
+                  title: Text('تحويلات الخزائن',
+                      style: TextStyle(
+                          color: AppTheme.textMainFor(context),
+                          fontFamily: 'Cairo')),
+                  actions: [
                 IconButton(
                     tooltip: 'تحديث',
                     onPressed: _busy ? null : _refresh,
@@ -151,7 +161,18 @@ class _TreasuryTransfersPageState extends State<TreasuryTransfersPage> {
                       onPressed: _busy ? null : () => _open(),
                       icon: const Icon(Icons.add)),
               ]),
-              body: Column(children: [
+              body: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: AppTheme.dashGradientIndigo(context),
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+          child: SafeArea(
+              child: Padding(
+                  padding: const EdgeInsets.only(top: kToolbarHeight),
+                  child: Column(children: [
                 const Padding(
                     padding: EdgeInsets.all(12),
                     child: Text(
@@ -242,7 +263,7 @@ class _TreasuryTransfersPageState extends State<TreasuryTransfersPage> {
                                                           ]),
                                                   ])));
                                     }))),
-              ]),
+              ])))),
             ));
       });
 }
