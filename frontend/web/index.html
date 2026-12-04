@@ -376,7 +376,83 @@
     })();
   </script>
   <!-- تحميل سكربت Flutter الرئيسي -->
-  <script src="flutter_bootstrap.js" async></script>
+  <!-- ⭐ بوابة النسخة: تتحقق من نسخة البناء من الشبكة قبل تحميل أي ملف من الكاش -->
+  <!-- لو النسخة اختلفت (أو مجهولة) تمسح كاش عامل الخدمة أولًا، فلا تُشغَّل نسخة قديمة -->
+  <!-- لو النداء فشل أو تأخر أكتر من 3 ثواني (أوفلاين/سيرفر واقع) تكمل من الكاش -->
+  <script>
+    (function () {
+      var KEY = "islam_build_id";
+      var TIMEOUT_MS = 3000;
+      function startApp() {
+        var s = document.createElement("script");
+        s.src = "flutter_bootstrap.js";
+        s.async = true;
+        document.body.appendChild(s);
+      }
+      // بصمة البناء: build_id من version.json لو موجود، وإلا مُعرّفات الخادم لـ main.dart.js
+      function readBuildId() {
+        var ctl = new AbortController();
+        var timer = setTimeout(function () { ctl.abort(); }, TIMEOUT_MS);
+        var opts = { cache: "no-store", signal: ctl.signal };
+        var v = fetch("version.json?_=" + Date.now(), opts)
+          .then(function (r) { return r.ok ? r.json() : {}; })
+          .catch(function () { return null; });
+        var h = fetch("main.dart.js", { method: "HEAD", cache: "no-store", signal: ctl.signal })
+          .then(function (r) {
+            if (!r.ok) return "";
+            var et = r.headers.get("etag"), lm = r.headers.get("last-modified");
+            // الطول وحده لا يكفي كبصمة: لازم ETag أو Last-Modified
+            return (et || lm) ? [et, lm, r.headers.get("content-length")].join("|") : "";
+          })
+          .catch(function () { return null; });
+        return Promise.all([v, h]).then(function (a) {
+          clearTimeout(timer);
+          if (a[0] === null || a[1] === null) return { state: "failed" };   // أي فشل = لا نعرف النسخة
+          var ver = a[0] || {};
+          var own = String(ver.build_id || "");
+          var srv = a[1] || "";
+          if (!own && !srv) return { state: "unknown" };
+          return { state: "ok", id: own + "#" + String(ver.build_number || "") + "#" + srv };
+        });
+      }
+      function clearShellCaches() {
+        if (!window.caches) return Promise.resolve();
+        return caches.keys().then(function (names) {
+          return Promise.all(names.filter(function (n) { return n.indexOf("islam-app-shell-") === 0; })
+            .map(function (n) { return caches.delete(n); }));
+        });
+      }
+      // يطلب من عامل الخدمة إعادة تخزين ملفات الإقلاع بعد المسح (ليبقى الفتح أوفلاين ممكنًا)
+      // يتأجل لبعد ظهور أول شاشة حتى لا ينافس تحميل التطبيق على الشبكة
+      function rewarm() {
+        if (!("serviceWorker" in navigator)) return;
+        var done = false;
+        function go() {
+          if (done) return;
+          done = true;
+          navigator.serviceWorker.ready.then(function (reg) {
+            if (reg.active) reg.active.postMessage("precache");
+          }).catch(function () {});
+        }
+        window.addEventListener("flutter-first-screen-ready", function () { setTimeout(go, 1000); });
+        setTimeout(go, 20000);
+      }
+      readBuildId().then(function (res) {
+        if (res.state === "failed") return;                  // أوفلاين: كمّل من الكاش
+        var old = null;
+        try { old = localStorage.getItem(KEY); } catch (e) {}
+        if (res.state === "unknown") {                       // مفيش بصمة: سلوك الشبكة أولًا
+          return clearShellCaches();
+        }
+        if (old !== res.id) {                                // نسخة جديدة أو أول مرة
+          return clearShellCaches().then(function () {
+            try { localStorage.setItem(KEY, res.id); } catch (e) {}
+            rewarm();
+          });
+        }
+      }).catch(function () {}).then(startApp);
+    })();
+  </script>
 
   <!-- ⭐ ========== حقن الحروف + إخفاء شاشة التحميل ========== -->
   <!-- سكربت حقن حروف شاشة التحميل وإخفاؤها -->

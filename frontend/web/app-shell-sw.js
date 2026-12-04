@@ -2,19 +2,21 @@
 // عامل خدمة هيكل التطبيق: يخزّن ملفات التطبيق في المتصفح ليفتح بدون إنترنت
 // بعد أول تحميل ناجح، ويحدّث الكاش تلقائيًا من الشبكة عند توفرها.
 //
-// السياسة: الشبكة أولًا مع الرجوع للكاش (network-first, cache fallback).
-// - مع الإنترنت: يجلب أحدث نسخة ويحدّث الكاش بها (تحديث ذاتي مع كل نشر).
+// السياسة: الكاش أولًا لملفات التطبيق (cache-first)، والشبكة أولًا لـ index.html و version.json.
+// - تحديث النسخة: بوابة في index.html تقارن بصمة البناء من الشبكة وتمسح هذا الكاش
+//   قبل تحميل أي ملف إذا اختلفت (فلا تُقدَّم نسخة قديمة).
 // - بدون إنترنت: يقدّم آخر نسخة مخزنة.
 // لا يلمس إطلاقًا: طلبات API الخاصة بالباك إند، أو أي موقع خارج نطاق التطبيق —
 // تلك تمر للشبكة مباشرة دون أي تخزين.
 
 // اسم وإصدار الكاش (يُرفع يدويًا فقط عند تغيير منطق هذا العامل نفسه)
-const AS_CACHE = "islam-app-shell-v2";
+const AS_CACHE = "islam-app-shell-v3";
 
 // ملفات الإقلاع الحرجة: تُخزّن عند التثبيت حتى يفتح التطبيق أوفلاين من أول مرة
 // (الخطوط وملف الأصول جزء منها: بدونهما يقف التطبيق على شاشة التحميل أوفلاين
 // بعد أول فتح أونلاين واحد — ثبت بالتجربة في 3 ديسمبر)
 const AS_CORE = [
+  "./",
   "index.html",
   "flutter_bootstrap.js",
   "main.dart.js",
@@ -83,6 +85,7 @@ function asPut(cache, request, response) {
   if (
     response &&
     response.ok &&
+    !response.redirected &&
     (response.type === "basic" || response.type === "cors")
   ) {
     return cache.put(request, response.clone()).catch(() => {});
@@ -90,23 +93,33 @@ function asPut(cache, request, response) {
   return Promise.resolve();
 }
 
+// تخزين ملفات الإقلاع الحرجة (يُستدعى عند التثبيت وبعد مسح الكاش بطلب من الصفحة)
+async function asPrecache() {
+  const cache = await asOpenCache();
+  // كل ملف على حدة حتى لا يمنع فشل ملف واحد باقي التخزين
+  await Promise.all(
+    AS_CORE.map((path) =>
+      cache.add(new Request(path, { cache: "reload" })).catch(() => {})
+    )
+  );
+  // الخطوط والصور: من ملف الأصول، وإلا يقف التطبيق أوفلاين
+  await asWarmAssets(cache);
+}
+
 // تثبيت العامل: تخزين ملفات الإقلاع الحرجة
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
-      const cache = await asOpenCache();
-      // كل ملف على حدة حتى لا يمنع فشل ملف واحد باقي التخزين
-      await Promise.all(
-        AS_CORE.map((path) =>
-          cache.add(new Request(path, { cache: "reload" })).catch(() => {})
-        )
-      );
-      // الخطوط والصور: من ملف الأصول، وإلا يقف التطبيق أوفلاين
-      await asWarmAssets(cache);
+      await asPrecache();
       // تفعيل فوري بدل انتظار إغلاق كل التبويبات
       await self.skipWaiting();
     })()
   );
+});
+
+// الصفحة تطلب إعادة التخزين بعد مسح الكاش بسبب نسخة جديدة
+self.addEventListener("message", (event) => {
+  if (event.data === "precache") event.waitUntil(asPrecache());
 });
 
 // تفعيل العامل: حذف كاشات الإصدارات القديمة ثم السيطرة على الصفحات المفتوحة
@@ -124,7 +137,7 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// اعتراض الطلبات: شبكة أولًا مع رجوع للكاش عند الانقطاع
+// اعتراض الطلبات: كاش أولًا لملفات التطبيق، وشبكة أولًا لصفحة التطبيق وملف النسخة
 self.addEventListener("fetch", (event) => {
   const req = event.request;
 
@@ -143,10 +156,28 @@ self.addEventListener("fetch", (event) => {
 
   event.respondWith(
     (async () => {
+      const path = url.pathname;
+      // ملف النسخة: شبكة فقط، لا يُخزَّن ولا يُقدَّم من الكاش أبدًا (فشله = "لا أعرف النسخة")
+      if (path.endsWith("/version.json")) {
+        try {
+          return await fetch(req, { cache: "no-store" });
+        } catch (_) {
+          return Response.error();
+        }
+      }
       const cache = await asOpenCache();
+      // الشبكة أولًا: صفحة التطبيق (بوابة النسخة بداخلها)
+      const networkFirst =
+        req.mode === "navigate" ||
+        path.endsWith("/") ||
+        path.endsWith("/index.html");
+      if (!networkFirst) {
+        const hit = await cache.match(req, { ignoreSearch: true });
+        if (hit) return hit;
+      }
       try {
-        // الشبكة أولًا: أحدث نسخة + تحديث الكاش
-        const fresh = await fetch(req);
+        // no-cache: يتأكد من الخادم (304 لو ما اتغيرش) فلا يرجع نسخة قديمة من كاش المتصفح
+        const fresh = await fetch(req, { cache: "no-cache" });
         await asPut(cache, req, fresh);
         return fresh;
       } catch (_) {
@@ -155,7 +186,7 @@ self.addEventListener("fetch", (event) => {
         if (cached) return cached;
         // طلبات التنقل (فتح الصفحة) ترجع لصفحة التطبيق المخزنة
         if (req.mode === "navigate") {
-          const index = await cache.match("index.html");
+          const index = (await cache.match("./")) || (await cache.match("index.html"));
           if (index) return index;
         }
         // لا نسخة مخزنة: إعادة الخطأ كما كان سيحدث بدون العامل
