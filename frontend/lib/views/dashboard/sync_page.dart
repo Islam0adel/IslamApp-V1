@@ -220,7 +220,17 @@ class _SyncPageState extends State<SyncPage>
         vsync: this,
         initialIndex: widget.initialTab.clamp(0, 1));
     _refresh();
+    unawaited(_probeConnection());
     _timer = Timer.periodic(const Duration(milliseconds: 1500), (_) => _refresh());
+  }
+
+  // نداء واحد عند الفتح (سقفه ٣ ثواني) عشان الحالة الحقيقية تظهر بدل "غير معروف"
+  Future<void> _probeConnection() async {
+    try {
+      await ConnectivityState.reachable();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {});
   }
 
   @override

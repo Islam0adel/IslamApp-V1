@@ -110,6 +110,9 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
     recordId: widget.editItem?['id']?.toString(),
     snapshot: _draftSnapshot,
     restore: _draftRestore,
+    isMeaningful: (d) =>
+        (d['amount']?.toString().trim().isNotEmpty ?? false) ||
+        (d['statement']?.toString().trim().isNotEmpty ?? false),
   );
 
   // يهيّئ حالة الشاشة عند إنشائها
@@ -286,10 +289,8 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
   Map<String, dynamic> _draftSnapshot() {
     final amount = _amountController.text.trim();
     final statement = _statementController.text.trim();
-    if (amount.isEmpty &&
-        statement.isEmpty &&
-        _selectedTreasury == null &&
-        _selectedCategory == null) {
+    // اختيار الخزينة أو التصنيف لوحده مش مسودة
+    if (amount.isEmpty && statement.isEmpty) {
       return const {};
     }
     return {
