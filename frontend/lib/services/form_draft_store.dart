@@ -233,7 +233,13 @@ class FormDraft {
     required this.restore,
     this.debounce = const Duration(seconds: 1),
     this.silent = false,
+    this.isMeaningful = _nonEmpty,
   });
+
+  static bool _nonEmpty(Map<String, dynamic> d) => d.isNotEmpty;
+
+  /// هل المسودة المحفوظة فيها كتابة حقيقية؟ غير كده تتمسح بصمت عند الفتح.
+  final bool Function(Map<String, dynamic> data) isMeaningful;
 
   final String pageId;
   final String? recordId;
@@ -262,6 +268,19 @@ class FormDraft {
       data = null;
     }
     if (_disposed) return;
+    if (data != null) {
+      bool meaningful;
+      try {
+        meaningful = isMeaningful(data);
+      } catch (_) {
+        meaningful = true;
+      }
+      if (!meaningful) {
+        data = null;
+        await FormDraftStore.clear(page: pageId, record: recordId);
+        if (_disposed) return;
+      }
+    }
     _pending = data;
     hasDraft.value = data != null && data.isNotEmpty && !silent;
     if (silent && hasDraft.value == false && _pending != null) {
@@ -357,6 +376,8 @@ class FormDraft {
 
   // يتجاهل المسودة المعلقة
   Future<void> discard() async {
+    _timer?.cancel();
+    _timer = null;
     _pending = null;
     hasDraft.value = false;
     await FormDraftStore.clear(page: pageId, record: recordId);
