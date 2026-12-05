@@ -30,7 +30,7 @@ jobs:
 
           # 3. نسخة rsync في سطر واحد عشان نتجنب خطأ command not found
           # ضفت لك كمان استبعاد لكل صور الأيقونات عشان نضمن إن مفيش حاجة ترفض الرفع
-          rsync -av --progress ./ ./hf-space --exclude hf-space --exclude .git --exclude .github --exclude "frontend/assets/images/*.png" --exclude "frontend/web/icons/*.png" --exclude "frontend\web\icons\Icon-maskable-512.png"
+          rsync -av --progress ./ ./hf-space --exclude hf-space --exclude .git --exclude .github --exclude "frontend/web/canvaskit/" --exclude "frontend/assets/images/*.png" --exclude "frontend/web/icons/*.png"
 
           cd hf-space
 
