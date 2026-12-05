@@ -3,6 +3,7 @@ import '../../services/cache_partitions.dart';
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../services/journal_save_intent.dart';
+import '../../services/form_draft_store.dart';
 import '../../services/journal_save_client.dart';
 import '../../services/journal_import_batch.dart';
 import '../../services/treasury_transfer_service.dart';
@@ -19,6 +20,7 @@ import 'daily_history_page.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../services/permissions_service.dart'; // ✅ استيراد خدمة الصلاحيات
 import '../../services/supplier_settlement_service.dart';
+import '../widgets/page_refresh_button.dart';
 
 // صفحة إدخال اليومية
 class DailyPage extends StatefulWidget {
@@ -89,6 +91,7 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
   // يعيد الفرع المقصود
   String get _intentBranch => widget.selectedBranchCode ?? 'all';
 
+  String Function()? importProgress;
   Map<String, double> _treasuryBalances = {};
 
   int _currentSerial = 1;
@@ -101,6 +104,14 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
   List<Map<String, dynamic>> _treasuries = [];
   List<Map<String, dynamic>> _categories = [];
 
+  // مسودة الكتابة المحلية (غير مسودة الحفظ المؤكد)
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.journal,
+    recordId: widget.editItem?['id']?.toString(),
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -112,8 +123,12 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
     } catch (_) {}
     WidgetsBinding.instance.addObserver(this); // ✅ إضافة المراقب
     _amountController.addListener(() => setState(() {}));
+    _draft.bind([_amountController, _statementController, _dateController]);
 
     _loadInitialData();
+    _draft.load().then((_) {
+      if (mounted) setState(() {});
+    });
     if (CachePartitions.isBoxOpen(TreasuryTransferService.effectsBox)) {
       _treasuryEffectsSubscription =
           CachePartitions.box(TreasuryTransferService.effectsBox)
@@ -170,6 +185,8 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _treasuryEffectsSubscription?.cancel();
     _ownerSubscription?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -262,6 +279,62 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
       } finally {
         _restoringJournal = false;
       }
+    });
+  }
+
+  // يلتقط ما كُتب في الصفحة للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final amount = _amountController.text.trim();
+    final statement = _statementController.text.trim();
+    if (amount.isEmpty &&
+        statement.isEmpty &&
+        _selectedTreasury == null &&
+        _selectedCategory == null) {
+      return const {};
+    }
+    return {
+      'amount': _amountController.text,
+      'statement': _statementController.text,
+      'date': _dateController.text,
+      'treasury': _selectedTreasury,
+      'category': _selectedCategory,
+      'supplier': _selectedSupplierForGoods,
+      'link': _linkGoodsToSettlement,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted || !_sameFormOwner) return;
+    setState(() {
+      final treasury = data['treasury']?.toString();
+      if (treasury != null && treasury.isNotEmpty) {
+        if (!_treasuries.any((t) => t['name'] == treasury)) {
+          _treasuries = [
+            ..._treasuries,
+            {'name': treasury, 'code': 'pending'}
+          ];
+        }
+        _selectedTreasury = treasury;
+      }
+      final category = data['category']?.toString();
+      if (category != null && category.isNotEmpty) {
+        if (!_categories.any((c) => c['name'] == category)) {
+          _categories = [
+            ..._categories,
+            {'name': category, 'code': 'pending', 'type': 'وارد'}
+          ];
+        }
+        _selectedCategory = category;
+      }
+      final supplier = data['supplier']?.toString();
+      _selectedSupplierForGoods =
+          (supplier == null || supplier.isEmpty) ? null : supplier;
+      _linkGoodsToSettlement = data['link'] == true;
+      _amountController.text = data['amount']?.toString() ?? '';
+      _statementController.text = data['statement']?.toString() ?? '';
+      final date = data['date']?.toString();
+      if (date != null && date.isNotEmpty) _dateController.text = date;
     });
   }
 
@@ -486,6 +559,11 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
           centerTitle: true,
           toolbarHeight: 70,
           actions: [
+            PageRefreshButton(
+              companyCode: widget.companyCode,
+              localOnly: true,
+              onRefreshed: () async { if (mounted) setState(() {}); },
+            ),
             // ✅ صلاحية استيراد من اكسل
             if (!isEditMode && canImport)
               Padding(
@@ -538,6 +616,9 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            FormDraftBar(
+                                draft: _draft,
+                                onResolved: () => setState(() {})),
                             // ✅ شاشات الأرصدة (تظهر فقط إذا كانت الصلاحية موجودة)
                             if (PermissionsService().canViewBalances)
                               Builder(
@@ -929,6 +1010,8 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
           return;
         }
         _journalIntent = null;
+        // دخل الطابور أو حُفظ: المسودة انتهت مهمتها
+        await _draft.clear();
         if (isEdit) {
           Navigator.pop(context, true);
         } else {
@@ -1292,6 +1375,11 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
               });
             }
           }
+          final importWatch = Stopwatch()..start();
+          var importedOk = 0;
+          final importTotal = importRows.length;
+          importProgress = () =>
+              'اترفع $importedOk من $importTotal، والباقي تقدر تكمل باستخدام نفس الملف';
           await JournalImportBatch(
                   ownerUid: _formOwnerUid!,
                   companyCode: widget.companyCode,
@@ -1303,8 +1391,16 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
                 _sameFormOwner &&
                 PermissionsService().canImportExcel &&
                 PermissionsService().canAccessBranch(_intentBranch),
-            submit: (intent, store) =>
-                _dailyService.saveCapturedTransaction(intent, store: store),
+            submit: (intent, store) async {
+              // مهلة إجمالية للدفعة: بعدها نتوقف ونقول كم اترفع
+              if (importWatch.elapsed > const Duration(seconds: 60)) {
+                throw 'انتهت مهلة الدفعة (60 ثانية)';
+              }
+              final r = await _dailyService.saveCapturedTransaction(intent,
+                  store: store);
+              importedOk++;
+              return r;
+            },
           );
           if (!mounted || !_sameFormOwner) return;
           _showSnackBar("تم تأكيد استيراد كل الصفوف في الخادم",
@@ -1314,7 +1410,7 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
         } catch (e) {
           if (mounted && _sameFormOwner)
             _showSnackBar(
-                "لم يكتمل الاستيراد: $e. أعد اختيار نفس الملف لاستكمال المحاولة المحفوظة.",
+                "لم يكتمل الاستيراد: $e. ${importProgress?.call() ?? ''}. أعد اختيار نفس الملف لاستكمال المحاولة المحفوظة.",
                 AppTheme.dangerStrongFor(context));
         } finally {
           if (mounted) setState(() => _isLoading = false);

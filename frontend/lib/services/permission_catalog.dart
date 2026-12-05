@@ -128,6 +128,8 @@ Map<String, Map<String, bool>> emptyPermissionCatalog() {
       for (final key in PageVisibility.keys) key: false,
       'تغيير الفرع(صفحة الهوم)': false,
       'صفحة الصلاحيات(الاعدادات)': false,
+      // قراءة وكتابة بدون اتصال — يمنحها الأدمن فقط
+      'العمل أوفلاين': false,
       'إظهار حركة الخزينة': false,
       'إظهار التكويد': false,
       'إظهار التقارير': false,

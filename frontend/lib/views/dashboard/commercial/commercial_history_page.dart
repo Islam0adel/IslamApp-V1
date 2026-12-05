@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/commercial/commercial_history_page.dart
+import '../../widgets/glass_card.dart';
 import '../../../services/cache_partitions.dart';
 
 import 'dart:async';
@@ -103,6 +104,13 @@ class _CommercialHistoryPageState extends State<CommercialHistoryPage> {
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
       title: widget.title,
+      companyCode: widget.companyCode,
+      refreshSection:
+          widget.kind == 'returns' ? 'returns' : 'customer-payments',
+      lastSyncKey: widget.kind == 'returns'
+          ? 'last_sync_returns'
+          : 'last_sync_customer_payments',
+      onRefreshed: _load,
       child: _busy
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
@@ -123,7 +131,9 @@ class _CommercialHistoryPageState extends State<CommercialHistoryPage> {
                                         sum +
                                         n(item['quantity']) * n(item['price']))
                             : 0));
-                    return Card(
+                    return GlassCard(
+                        margin: const EdgeInsets.all(4),
+                        padding: EdgeInsets.zero,
                         child: ListTile(
                             title: Text(title),
                             subtitle: Text(

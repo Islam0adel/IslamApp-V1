@@ -7,6 +7,7 @@ import '../../services/coding_service.dart';
 import '../../models/coding_model.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../services/permissions_service.dart';
+import '../../services/form_draft_store.dart';
 
 // امتداد يعيد أول عنصر أو null
 extension _CodingFirstOrNull<T> on Iterable<T> {
@@ -32,6 +33,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   final CodingService _codingService = CodingService();
 
   bool _isLoading = false;
+  bool _saveInFlight = false;
   bool _isEditMode = false;
 
   final TextEditingController _nameController = TextEditingController();
@@ -51,6 +53,14 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   String? _selectedType;
   String? _selectedStoreBranch;
   List<Map<String, String>> _storeBranches = [];
+
+  // مسودة الكتابة المحلية
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.coding,
+    recordId: null,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
 
   // يهيّئ حالة الشاشة عند إنشائها
   @override
@@ -73,7 +83,63 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     _selectedStoreBranch = _storeBranches.firstOrNull?['code'];
     _wholesalePriceController.addListener(_calculateProfit);
     _sellingPriceController.addListener(_calculateProfit);
+    _draft.bind([
+      _nameController,
+      _codeController,
+      _barcodeController,
+      _wholesalePriceController,
+      _sellingPriceController,
+    ]);
     _loadNextCode();
+    _draft.load().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  // يلتقط ما كُتب في الصفحة للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final name = _nameController.text.trim();
+    final barcode = _barcodeController.text.trim();
+    final wholesale = _wholesalePriceController.text.trim();
+    final selling = _sellingPriceController.text.trim();
+    if (name.isEmpty &&
+        barcode.isEmpty &&
+        wholesale.isEmpty &&
+        selling.isEmpty &&
+        _selectedType == null) {
+      return const {};
+    }
+    return {
+      'name': _nameController.text,
+      'code': _codeController.text,
+      'barcode': _barcodeController.text,
+      'wholesale': _wholesalePriceController.text,
+      'selling': _sellingPriceController.text,
+      'category': _selectedCategory,
+      'type': _selectedType,
+      'branch': _selectedStoreBranch,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      final category = data['category']?.toString();
+      if (category != null && category.isNotEmpty) {
+        _selectedCategory = category;
+        _isEditMode = false;
+      }
+      final type = data['type']?.toString();
+      _selectedType = (type == null || type.isEmpty) ? null : type;
+      final branch = data['branch']?.toString();
+      if (branch != null && branch.isNotEmpty) _selectedStoreBranch = branch;
+      _nameController.text = data['name']?.toString() ?? '';
+      _codeController.text = data['code']?.toString() ?? '';
+      _barcodeController.text = data['barcode']?.toString() ?? '';
+      _wholesalePriceController.text = data['wholesale']?.toString() ?? '';
+      _sellingPriceController.text = data['selling']?.toString() ?? '';
+    });
   }
 
   // يحسب هامش الربح من سعري الجملة والقطاعي
@@ -91,6 +157,9 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     }
   }
 
+  // الفئات اللي كودها تلقائي ومقفول (كلها ما عدا الأصناف) وقت الإضافة
+  bool get _autoCodeCategory => _selectedCategory != "items";
+
   // يحمّل كود الترميز التالي
   Future<void> _loadNextCode() async {
     return CachePartitions.run(() async {
@@ -100,6 +169,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
         final Box codingBox = CachePartitions.box('coding_box');
         final String localKey = "${widget.companyCode}_$_selectedCategory";
         int maxCode = 0;
+        final categoryAtStart = _selectedCategory;
 
         List<CodingModel> items = [];
 
@@ -124,10 +194,18 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
           int current = int.tryParse(item.code) ?? 0;
           if (current > maxCode) maxCode = current;
         }
+        // الكود التالي تلقائي ومقفول في كل الفئات ما عدا الأصناف (يدخلها المستخدم)
+        if (mounted &&
+            _autoCodeCategory &&
+            categoryAtStart == _selectedCategory) {
+          setState(() {
+            _codeController.text = (maxCode + 1).toString();
+          });
+        }
       } catch (e) {
         if (mounted) {
           setState(() {
-            _codeController.text = "1";
+            if (_autoCodeCategory) _codeController.text = "1";
           });
         }
       }
@@ -207,12 +285,28 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
             bottom: false,
             child: _isLoading
                 ? Center(
-                    child: CircularProgressIndicator(
-                        color: AppTheme.textMainFor(context)))
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(
+                            color: AppTheme.textMainFor(context)),
+                        if (_saveInFlight) ...[
+                          const SizedBox(height: 12),
+                          Text("جارٍ الحفظ…",
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 13,
+                                  color: AppTheme.textMainFor(context))),
+                        ],
+                      ],
+                    ),
+                  )
                 : SingleChildScrollView(
                     padding: EdgeInsets.fromLTRB(15, 15, 15, 15 + MediaQuery.viewPaddingOf(context).bottom),
                     child: Column(
                       children: [
+                        FormDraftBar(
+                            draft: _draft, onResolved: () => setState(() {})),
                         GlassCard(
                           child: Column(
                             children: [
@@ -280,7 +374,9 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                 const SizedBox(height: 10),
                                 _buildField(
                                     "الكود", _codeController, Icons.qr_code,
-                                    enabled: true),
+                                    enabled: true,
+                                    readOnly:
+                                        _autoCodeCategory && !_isEditMode),
                                 if (_selectedCategory == "stores") ...[
                                   const SizedBox(height: 10),
                                   DropdownButtonFormField<String>(
@@ -485,10 +581,11 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
 
   // يبني حقل إدخال بعنوان وأيقونة
   Widget _buildField(String lbl, TextEditingController ctrl, IconData ico,
-      {bool enabled = true}) {
+      {bool enabled = true, bool readOnly = false}) {
     return TextField(
       controller: ctrl,
       enabled: enabled,
+      readOnly: readOnly,
       style: TextStyle(color: AppTheme.textMainFor(context), fontSize: 14),
       decoration: InputDecoration(
         labelText: lbl,
@@ -575,7 +672,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
         return;
       }
 
-      setState(() => _isLoading = true);
+      setState(() { _isLoading = true; _saveInFlight = true; });
       try {
         // ✅ حفظ تكويد عادي
         double cleanPercent = double.tryParse(
@@ -616,7 +713,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
             ),
           );
           if (confirmed != true) {
-            setState(() => _isLoading = false);
+            setState(() { _isLoading = false; _saveInFlight = false; });
             return;
           }
           confirmZero = true;
@@ -642,6 +739,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
           companyCode: widget.companyCode,
           category: _selectedCategory,
           model: newCodingItem,
+          provisionalCode: _autoCodeCategory && !_isEditMode,
         );
 
         if (result['success'] == true) {
@@ -660,7 +758,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
       } catch (e) {
         _showSnackBar("خطأ: $e", AppTheme.dangerStrongFor(context));
       } finally {
-        setState(() => _isLoading = false);
+        setState(() { _isLoading = false; _saveInFlight = false; });
       }
     });
   }
@@ -681,7 +779,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
           companyCode: widget.companyCode,
           category: _selectedCategory,
         );
-        setState(() => _isLoading = false);
+        setState(() { _isLoading = false; _saveInFlight = false; });
         if (!mounted) return;
 
         showModalBottomSheet(
@@ -691,7 +789,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
           builder: (ctx) => _buildModal(items),
         );
       } catch (e) {
-        setState(() => _isLoading = false);
+        setState(() { _isLoading = false; _saveInFlight = false; });
         _showSnackBar(
             "حدث خطأ أثناء المعاينة", AppTheme.dangerStrongFor(context));
       }
@@ -774,7 +872,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                     category: _selectedCategory,
                                     code: initialItems[i].code,
                                   );
-                                  setState(() => _isLoading = false);
+                                  setState(() { _isLoading = false; _saveInFlight = false; });
                                   if (isDeleted) {
                                     _showSnackBar(
                                       "تم الحذف بنجاح",
@@ -836,6 +934,8 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
 
   // يمسح حقول الإدخال
   void _clearControllers() {
+    // الصفحة اتفرغت بقصد: المسودة القديمة تُمسح
+    _draft.clear();
     _nameController.clear();
     _codeController.clear();
     _barcodeController.clear();
@@ -874,6 +974,8 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _nameController.dispose();
     _codeController.dispose();
     _barcodeController.dispose();

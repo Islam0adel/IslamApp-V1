@@ -6,6 +6,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme.dart';
 import '../../../services/commercial_service.dart';
+import '../../../services/form_draft_store.dart';
 import 'commercial_shared.dart';
 
 // صفحة مرتجع مبيعات
@@ -42,6 +43,14 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
   double _customerBalance = 0;
   String _settlementMode = 'credit_first';
   final Map<String, double> _alreadyReturned = {};
+
+  // مسودة الكتابة المحلية
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.saleReturn,
+    recordId: widget.editItem?['id']?.toString(),
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
 
   // يعيد أصناف الفاتورة المحددة
   List<JMap> get _invoiceItems => (_sale?['items'] as List? ?? [])
@@ -105,7 +114,91 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
     _localSubscriptions.add(CachePartitions.box('coding_box')
         .watch()
         .listen((_) => _onCatalogChanged()));
-    _load();
+    _load().then((_) {
+      if (!mounted) return;
+      _draft.bind(_draftControllers());
+      _draft.load().then((_) {
+        if (mounted) setState(() {});
+      });
+    });
+  }
+
+  // كل حقول النص التي تهم المسودة
+  List<TextEditingController> _draftControllers() => [
+        for (final line in _lines) ...[line.code, line.name, line.qty]
+      ];
+
+  // يلتقط ما كُتب في المرتجع للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final saleId = _sale?['id']?.toString() ?? '';
+    if (saleId.isEmpty) return const {};
+    final lines = _lines
+        .where((line) =>
+            line.product != null ||
+            line.qty.text.trim().isNotEmpty ||
+            line.name.text.trim().isNotEmpty)
+        .map((line) => {
+              'code': line.product?['code']?.toString() ?? line.code.text,
+              'qty': line.qty.text,
+            })
+        .toList();
+    return {
+      'sale': saleId,
+      'store': _store,
+      'method': _method,
+      'safe': _safe,
+      'settlement_mode': _settlementMode,
+      'lines': lines,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى المرتجع
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    final saleId = data['sale']?.toString();
+    if (saleId != null && saleId.isNotEmpty) {
+      final sale =
+          _sales.where((row) => row['id']?.toString() == saleId).firstOrNull;
+      if (sale != null) {
+        await _selectSale(sale);
+        if (!mounted) return;
+      }
+    }
+    setState(() {
+      final store = data['store']?.toString();
+      if (store != null && _stores.any((row) => '${row['code']}' == store)) {
+        _store = store;
+      }
+      final method = data['method']?.toString();
+      if (method != null &&
+          _methods.any((row) => '${row['name']}' == method)) {
+        _method = method;
+      }
+      final safe = data['safe']?.toString();
+      if (safe != null && _safes.any((row) => '${row['name']}' == safe)) {
+        _safe = safe;
+      }
+      final mode = data['settlement_mode']?.toString();
+      if (mode == 'credit_first' || mode == 'cash_only') {
+        _settlementMode = mode!;
+      }
+      for (final line in _lines) {
+        line.dispose();
+      }
+      _lines.clear();
+      for (final row in (data['lines'] as List? ?? const [])) {
+        if (row is! Map) continue;
+        final code = row['code']?.toString() ?? '';
+        final product = _invoiceItems
+            .where((item) => item['code']?.toString() == code)
+            .firstOrNull;
+        final line = ReturnLine(product: product, quantity: n(row['qty']));
+        if (product == null) line.code.text = code;
+        _lines.add(line);
+      }
+      if (_hasAvailableReturnItem) _lines.add(ReturnLine());
+    });
+    _draft.bind(_draftControllers());
   }
 
   // يحدّث القوائم عند تغيّر الكتالوج
@@ -129,6 +222,8 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
   @override
   // يحرّر الاشتراكات والمؤقتات عند إغلاق الصفحة
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _catalogDebounce?.cancel();
     _watchDebounce?.cancel();
     _totals.dispose();
@@ -260,6 +355,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
         }
         if (_hasAvailableReturnItem) _lines.add(ReturnLine());
       }
+      _draft.bind(_draftControllers());
       if (mounted) setState(() {});
     });
   }
@@ -269,6 +365,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
     if (_sale == null || !_hasAvailableReturnItem) return;
     final line = ReturnLine();
     setState(() => _lines.add(line));
+    _draft.bind(_draftControllers());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) line.nameFocus.requestFocus();
     });
@@ -495,6 +592,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
                       onPressed: () {
                         line.dispose();
                         setState(() => _lines.removeAt(index));
+                        _draft.bind(_draftControllers());
                       },
                     )),
               ]),
@@ -585,6 +683,8 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
               : [],
           'employee': widget.userName ?? '',
         });
+        // دخل الطابور أو حُفظ على الخادم: المسودة انتهت مهمتها
+        await _draft.clear();
         if (mounted)
           ScaffoldMessenger.of(context)
               .showSnackBar(const SnackBar(content: Text('تم حفظ المرتجع')));
@@ -600,10 +700,25 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
   }
 
   // يبني واجهة العنصر ويعيد شجرة العناصر
+  // رقم الإذن المعروض فوق: بيتحسب مرة لكل فرع (عرض فقط، السيرفر يخصص الفعلي)
+  final Map<String, int> _serialMemo = {};
+  String? _serialLabel(String? branch) {
+    if (widget.editItem != null) return 'إذن رقم: ${widget.editItem!['serial']}';
+    if (branch == null || branch.isEmpty) return null;
+    final n = _serialMemo.putIfAbsent(branch,
+        () => _service.nextSerialPreview('returns', widget.companyCode, branch));
+    return 'إذن رقم: $n';
+  }
+
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
+        companyCode: widget.companyCode,
+        lastSyncKey: 'last_sync_returns_${widget.companyCode}',
+        refreshSection: 'returns',
+        serialLabel: _serialLabel(_sale?['branch_code']?.toString()),
         title: widget.editItem == null ? 'مرتجع مبيعات' : 'تعديل مرتجع مبيعات',
         child: ListView(padding: const EdgeInsets.all(16), children: [
+          FormDraftBar(draft: _draft, onResolved: () => setState(() {})),
           DropdownButtonFormField<JMap>(
             initialValue: _sale,
             decoration: const InputDecoration(labelText: 'فاتورة البيع'),

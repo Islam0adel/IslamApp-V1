@@ -9,6 +9,7 @@ import '../../core/hr_constants.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/employee_service.dart';
 import '../../services/hr_service.dart';
+import '../../services/form_draft_store.dart';
 import '../../services/hr_report_service.dart';
 import '../../models/employee_model.dart';
 import '../../models/hr_models.dart';
@@ -2906,6 +2907,50 @@ class _EditAttendanceDialogState extends State<_EditAttendanceDialog> {
   late String _checkOut;
   late TextEditingController _notesCtrl;
 
+  // مسودة صامتة لنافذة اليوم: تتفتح على ما كُتب آخر مرة بدون شريط
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.attendance,
+    recordId: '${widget.employeeCode}:${widget.date}',
+    silent: true,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
+  // يلتقط ما كُتب في النافذة
+  Map<String, dynamic> _draftSnapshot() {
+    final notes = _notesCtrl.text.trim();
+    final unchanged = _status == (widget.existing?.status ?? 'present') &&
+        _checkIn ==
+            (widget.existing?.checkIn.isNotEmpty == true
+                ? widget.existing!.checkIn
+                : widget.defaultCheckIn) &&
+        _checkOut ==
+            (widget.existing?.checkOut.isNotEmpty == true
+                ? widget.existing!.checkOut
+                : widget.defaultCheckOut);
+    if (notes.isEmpty && unchanged) return const {};
+    return {
+      'status': _status,
+      'check_in': _checkIn,
+      'check_out': _checkOut,
+      'notes': _notesCtrl.text,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      final status = data['status']?.toString();
+      if (status != null && status.isNotEmpty) _status = status;
+      final checkIn = data['check_in']?.toString();
+      if (checkIn != null && checkIn.isNotEmpty) _checkIn = checkIn;
+      final checkOut = data['check_out']?.toString();
+      if (checkOut != null && checkOut.isNotEmpty) _checkOut = checkOut;
+      _notesCtrl.text = data['notes']?.toString() ?? '';
+    });
+  }
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -2920,11 +2965,15 @@ class _EditAttendanceDialogState extends State<_EditAttendanceDialog> {
     _notesCtrl = TextEditingController(
       text: widget.existing?.notes ?? '',
     );
+    _draft.bind([_notesCtrl]);
+    _draft.load();
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _notesCtrl.dispose();
     super.dispose();
   }
@@ -3245,6 +3294,8 @@ class _EditAttendanceDialogState extends State<_EditAttendanceDialog> {
               earlyLeaveMinutes: showTimes ? _calcEarly(_checkOut) : 0,
               notes: _notesCtrl.text.trim(),
             );
+            // التعديل بقى في الطابور المحلي: المسودة انتهت مهمتها
+            _draft.clear();
             Navigator.pop(context, model);
           },
           child: Text(

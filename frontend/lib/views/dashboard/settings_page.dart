@@ -13,7 +13,10 @@ import '../../services/permissions_service.dart';
 import '../../views/dashboard/reset_page.dart';
 import '../../views/auth/forgot_password_screen.dart';
 import 'notification_settings_page.dart';
+import 'passkeys_page.dart';
+import 'sync_page.dart';
 import 'pending_ownership_page.dart';
+import '../widgets/page_refresh_button.dart';
 
 // صفحة الإعدادات
 class SettingsPage extends StatefulWidget {
@@ -92,6 +95,13 @@ class _SettingsPageState extends State<SettingsPage>
       child: Scaffold(
         extendBodyBehindAppBar: true,
         appBar: AppBar(
+        actions: [
+          PageRefreshButton(
+            companyCode: _companyCode,
+            localOnly: true,
+            onRefreshed: () async { if (mounted) setState(() {}); },
+          ),
+        ],
           title: Text('الإعدادات',
               style: TextStyle(
                   fontFamily: 'Cairo',
@@ -272,6 +282,56 @@ class _SettingsPageState extends State<SettingsPage>
                                       fontFamily: 'Cairo')),
                             ),
                           ],
+                        ),
+                      ),
+                      const SizedBox(height: 25),
+                      _buildSectionTitle("المزامنة"),
+                      const SizedBox(height: 10),
+                      GlassCard(
+                        child: _buildSettingRow(
+                          icon: Icons.sync_rounded,
+                          title: 'المزامنة',
+                          trailing: Builder(builder: (_) {
+                            final n = SyncPage.totalCount(_companyCode);
+                            if (n <= 0) return const SizedBox.shrink();
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.redAccent,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text('$n',
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold)),
+                            );
+                          }),
+                          onTap: () async {
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      SyncPage(companyCode: _companyCode)),
+                            );
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 25),
+                      _buildSectionTitle("مفاتيح الدخول"),
+                      const SizedBox(height: 10),
+                      GlassCard(
+                        child: _buildSettingRow(
+                          icon: Icons.fingerprint_rounded,
+                          title: 'إدارة مفاتيح الدخول',
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const PasskeysPage()),
+                            );
+                          },
                         ),
                       ),
                       const SizedBox(height: 25),

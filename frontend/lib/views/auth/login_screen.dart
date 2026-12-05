@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/api_service.dart';
 import '../../services/permissions_service.dart';
+import '../../services/passkey_service.dart';
+import '../../services/passkey_platform_types.dart';
 import '../dashboard/home_page.dart';
 import 'verify_email_screen.dart';
 import '../../main.dart';
@@ -34,15 +36,20 @@ class _LoginScreenState extends State<LoginScreen>
 
   late AnimationController _animController;
   final _apiService = ApiService();
+  final _passkeyService = PasskeyService();
   bool _isLoading = false;
-  bool _rememberMe = false;
   bool _isSyncing = false;
+
+  // ⭐ مفاتيح الدخول
+  bool _passkeySupported = false; // المتصفح يدعم WebAuthn أصلًا
+  bool _passkeyMode = false; // وضع البصمة الأساسي (جهاز عليه مفتاح مسجل)
+  bool _passkeyBusy = false;
+  bool _conditionalActive = false; // طلب conditional UI شغال
 
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
     super.initState();
-    _loadSavedCredentials();
     _animController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1000),
@@ -52,26 +59,176 @@ class _LoginScreenState extends State<LoginScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       hideWebLoadingScreen();
     });
-  }
 
-  // يحمّل بيانات الدخول المحفوظة
-  void _loadSavedCredentials() async {
-    final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      _emailController.text = prefs.getString('saved_email') ?? '';
-      _passwordController.text = prefs.getString('saved_password') ?? '';
-      _rememberMe = prefs.getBool('remember_me') ?? false;
-    });
+    // ⭐ تهيئة مفاتيح الدخول (صامتة تمامًا لو المتصفح غير داعم)
+    _initPasskeys();
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _passkeyService.abortConditional();
     _emailNode.dispose();
     _passNode.dispose();
     _animController.dispose();
     super.dispose();
   }
+
+  // ============================================================
+  // الدخول بمفتاح المرور (بصمة الجهاز أو جهاز آخر عبر QR)
+  // ============================================================
+
+  // يفحص الدعم ويقرر الوضع الافتتاحي — بدون أي رسائل خطأ للمستخدم
+  Future<void> _initPasskeys() async {
+    try {
+      if (!_passkeyService.isSupported) return;
+      if (!mounted) return;
+      setState(() => _passkeySupported = true);
+
+      final has = await _passkeyService.hasLocalPasskey();
+      if (!mounted) return;
+      if (has) {
+        // جهاز عليه مفتاح: وضع البصمة + محاولة تلقائية
+        // (سفاري يسمح بمحاولة واحدة بدون إيماءة؛ عند الرفض يبقى زر "ادخل بالبصمة" ظاهرًا)
+        setState(() => _passkeyMode = true);
+        await _attemptPasskeyLogin();
+      } else {
+        // جهاز بدون مفتاح: conditional UI على خانة المعرّف لو مدعوم
+        _startConditionalLogin();
+      }
+    } catch (_) {
+      // لا نعطّل شاشة الدخول بسبب فحص المفاتيح
+    }
+  }
+
+  // يشغّل conditional UI: المفتاح يظهر في الإكمال التلقائي لخانة المعرّف
+  void _startConditionalLogin() {
+    if (_conditionalActive || !_passkeySupported) return;
+    _conditionalActive = true;
+    () async {
+      try {
+        final available = await _passkeyService.conditionalMediationAvailable();
+        if (!available || !mounted) return;
+        final options = await _passkeyService.beginLogin();
+        if (!mounted || !_passkeySupported) return;
+        final assertion = await _passkeyService.getConditional(options);
+        if (!mounted) return;
+        // المستخدم اختار مفتاحًا من قائمة الإكمال التلقائي
+        final result = await _passkeyService.finishLogin(assertion);
+        if (!mounted) return;
+        await _completeLogin(result);
+      } on PasskeyPlatformException {
+        // إلغاء أو إيقاف الـconditional — صامت دائمًا
+      } catch (_) {
+        // أي فشل في conditional صامت (ممنوع رسائل مخيفة)
+      } finally {
+        _conditionalActive = false;
+      }
+    }();
+  }
+
+  // ينفذ الدخول بالمفتاح: المتصفح يطلب البصمة (أو QR لجهاز آخر) ثم يستلم جلسة من الباك إند
+  Future<void> _attemptPasskeyLogin() async {
+    if (_passkeyBusy) return;
+    setState(() => _passkeyBusy = true);
+    try {
+      final result = await _passkeyService.login();
+      if (!mounted) return;
+      await _completeLogin(result);
+    } on PasskeyPlatformException catch (e) {
+      if (!mounted) return;
+      if (e.isUnsupported) {
+        // المتصفح/النطاق لا يدعم المفتاح هنا → رجوع هادئ لكلمة المرور
+        setState(() => _passkeyMode = false);
+        _showSnackBar('البصمة غير متاحة على هذا المتصفح، ادخل بكلمة المرور',
+            AppTheme.warningOrangeFor(context));
+      }
+      // إلغاء المستخدم أو رفض بدون إيماءة → نبقى كما نحن والأزرار ظاهرة
+    } catch (e) {
+      if (mounted) _showSnackBar(e.toString(), AppTheme.dangerFor(context));
+    } finally {
+      if (mounted) setState(() => _passkeyBusy = false);
+    }
+  }
+
+  // يعرض اقتراح إضافة مفتاح دخول للجهاز بعد أي دخول ناجح على جهاز مفيهوش مفتاح
+  Future<void> _maybeOfferPasskey() async {
+    try {
+      if (!_passkeyService.isSupported) return;
+      if (await _passkeyService.hasLocalPasskey()) return;
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('passkey_offer_dismissed') ?? false) return;
+      // جهاز من غير مستوثق منصة (بصمة/قفل) → يدخل بكلمة المرور عادي بدون إزعاج
+      if (!await _passkeyService.platformAuthenticatorAvailable()) return;
+      if (!mounted) return;
+
+      final add = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppTheme.dialogBackground(ctx),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+          title: Text(
+            'تحب تضيف مفتاح للجهاز ده؟',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                color: AppTheme.textMainFor(ctx),
+                fontFamily: 'Cairo',
+                fontSize: 16,
+                fontWeight: FontWeight.bold),
+          ),
+          content: Text(
+            'تقدر تدخل بالبصمة من غير كلمة مرور المرة الجاية.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                color: AppTheme.textSoftFor(ctx),
+                fontFamily: 'Cairo',
+                fontSize: 14),
+          ),
+          actionsAlignment: MainAxisAlignment.center,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text('لاحقًا',
+                  style: TextStyle(
+                      color: AppTheme.textSoftFor(ctx), fontFamily: 'Cairo')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text('إضافة',
+                  style: TextStyle(
+                      color: AppTheme.accentFor(ctx),
+                      fontFamily: 'Cairo',
+                      fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+      if (add != true) {
+        // لا نكرر الإزعاج على نفس الجهاز؛ الإضافة متاحة دائمًا من الإعدادات
+        await prefs.setBool('passkey_offer_dismissed', true);
+        return;
+      }
+      await _passkeyService.register();
+      if (!mounted) return;
+      _showSnackBar('تمت إضافة مفتاح الدخول للجهاز ده',
+          AppTheme.successStrongFor(context));
+    } on PasskeyPlatformException catch (e) {
+      if (!e.isCancelOrGesture && mounted) {
+        _showSnackBar('تعذر إضافة المفتاح (${e.name})',
+            AppTheme.warningOrangeFor(context));
+      }
+    } catch (e) {
+      if (mounted) {
+        _showSnackBar(
+            'تعذر إضافة المفتاح: $e', AppTheme.warningOrangeFor(context));
+      }
+    }
+  }
+
+  // ============================================================
+  // الدخول بكلمة المرور (بريد / موبايل / اسم مستخدم)
+  // ============================================================
 
   // ينفذ تسجيل الدخول
   void _handleLogin() async {
@@ -86,115 +243,8 @@ class _LoginScreenState extends State<LoginScreen>
         _emailController.text.trim(),
         _passwordController.text,
       );
-
-      // ⭐ فحص حالة الحساب
-      final userStatus =
-          (result['user_status'] ?? 'active').toString().toLowerCase();
-      if (userStatus == 'pending') {
-        _showSnackBar(
-          'حسابك قيد المراجعة. اضغط "إنشاء حساب" لإكمال التسجيل.',
-          AppTheme.warningOrangeFor(context),
-        );
-        await FirebaseAuth.instance.signOut();
-        return;
-      }
-      if (userStatus == 'suspended') {
-        _showSnackBar(
-          'تم إيقاف حسابك. يرجى التواصل مع الإدارة.',
-          AppTheme.dangerStrongFor(context),
-        );
-        await FirebaseAuth.instance.signOut();
-        return;
-      }
-
-      // ⭐ فحص التحقق من الإيميل
-      final requiresVerification =
-          result['requires_email_verification'] == true;
-      final emailVerified = result['email_verified'] == true;
-      if (requiresVerification && !emailVerified) {
-        final email = (result['email'] ?? '').toString();
-        if (!mounted) return;
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (_) => VerifyEmailScreen(email: email),
-          ),
-        );
-        return;
-      }
-
-      // ⭐ حفظ البيانات
-      final prefs = await SharedPreferences.getInstance();
-      if (_rememberMe) {
-        await prefs.setString('saved_email', _emailController.text.trim());
-        await prefs.setString('saved_password', _passwordController.text);
-        await prefs.setBool('remember_me', true);
-      } else {
-        await prefs.remove('saved_email');
-        await prefs.remove('saved_password');
-        await prefs.setBool('remember_me', false);
-      }
-
-      await prefs.setString('user_name', result['name'] ?? '');
-      await prefs.setString('company_name', result['company_name'] ?? '');
-      await prefs.setString('company_code', result['company_code'] ?? '');
-      await prefs.setString('job_code', result['job_code'] ?? '1');
-      await prefs.setString('job_title', result['job_title'] ?? '');
-      await prefs.setString('role', result['role'] ?? 'employee');
-      await prefs.setString(
-          'user_email', result['email'] ?? _emailController.text.trim());
-      // ⭐ branch_code (لمشكلة الفرع)
-      if ((result['branch_code'] ?? '').toString().isNotEmpty) {
-        await prefs.setString('selected_branch_code', result['branch_code']);
-      }
-
-      await CachePartitions.activate(
-          FirebaseAuth.instance.currentUser!.uid, result['company_code'] ?? '');
-      PermissionsService().resetForCachePartition();
-
-      // ⭐ حدّث الدور في PermissionsService فوراً
-      PermissionsService().setRole(result['role']?.toString());
-
-      // ⭐ حدّث الفروع المسموحة فوراً (قبل Firestore listener)
-      final allowedBranches = result['allowed_branches'];
-      if (allowedBranches is List) {
-        PermissionsService().setAllowedBranches(
-          allowedBranches.map((e) => e.toString()).toList(),
-        );
-      }
-
-      initializeGlobalListener(result['company_code'] ?? '');
-
-      // ⭐ انتظر المزامنة الأولى (بحد أقصى 15s) قبل الانتقال لـ HomePage
-      if (mounted) setState(() => _isSyncing = true);
-
-      // ⭐ وقت بداية عرض الـ Overlay (عشان نضمن حد أدنى للأنيميشن)
-      final overlayStartTime = DateTime.now();
-
-      await waitForSyncToComplete(
-        timeout: const Duration(seconds: 10),
-      );
-
-      // ⭐ ضمان عرض الأنيميشن لمدة كافية (1500ms) حتى لو sync خلصت بسرعة
-      const minDisplayTime = Duration(milliseconds: 1500);
-      final elapsed = DateTime.now().difference(overlayStartTime);
-      if (elapsed < minDisplayTime) {
-        await Future.delayed(minDisplayTime - elapsed);
-      }
-
       if (!mounted) return;
-      setState(() => _isSyncing = false);
-
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => HomePage(
-            userName: result['name'] ?? '',
-            companyName: result['company_name'] ?? '',
-            companyCode: result['company_code'] ?? '',
-          ),
-        ),
-      );
+      await _completeLogin(result);
     } catch (e) {
       _showSnackBar(e.toString(), AppTheme.dangerFor(context));
     } finally {
@@ -205,6 +255,118 @@ class _LoginScreenState extends State<LoginScreen>
         });
       }
     }
+  }
+
+  // ============================================================
+  // خطوات مشتركة بعد أي دخول ناجح (باسورد أو مفتاح)
+  // ============================================================
+
+  // يكمل ما بعد الدخول الناجح: فحوصات الحساب، حفظ البيانات، المزامنة، الانتقال
+  Future<void> _completeLogin(Map<String, dynamic> result) async {
+    // ⭐ فحص حالة الحساب
+    final userStatus =
+        (result['user_status'] ?? 'active').toString().toLowerCase();
+    if (userStatus == 'pending') {
+      _showSnackBar(
+        'حسابك قيد المراجعة. اضغط "إنشاء حساب" لإكمال التسجيل.',
+        AppTheme.warningOrangeFor(context),
+      );
+      await FirebaseAuth.instance.signOut();
+      return;
+    }
+    if (userStatus == 'suspended') {
+      _showSnackBar(
+        'تم إيقاف حسابك. يرجى التواصل مع الإدارة.',
+        AppTheme.dangerStrongFor(context),
+      );
+      await FirebaseAuth.instance.signOut();
+      return;
+    }
+
+    // ⭐ فحص التحقق من الإيميل
+    final requiresVerification = result['requires_email_verification'] == true;
+    final emailVerified = result['email_verified'] == true;
+    if (requiresVerification && !emailVerified) {
+      final email = (result['email'] ?? '').toString();
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => VerifyEmailScreen(email: email),
+        ),
+      );
+      return;
+    }
+
+    // ⭐ تصفير عدّاد محاولات البوابة المحلية بعد أي دخول ناجح
+    await _passkeyService.resetLocalFailures();
+
+    // ⭐ حفظ البيانات
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('user_name', result['name'] ?? '');
+    await prefs.setString('company_name', result['company_name'] ?? '');
+    await prefs.setString('company_code', result['company_code'] ?? '');
+    await prefs.setString('job_code', result['job_code'] ?? '1');
+    await prefs.setString('job_title', result['job_title'] ?? '');
+    await prefs.setString('role', result['role'] ?? 'employee');
+    await prefs.setString(
+        'user_email', result['email'] ?? _emailController.text.trim());
+    // ⭐ branch_code (لمشكلة الفرع)
+    if ((result['branch_code'] ?? '').toString().isNotEmpty) {
+      await prefs.setString('selected_branch_code', result['branch_code']);
+    }
+
+    await CachePartitions.activate(
+        FirebaseAuth.instance.currentUser!.uid, result['company_code'] ?? '');
+    PermissionsService().resetForCachePartition();
+
+    // ⭐ حدّث الدور في PermissionsService فوراً
+    PermissionsService().setRole(result['role']?.toString());
+
+    // ⭐ حدّث الفروع المسموحة فوراً (قبل Firestore listener)
+    final allowedBranches = result['allowed_branches'];
+    if (allowedBranches is List) {
+      PermissionsService().setAllowedBranches(
+        allowedBranches.map((e) => e.toString()).toList(),
+      );
+    }
+
+    initializeGlobalListener(result['company_code'] ?? '');
+
+    // ⭐ انتظر المزامنة الأولى (بحد أقصى 15s) قبل الانتقال لـ HomePage
+    if (mounted) setState(() => _isSyncing = true);
+
+    // ⭐ وقت بداية عرض الـ Overlay (عشان نضمن حد أدنى للأنيميشن)
+    final overlayStartTime = DateTime.now();
+
+    await waitForSyncToComplete(
+      timeout: const Duration(seconds: 10),
+    );
+
+    // ⭐ ضمان عرض الأنيميشن لمدة كافية (1500ms) حتى لو sync خلصت بسرعة
+    const minDisplayTime = Duration(milliseconds: 1500);
+    final elapsed = DateTime.now().difference(overlayStartTime);
+    if (elapsed < minDisplayTime) {
+      await Future.delayed(minDisplayTime - elapsed);
+    }
+
+    if (!mounted) return;
+    setState(() => _isSyncing = false);
+
+    // ⭐ بعد أي دخول ناجح على جهاز مفيهوش مفتاح: اقتراح إضافة مفتاح
+    await _maybeOfferPasskey();
+    if (!mounted) return;
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => HomePage(
+          userName: result['name'] ?? '',
+          companyName: result['company_name'] ?? '',
+          companyCode: result['company_code'] ?? '',
+        ),
+      ),
+    );
   }
 
   // يعرض رسالة سريعة بالنص واللون المحددين
@@ -280,100 +442,9 @@ class _LoginScreenState extends State<LoginScreen>
 
                     // الكارت الزجاجي
                     GlassCard(
-                      child: Column(
-                        children: [
-                          _buildAnimatedField(
-                            index: 1,
-                            icon: Icons.person_search_rounded,
-                            label: 'البريد / الموبايل / اسم المستخدم',
-                            controller: _emailController,
-                            node: _emailNode,
-                            nextNode: _passNode,
-                          ),
-                          const SizedBox(height: 20),
-                          _buildAnimatedField(
-                            index: 2,
-                            icon: Icons.lock_outline,
-                            label: 'كلمة المرور',
-                            controller: _passwordController,
-                            node: _passNode,
-                            isPass: true,
-                            isLast: true,
-                          ),
-
-                          const SizedBox(height: 10),
-
-                          // خيار تذكرني ونسيت كلمة المرور
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                children: [
-                                  Checkbox(
-                                    value: _rememberMe,
-                                    checkColor: AppTheme.checkboxCheck(context),
-                                    activeColor:
-                                        AppTheme.checkboxActive(context),
-                                    onChanged: (val) =>
-                                        setState(() => _rememberMe = val!),
-                                  ),
-                                  Text('تذكرني',
-                                      style: TextStyle(
-                                          color: AppTheme.textSoftFor(context),
-                                          fontSize: 13)),
-                                ],
-                              ),
-                              TextButton(
-                                onPressed: () {
-                                  Navigator.pushNamed(
-                                      context, '/forgot-password');
-                                },
-                                child: Text('نسيت كلمة السر؟',
-                                    style: TextStyle(
-                                        color: AppTheme.textSoftFor(context),
-                                        fontSize: 13)),
-                              ),
-                            ],
-                          ),
-
-                          const SizedBox(height: 25),
-
-                          // زر الدخول
-                          SizedBox(
-                            width: double.infinity,
-                            child: _isLoading
-                                ? Center(
-                                    child: CircularProgressIndicator(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onPrimary))
-                                : ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor:
-                                          AppTheme.authActionBackground(
-                                              context),
-                                      padding: const EdgeInsets.symmetric(
-                                          vertical: 15),
-                                      shape: RoundedRectangleBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(15)),
-                                      side: BorderSide(
-                                          color: AppTheme.inputBorder(context)),
-                                    ),
-                                    onPressed: _handleLogin,
-                                    child: Text(
-                                      'دخول',
-                                      style: TextStyle(
-                                          fontSize: 20,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onPrimary,
-                                          fontWeight: FontWeight.bold),
-                                    ),
-                                  ),
-                          ),
-                        ],
-                      ),
+                      child: _passkeyMode
+                          ? _buildPasskeyContent(context)
+                          : _buildPasswordContent(context),
                     ),
 
                     const SizedBox(height: 30),
@@ -426,6 +497,188 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
+  // يبني محتوى وضع كلمة المرور: نفس خانة (البريد/الموبايل/اسم المستخدم) + كلمة المرور
+  // وزرار "دخول بمفتاح المرور" (يشتغل بالبصمة أو بجهاز آخر عبر QR)
+  Widget _buildPasswordContent(BuildContext context) {
+    return Column(
+      children: [
+        _buildAnimatedField(
+          index: 1,
+          icon: Icons.person_search_rounded,
+          label: 'البريد / الموبايل / اسم المستخدم',
+          controller: _emailController,
+          node: _emailNode,
+          nextNode: _passNode,
+          // ⭐ conditional UI: يخلي المفتاح يظهر في الإكمال التلقائي للخانة
+          autofillHints: _passkeySupported
+              ? const ['username', 'webauthn']
+              : const ['username'],
+        ),
+        const SizedBox(height: 20),
+        _buildAnimatedField(
+          index: 2,
+          icon: Icons.lock_outline,
+          label: 'كلمة المرور',
+          controller: _passwordController,
+          node: _passNode,
+          isPass: true,
+          isLast: true,
+        ),
+
+        const SizedBox(height: 10),
+
+        // نسيت كلمة المرور
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () {
+              Navigator.pushNamed(context, '/forgot-password');
+            },
+            child: Text('نسيت كلمة السر؟',
+                style: TextStyle(
+                    color: AppTheme.textSoftFor(context), fontSize: 13)),
+          ),
+        ),
+
+        const SizedBox(height: 25),
+
+        // زر الدخول
+        SizedBox(
+          width: double.infinity,
+          child: _isLoading
+              ? Center(
+                  child: CircularProgressIndicator(
+                      color: Theme.of(context).colorScheme.onPrimary))
+              : ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.authActionBackground(context),
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(15)),
+                    side: BorderSide(color: AppTheme.inputBorder(context)),
+                  ),
+                  onPressed: _handleLogin,
+                  child: Text(
+                    'دخول',
+                    style: TextStyle(
+                        fontSize: 20,
+                        color: Theme.of(context).colorScheme.onPrimary,
+                        fontWeight: FontWeight.bold),
+                  ),
+                ),
+        ),
+
+        // ⭐ زرار الدخول بمفتاح المرور: يظهر دايمًا لو المتصفح يدعم
+        // (حتى لو الجهاز مفيهوش مفتاح — المتصفح يعرض QR لجهاز آخر)
+        if (_passkeySupported) ...[
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: _passkeyBusy
+                ? Center(
+                    child: CircularProgressIndicator(
+                        color: Theme.of(context).colorScheme.onPrimary))
+                : OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(15)),
+                      side: BorderSide(color: AppTheme.inputBorder(context)),
+                    ),
+                    onPressed: _attemptPasskeyLogin,
+                    icon: Icon(Icons.fingerprint_rounded,
+                        color: AppTheme.textMainFor(context)),
+                    label: Text(
+                      'دخول بمفتاح المرور',
+                      style: TextStyle(
+                          fontSize: 16,
+                          color: AppTheme.textMainFor(context),
+                          fontWeight: FontWeight.bold,
+                          fontFamily: 'Cairo'),
+                    ),
+                  ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  // يبني محتوى وضع البصمة: زر الدخول بالمفتاح + زر الرجوع لكلمة المرور
+  Widget _buildPasskeyContent(BuildContext context) {
+    return Column(
+      children: [
+        Icon(
+          Icons.fingerprint_rounded,
+          size: 64,
+          color: AppTheme.textMainFor(context),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'الدخول بالبصمة',
+          style: TextStyle(
+            color: AppTheme.textMainFor(context),
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            fontFamily: 'Cairo',
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'استخدم البصمة أو مفتاح الدخول المسجل على الجهاز ده',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: AppTheme.textSoftFor(context),
+            fontSize: 13,
+            fontFamily: 'Cairo',
+          ),
+        ),
+        const SizedBox(height: 25),
+
+        // زر الدخول بالبصمة
+        SizedBox(
+          width: double.infinity,
+          child: _passkeyBusy
+              ? Center(
+                  child: CircularProgressIndicator(
+                      color: Theme.of(context).colorScheme.onPrimary))
+              : ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.authActionBackground(context),
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(15)),
+                    side: BorderSide(color: AppTheme.inputBorder(context)),
+                  ),
+                  onPressed: _attemptPasskeyLogin,
+                  icon: Icon(Icons.fingerprint_rounded,
+                      color: Theme.of(context).colorScheme.onPrimary),
+                  label: Text(
+                    'ادخل بالبصمة',
+                    style: TextStyle(
+                        fontSize: 18,
+                        color: Theme.of(context).colorScheme.onPrimary,
+                        fontWeight: FontWeight.bold),
+                  ),
+                ),
+        ),
+
+        const SizedBox(height: 8),
+
+        // ⭐ الرجوع لنفس خانة (البريد/الموبايل/اسم المستخدم) + كلمة المرور
+        TextButton(
+          onPressed: () {
+            setState(() => _passkeyMode = false);
+            // conditional UI يتاح تاني على الخانة في وضع الباسورد
+            _startConditionalLogin();
+          },
+          child: Text('دخول بطريقة تانية',
+              style: TextStyle(
+                  color: AppTheme.textSoftFor(context), fontSize: 13)),
+        ),
+      ],
+    );
+  }
+
   // دالة بناء الخانات بالأنميشن والتنقل بزر Enter
   // يبني حقل إدخال متحرك
   Widget _buildAnimatedField({
@@ -437,6 +690,7 @@ class _LoginScreenState extends State<LoginScreen>
     FocusNode? nextNode,
     bool isPass = false,
     bool isLast = false,
+    List<String>? autofillHints,
   }) {
     return AnimatedBuilder(
       animation: _animController,
@@ -454,6 +708,7 @@ class _LoginScreenState extends State<LoginScreen>
             controller: controller,
             focusNode: node,
             obscureText: isPass,
+            autofillHints: autofillHints,
             style: TextStyle(color: AppTheme.textMainFor(context)),
             textInputAction:
                 isLast ? TextInputAction.done : TextInputAction.next,

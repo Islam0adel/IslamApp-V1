@@ -493,8 +493,15 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
         });
       },
       child: Scaffold(
+          extendBodyBehindAppBar: true,
           appBar: AppBar(
-              title: Text('مراجعة صلاحيات ${widget.companyName}'),
+              backgroundColor: AppTheme.appBarBg,
+              elevation: 0,
+              iconTheme: IconThemeData(color: AppTheme.textMainFor(context)),
+              title: Text('مراجعة صلاحيات ${widget.companyName}',
+                  style: TextStyle(
+                      color: AppTheme.textMainFor(context),
+                      fontFamily: 'Cairo')),
               actions: [
                 IconButton(
                     tooltip: 'إعادة تحميل المراجعة',
@@ -507,11 +514,45 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
                           },
                     icon: const Icon(Icons.refresh))
               ]),
-          body: Directionality(
+          body: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: AppTheme.dashGradientIndigo(context),
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: SafeArea(
+                  child: Padding(
+                      padding: const EdgeInsets.only(top: kToolbarHeight),
+                      child: Directionality(
               textDirection: TextDirection.rtl,
               child: _busy && _review == null
                   ? const Center(child: CircularProgressIndicator())
                   : ListView(padding: const EdgeInsets.all(16), children: [
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppTheme.dangerFor(context)
+                              .withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                              color: AppTheme.dangerFor(context)
+                                  .withValues(alpha: 0.35)),
+                        ),
+                        child: Text(
+                          'ملاحظة عند المراجعة: صلاحية "العمل أوفلاين" تسمح للمستخدم '
+                          'بالعمل بدون إنترنت وتسجيل عمليات (بما فيها الخزينة والرواتب) '
+                          'على الجهاز، وتُرفع للخادم لاحقًا. لا تضعها في سقف الشركة إلا '
+                          'لو الشركة موافقة على ذلك.',
+                          style: TextStyle(
+                              color: AppTheme.textMainFor(context),
+                              fontSize: 13,
+                              height: 1.6,
+                              fontFamily: 'Cairo'),
+                        ),
+                      ),
                       if (_error != null)
                         Padding(
                             padding: const EdgeInsets.all(12),
@@ -634,5 +675,5 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
                               'توجد تعديلات غير محفوظة. احفظ المسودة ثم راجعها قبل التفعيل.'),
                         if (_busy) const LinearProgressIndicator(),
                       ]
-                    ]))));
+                    ])))))));
 }

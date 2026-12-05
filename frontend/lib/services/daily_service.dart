@@ -6,6 +6,7 @@ import 'journal_save_client.dart';
 import 'journal_save_intent.dart';
 import 'permissions_service.dart';
 import 'journal_cache.dart';
+import 'offline_write_queue.dart';
 import 'v2_cursor_bootstrap.dart';
 import 'treasury_transfer_service.dart';
 import 'dart:convert';
@@ -629,6 +630,357 @@ class DailyService {
             rights.canEditSupplierSettlement);
   }
 
+  // يطبّق إيصال الخادم على الكاش المحلي (القيد + التسوية المرتبطة)
+  Future<bool> _applyJournalSnapshot(
+      JournalSaveIntent intent, Map<String, dynamic> result,
+      {required bool dailyChanged, required bool settlementChanged}) async {
+    final Box? settlements =
+        CachePartitions.isBoxOpen('supplier_settlement_box')
+            ? CachePartitions.box('supplier_settlement_box')
+            : null;
+    final row = Map<String, dynamic>.from(result['record'] as Map);
+    final branch = row['branch_code'].toString();
+    if (!_journalOwnerAllowed(intent, branch) ||
+        row['is_deleted'] == true) return false;
+    final serial = row['serial'].toString();
+    final key = JournalCache.key(intent.companyCode, branch, serial);
+    final legacy = 'branch_${branch}_$serial';
+    final cached =
+        _transactionBox.get(key) ?? _transactionBox.get(legacy);
+    var refreshed = true;
+    final oldStamp =
+        cached is Map && cached['company_code'] == intent.companyCode
+            ? _serverStamp(cached['updated_at'])
+            : null;
+    final incomingStamp = _serverStamp(row['updated_at']);
+    if (cached == null && dailyChanged) {
+      // A deletion observed after this request must not be undone by a late ack.
+      refreshed = false;
+    } else if (oldStamp == null ||
+        incomingStamp != null && !incomingStamp.isBefore(oldStamp)) {
+      if (!_journalOwnerAllowed(intent, branch)) return false;
+      await JournalCache.put(_transactionBox, row,
+          expectedCompany: intent.companyCode);
+    }
+    final linkedRaw = result['linked_settlement'];
+    if (linkedRaw is Map) {
+      final linked = Map<String, dynamic>.from(linkedRaw);
+      final docId = linked['doc_id']?.toString() ?? '';
+      final linkedBranch = linked['branch_code']?.toString() ?? '';
+      // Journal authority alone must not populate another module's cache.
+      if (!_settlementOwnerAllowed(intent, linkedBranch))
+        return refreshed;
+      if (settlements == null ||
+          docId.isEmpty ||
+          linked['company_code'] != intent.companyCode ||
+          !_settlementOwnerAllowed(intent, linkedBranch)) return false;
+      Map? current;
+      for (final value in settlements.values.whereType<List>()) {
+        for (final record in value.whereType<Map>()) {
+          if (record['company_code'] == intent.companyCode &&
+              record['doc_id']?.toString() == docId) current = record;
+        }
+      }
+      final previousStamp = _serverStamp(current?['updated_at']);
+      final linkedStamp = _serverStamp(linked['updated_at']);
+      if (previousStamp != null &&
+          (linkedStamp == null || linkedStamp.isBefore(previousStamp)))
+        return refreshed;
+      if (current == null && settlementChanged) return false;
+      // Remove only this company's previous location for this document.
+      for (final oldKey in settlements.keys.toList()) {
+        if (!_settlementOwnerAllowed(intent, linkedBranch)) return false;
+        final value = settlements.get(oldKey);
+        if (value is! List) continue;
+        final remaining = value
+            .where((record) =>
+                record is! Map ||
+                record['company_code'] != intent.companyCode ||
+                record['doc_id']?.toString() != docId)
+            .toList();
+        if (remaining.length == value.length) continue;
+        if (remaining.isEmpty) {
+          await settlements.delete(oldKey);
+        } else {
+          await settlements.put(oldKey, remaining);
+        }
+      }
+      if (linked['is_deleted'] != true) {
+        if (!_settlementOwnerAllowed(intent, linkedBranch)) return false;
+        final target =
+            '${intent.companyCode}_${linkedBranch}_${linked['date']}';
+        final old = settlements.get(target);
+        final list = old is List ? List<dynamic>.from(old) : <dynamic>[];
+        list.add(linked);
+        await settlements.put(target, list);
+      }
+    }
+    return refreshed;
+  }
+
+  // ============================================================
+  // طابور القيود: حفظ محلي فوري + رفع خلفية (نمط المبيعات)
+  // ============================================================
+
+  static const journalPendingBoxName = 'journal_pending_box';
+  late final JournalQueueAdapter _journalAdapter = JournalQueueAdapter(this);
+
+  Future<Box> _journalQueueBox() async =>
+      CachePartitions.isBoxOpen(journalPendingBoxName)
+          ? CachePartitions.box(journalPendingBoxName)
+          : await CachePartitions.openBox(journalPendingBoxName);
+
+  // رقم مؤقت للعرض: أعلى رقم محلي + 1 داخل نفس الشركة والفرع
+  int _nextLocalJournalSerial(String company, String branch) {
+    var maxSerial = 0;
+    for (final raw in _transactionBox.values) {
+      if (raw is! Map ||
+          raw['company_code']?.toString() != company ||
+          raw['branch_code']?.toString() != branch) continue;
+      final n = int.tryParse(raw['serial']?.toString() ?? '') ?? 0;
+      if (n > maxSerial) maxSerial = n;
+    }
+    return maxSerial + 1;
+  }
+
+  /// يحفظ القيد محليًا ويدخله الطابور فورًا. الخادم يراجعه في الخلفية.
+  Future<Map<String, dynamic>> _saveJournalLocal(JournalSaveIntent intent) async {
+    try {
+      await requireOfflineWritePermission();
+      final payload = intent.payload!;
+      final company = intent.companyCode;
+      final branch = intent.branchCode;
+      final serial = int.tryParse(payload['serial']?.toString() ?? '') ?? 0;
+      final queueBox = await _journalQueueBox();
+      Map<String, dynamic>? prev;
+      if (serial > 0) {
+        final raw = _transactionBox.get(JournalCache.key(company, branch, '$serial'));
+        if (raw is Map && raw['company_code']?.toString() == company) {
+          prev = Map<String, dynamic>.from(raw);
+        }
+      }
+      final provisional = serial <= 0 || prev?['provisional_serial'] == true;
+      var localSerial = serial;
+      var opId = intent.operationId;
+      late String qkey;
+      if (serial <= 0) {
+        localSerial = _nextLocalJournalSerial(company, branch);
+        qkey = 'p_$opId';
+      } else if (prev?['provisional_serial'] == true) {
+        opId = prev?['operation_id']?.toString() ?? opId;
+        qkey = prev?['queue_key']?.toString() ?? 'p_$opId';
+      } else {
+        qkey = 'r_${branch}_$serial';
+      }
+      final oldOp = queueBox.get(qkey);
+      final server = <String, dynamic>{...payload, 'operation_id': opId};
+      Map<String, dynamic>? prevRow = prev;
+      if (oldOp is Map && oldOp['action'] == 'save' && oldOp['data'] is Map) {
+        final od = oldOp['data'] as Map;
+        if (!provisional) {
+          if (od.containsKey('base_updated_at')) {
+            server['base_updated_at'] = od['base_updated_at'];
+          }
+        }
+        final p = od['_prev_row'];
+        prevRow = p is Map ? Map<String, dynamic>.from(p) : null;
+      }
+      if (provisional) {
+        server['serial'] = 0;
+        prevRow = null;
+      }
+      server['_qkey'] = qkey;
+      server['_local_serial'] = localSerial;
+      server['_prev_row'] = prevRow;
+      await OfflineWriteQueue.instance.enqueueSave(_journalAdapter,
+          key: qkey, companyCode: company, data: server);
+
+      final row = <String, dynamic>{
+        ...?prev,
+        'company_code': company,
+        'branch_code': branch,
+        'serial': localSerial,
+        'treasury': payload['treasury'],
+        'amount': payload['amount'],
+        'statement': payload['statement'],
+        'category': payload['category'],
+        'date': payload['date'],
+        'type': payload['type'],
+        'employee': payload['employee'],
+        'link_id': payload['link_id'],
+        'supplier_name': payload['supplier_name'],
+        'is_deleted': false,
+        'sync_status': 'pending',
+        'queue_key': qkey,
+        'operation_id': opId,
+        if (provisional) 'provisional_serial': true,
+      };
+      await JournalCache.put(_transactionBox, row, expectedCompany: company);
+      unawaited(
+          OfflineWriteQueue.instance.syncPending(_journalAdapter, company));
+      return {
+        'status': 'success',
+        'success': true,
+        'committed': false,
+        'pending_sync': true,
+        'serial': localSerial,
+        'available': true,
+        'refresh_pending': false,
+        'intent_pending': false,
+        'owner_changed': false,
+      };
+    } catch (e) {
+      if (e is String) throw JournalLocalFailure(e);
+      throw JournalLocalFailure('تعذّر الحفظ محليًا: $e');
+    }
+  }
+
+  bool _journalRecordMatches(Map record, Map payload) {
+    double n(dynamic v) => double.tryParse(v?.toString() ?? '') ?? double.nan;
+    return (n(record['amount']) - n(payload['amount'])).abs() < 0.005 &&
+        record['treasury']?.toString() == payload['treasury']?.toString() &&
+        record['category']?.toString() == payload['category']?.toString() &&
+        (record['statement']?.toString() ?? '').trim() ==
+            (payload['statement']?.toString() ?? '').trim() &&
+        (record['date']?.toString() ?? '').startsWith(
+            (payload['date']?.toString() ?? '').split('T').first);
+  }
+
+  /// يطبّق رد الخادم بعد قبول قيد من الطابور.
+  Future<void> _applyJournalAck(
+      Map<String, dynamic> op, Map<String, dynamic> payload, Map result) async {
+    return CachePartitions.run(() async {
+      final company = op['company_code'].toString();
+      final qkey = payload['_qkey']?.toString() ?? '';
+      final queueBox = await _journalQueueBox();
+      final recordRaw = result['record'];
+      final localSerial = payload['_local_serial']?.toString() ?? '';
+      final postedProvisional =
+          (int.tryParse(payload['serial']?.toString() ?? '') ?? 0) <= 0;
+      final branchLocal = payload['branch_code']?.toString() ?? '';
+      final cur = qkey.isEmpty ? null : queueBox.get(qkey);
+      final changed =
+          cur is Map && cur['revision'] != op['revision'];
+
+      // صف العرض المحلي قبل التطبيق (قد يحمل تعديلًا أحدث من المرفوع)
+      final localRaw = _transactionBox
+          .get(JournalCache.key(company, branchLocal, localSerial));
+      final newerLocal = localRaw is Map &&
+              localRaw['company_code']?.toString() == company
+          ? Map<String, dynamic>.from(localRaw)
+          : null;
+
+      if (recordRaw is! Map) {
+        // قيد تأكد ثم لم يعد متاحًا: أزل الصف المؤقت فقط
+        if (postedProvisional && newerLocal?['provisional_serial'] == true) {
+          await JournalCache.delete(_transactionBox,
+              company: company, branch: branchLocal, serial: localSerial);
+        }
+        return;
+      }
+      final record = Map<String, dynamic>.from(recordRaw);
+      final branch = record['branch_code'].toString();
+      final newSerial = int.tryParse(record['serial'].toString()) ?? 0;
+
+      // الحذف أثناء الرفع يكسب: لا نعيد القيد، ونوجّه الحذف للرقم الرسمي
+      if (cur is Map && cur['action'] == 'delete') {
+        if (postedProvisional) {
+          await JournalCache.delete(_transactionBox,
+              company: company, branch: branchLocal, serial: localSerial);
+        }
+        final d = Map<String, dynamic>.from((cur['data'] as Map?) ?? {});
+        d['serial'] = newSerial;
+        d['branch_code'] = branch;
+        d.remove('provisional');
+        await queueBox.put(qkey, {...Map<String, dynamic>.from(cur), 'data': d});
+        return;
+      }
+
+      final replayOlder =
+          postedProvisional && !_journalRecordMatches(record, payload);
+      if (postedProvisional && newerLocal?['provisional_serial'] == true) {
+        await JournalCache.delete(_transactionBox,
+            company: company, branch: branchLocal, serial: localSerial);
+      }
+      final intent = JournalSaveIntent(
+          ownerUid: op['user_uid'].toString(),
+          companyCode: company,
+          branchCode: branch,
+          serial: newSerial,
+          operationId: payload['operation_id']?.toString());
+      await _applyJournalSnapshot(intent, Map<String, dynamic>.from(result),
+          dailyChanged: false, settlementChanged: false);
+
+      if ((changed || replayOlder) && cur is Map && cur['action'] == 'save') {
+        // تعديل أحدث ينتظر: يتحول لتعديل على القيد المعتمد
+        final d = Map<String, dynamic>.from(cur['data'] as Map);
+        d['serial'] = newSerial;
+        d['branch_code'] = branch;
+        d['base_updated_at'] = record['updated_at'];
+        d['_local_serial'] = newSerial;
+        if (postedProvisional) d['operation_id'] = JournalSaveIntent.newId();
+        d['_prev_row'] = null;
+        await queueBox.put(
+            qkey, {...Map<String, dynamic>.from(cur), 'data': d});
+        final base = newerLocal ?? record;
+        await JournalCache.put(
+            _transactionBox,
+            {
+              ...base,
+              'serial': newSerial,
+              'branch_code': branch,
+              'updated_at': record['updated_at'],
+              'sync_status': 'pending',
+              'queue_key': qkey,
+              'operation_id': d['operation_id'],
+              'provisional_serial': null,
+            }..remove('provisional_serial'),
+            expectedCompany: company);
+      }
+      await getDailySummaryLocal(company, branchCode: null);
+    });
+  }
+
+  Future<void> syncPendingJournal(String companyCode) =>
+      OfflineWriteQueue.instance.syncPending(_journalAdapter, companyCode);
+
+  int pendingJournalCount(String companyCode) => OfflineWriteQueue.instance
+      .pendingCount(_journalAdapter, companyCode);
+
+  List<Map<String, dynamic>> rejectedJournal(String companyCode) =>
+      OfflineWriteQueue.instance.rejectedOps(_journalAdapter, companyCode);
+
+  Future<void> retryRejectedJournal(String key) =>
+      OfflineWriteQueue.instance.retryRejected(_journalAdapter, key);
+
+  /// تجاهل عملية مرفوضة: يرجع الصف لنسخته السابقة أو يزيله إن كان جديدًا.
+  Future<void> discardRejectedJournal(String companyCode, String key) async {
+    final box = await _journalQueueBox();
+    final raw = box.get(key);
+    final data = raw is Map && raw['data'] is Map
+        ? Map<String, dynamic>.from(raw['data'] as Map)
+        : <String, dynamic>{};
+    final action = raw is Map ? raw['action']?.toString() : null;
+    await OfflineWriteQueue.instance.discard(_journalAdapter, key);
+    await CachePartitions.run(() async {
+      final branch = data['branch_code']?.toString() ?? '';
+      final prev = data['_prev_row'];
+      if (action == 'save') {
+        final ls = data['_local_serial']?.toString() ?? '';
+        if (ls.isNotEmpty) {
+          await JournalCache.delete(_transactionBox,
+              company: companyCode, branch: branch, serial: ls);
+        }
+      }
+      if (prev is Map) {
+        await JournalCache.put(
+            _transactionBox, Map<String, dynamic>.from(prev),
+            expectedCompany: companyCode);
+      }
+      await getDailySummaryLocal(companyCode, branchCode: null);
+    });
+  }
+
   // يحفظ حركة ملتقطة سابقًا بإعادة المحاولة
   /// Retry only the captured intention, never rebuild it from an edited form.
   Future<Map<String, dynamic>> saveCapturedTransaction(JournalSaveIntent intent,
@@ -646,86 +998,9 @@ class DailyService {
           settlements?.watch().listen((_) => settlementChanged = true);
       try {
         return await JournalSaveClient(store: store).submit(intent,
-            applySnapshot: (result) async {
-          final row = Map<String, dynamic>.from(result['record'] as Map);
-          final branch = row['branch_code'].toString();
-          if (!_journalOwnerAllowed(intent, branch) ||
-              row['is_deleted'] == true) return false;
-          final serial = row['serial'].toString();
-          final key = JournalCache.key(intent.companyCode, branch, serial);
-          final legacy = 'branch_${branch}_$serial';
-          final cached =
-              _transactionBox.get(key) ?? _transactionBox.get(legacy);
-          var refreshed = true;
-          final oldStamp =
-              cached is Map && cached['company_code'] == intent.companyCode
-                  ? _serverStamp(cached['updated_at'])
-                  : null;
-          final incomingStamp = _serverStamp(row['updated_at']);
-          if (cached == null && dailyChanged) {
-            // A deletion observed after this request must not be undone by a late ack.
-            refreshed = false;
-          } else if (oldStamp == null ||
-              incomingStamp != null && !incomingStamp.isBefore(oldStamp)) {
-            if (!_journalOwnerAllowed(intent, branch)) return false;
-            await JournalCache.put(_transactionBox, row,
-                expectedCompany: intent.companyCode);
-          }
-          final linkedRaw = result['linked_settlement'];
-          if (linkedRaw is Map) {
-            final linked = Map<String, dynamic>.from(linkedRaw);
-            final docId = linked['doc_id']?.toString() ?? '';
-            final linkedBranch = linked['branch_code']?.toString() ?? '';
-            // Journal authority alone must not populate another module's cache.
-            if (!_settlementOwnerAllowed(intent, linkedBranch))
-              return refreshed;
-            if (settlements == null ||
-                docId.isEmpty ||
-                linked['company_code'] != intent.companyCode ||
-                !_settlementOwnerAllowed(intent, linkedBranch)) return false;
-            Map? current;
-            for (final value in settlements.values.whereType<List>()) {
-              for (final record in value.whereType<Map>()) {
-                if (record['company_code'] == intent.companyCode &&
-                    record['doc_id']?.toString() == docId) current = record;
-              }
-            }
-            final previousStamp = _serverStamp(current?['updated_at']);
-            final linkedStamp = _serverStamp(linked['updated_at']);
-            if (previousStamp != null &&
-                (linkedStamp == null || linkedStamp.isBefore(previousStamp)))
-              return refreshed;
-            if (current == null && settlementChanged) return false;
-            // Remove only this company's previous location for this document.
-            for (final oldKey in settlements.keys.toList()) {
-              if (!_settlementOwnerAllowed(intent, linkedBranch)) return false;
-              final value = settlements.get(oldKey);
-              if (value is! List) continue;
-              final remaining = value
-                  .where((record) =>
-                      record is! Map ||
-                      record['company_code'] != intent.companyCode ||
-                      record['doc_id']?.toString() != docId)
-                  .toList();
-              if (remaining.length == value.length) continue;
-              if (remaining.isEmpty) {
-                await settlements.delete(oldKey);
-              } else {
-                await settlements.put(oldKey, remaining);
-              }
-            }
-            if (linked['is_deleted'] != true) {
-              if (!_settlementOwnerAllowed(intent, linkedBranch)) return false;
-              final target =
-                  '${intent.companyCode}_${linkedBranch}_${linked['date']}';
-              final old = settlements.get(target);
-              final list = old is List ? List<dynamic>.from(old) : <dynamic>[];
-              list.add(linked);
-              await settlements.put(target, list);
-            }
-          }
-          return refreshed;
-        });
+            applySnapshot: (result) => _applyJournalSnapshot(intent, result,
+                dailyChanged: dailyChanged,
+                settlementChanged: settlementChanged));
       } finally {
         await dailyWatch.cancel();
         await settlementWatch?.cancel();
@@ -772,7 +1047,7 @@ class DailyService {
           'add_to_settlement': addToSettlement,
           'unlink_settlement': unlinkSettlement,
         });
-        return saveCapturedTransaction(intent, store: intentStore);
+        return _saveJournalLocal(intent);
       }
       try {
         final response = await AuthHttp.post(
@@ -1163,50 +1438,35 @@ class DailyService {
   // 7. حذف حركة
   // ============================================================
 
-  // يحذف حركة
+  // يحذف حركة (متفائل: تختفي فورًا + الحذف يكسب ثم يُرفع في الخلفية)
   Future<void> deleteTransaction(
     String companyCode,
     int serial,
     String branchCode,
   ) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
-        String? linkedSettlementId;
-        for (final raw in _transactionBox.values) {
-          if (raw is Map &&
-              raw['company_code']?.toString() == companyCode &&
-              raw['branch_code']?.toString() == branchCode &&
-              raw['serial']?.toString() == serial.toString()) {
-            linkedSettlementId = raw['link_id']?.toString();
-            break;
-          }
+        final rowKey = JournalCache.key(companyCode, branchCode, '$serial');
+        final raw = _transactionBox.get(rowKey);
+        final row = raw is Map && raw['company_code']?.toString() == companyCode
+            ? Map<String, dynamic>.from(raw)
+            : null;
+        final linkedSettlementId = row?['link_id']?.toString();
+        final queueBox = await _journalQueueBox();
+        String qkey = 'r_${branchCode}_$serial';
+        final rowQkey = row?['queue_key']?.toString();
+        if (rowQkey != null && queueBox.containsKey(rowQkey)) qkey = rowQkey;
+        final oldOp = queueBox.get(qkey);
+        Map<String, dynamic>? prevRow = row;
+        if (oldOp is Map && oldOp['data'] is Map) {
+          final p = (oldOp['data'] as Map)['_prev_row'];
+          prevRow = p is Map ? Map<String, dynamic>.from(p) : null;
         }
-        final response = await AuthHttp.delete(
-          Uri.parse(
-            '$baseUrl/transactions/delete/'
-            '$companyCode/'
-            '$branchCode/'
-            '$serial',
-          ),
-        );
-
-        if (response.statusCode != 200) {
-          throw Exception(
-            'فشل حذف الحركة من السيرفر. '
-            'HTTP ${response.statusCode}: '
-            '${response.body}',
-          );
-        }
-
-        // --------------------------------------------------------
-        // السيرفر عمل Soft Delete بنجاح
-        // نحذف محليًا فورًا
-        // --------------------------------------------------------
+        final provisional = row?['provisional_serial'] == true;
 
         await JournalCache.delete(_transactionBox,
-            company: companyCode,
-            branch: branchCode,
-            serial: serial.toString());
+            company: companyCode, branch: branchCode, serial: '$serial');
         if (linkedSettlementId != null && linkedSettlementId.isNotEmpty) {
           final settlementBox = CachePartitions.box('supplier_settlement_box');
           for (final key in settlementBox.keys.toList()) {
@@ -1224,18 +1484,38 @@ class DailyService {
           }
         }
 
-        // --------------------------------------------------------
-        // تحديث الأرصدة
-        // --------------------------------------------------------
-
-        await getDailySummaryLocal(
-          companyCode,
-          branchCode: branchCode,
-        );
+        if (provisional) {
+          if (oldOp is Map || row?['operation_id'] != null) {
+            await OfflineWriteQueue.instance.enqueueDelete(
+              _journalAdapter,
+              key: qkey,
+              companyCode: companyCode,
+              data: {
+                'provisional': true,
+                'operation_id': row?['operation_id'],
+                'branch_code': branchCode,
+                'serial': 0,
+                '_prev_row': null,
+              },
+            );
+          }
+        } else {
+          await OfflineWriteQueue.instance.enqueueDelete(
+            _journalAdapter,
+            key: qkey,
+            companyCode: companyCode,
+            data: {
+              'branch_code': branchCode,
+              'serial': serial,
+              '_prev_row': prevRow,
+            },
+          );
+        }
+        unawaited(OfflineWriteQueue.instance
+            .syncPending(_journalAdapter, companyCode));
+        await getDailySummaryLocal(companyCode, branchCode: branchCode);
       } catch (e) {
-        throw Exception(
-          'خطأ أثناء الحذف: $e',
-        );
+        throw Exception('خطأ أثناء الحذف: $e');
       }
     });
   }
@@ -1370,4 +1650,133 @@ class DailyService {
       }
     });
   }
+}
+
+/// فشل الحفظ المحلي للقيد (لم يدخل الطابور): يسمح بإعادة الحفظ بنية جديدة
+class JournalLocalFailure extends JournalSaveFailure {
+  final String message;
+  const JournalLocalFailure(this.message) : super(canReplace: true);
+  @override
+  String toString() => message;
+}
+
+/// موائم قسم القيود اليومية لطابور الكتابة
+class JournalQueueAdapter extends QueueSectionAdapter {
+  final DailyService _svc;
+  JournalQueueAdapter(this._svc);
+
+  @override
+  String get section => 'journal';
+
+  String get _base => '${ApiConstants.baseUrl}/transactions';
+
+  String _detail(String body) {
+    try {
+      final d = jsonDecode(body);
+      if (d is Map && d['detail'] != null) {
+        final x = d['detail'];
+        return x is String ? x : jsonEncode(x);
+      }
+    } catch (_) {}
+    return 'رفض الخادم العملية';
+  }
+
+  // نتيجة save-status: null = لا إيصال، خريطة = مؤكد
+  Future<Map<String, dynamic>?> _status(
+      String company, String branch, String opId) async {
+    final uri = Uri.parse(
+            '$_base/save-status/${Uri.encodeComponent(company)}/${Uri.encodeComponent(opId)}')
+        .replace(queryParameters: {'branch_code': branch});
+    final r = await AuthHttp.get(uri).timeout(const Duration(seconds: 15));
+    if (r.statusCode == 404) return null;
+    if (r.statusCode != 200) throw _StatusFailure(r.statusCode, r.body);
+    final v = jsonDecode(r.body);
+    if (v is! Map || v['committed'] != true) return null;
+    return Map<String, dynamic>.from(v);
+  }
+
+  @override
+  Future<QueueUploadResult> upload(Map<String, dynamic> op) async {
+    final raw = op['data'];
+    if (raw is! Map) return const QueueUploadResult.rejected('عملية بلا بيانات');
+    final data = Map<String, dynamic>.from(raw);
+    final company = op['company_code']?.toString() ?? '';
+    final branch = data['branch_code']?.toString() ?? '';
+    if (company.isEmpty || branch.isEmpty) {
+      return const QueueUploadResult.rejected('عملية قيد غير صالحة');
+    }
+    try {
+      if (op['action'] == 'delete') {
+        var serial = int.tryParse(data['serial']?.toString() ?? '') ?? 0;
+        if (data['provisional'] == true) {
+          final st = await _status(
+              company, branch, data['operation_id']?.toString() ?? '');
+          if (st == null || st['available'] == false) {
+            return const QueueUploadResult.ok();
+          }
+          serial = int.tryParse(st['serial']?.toString() ?? '') ?? 0;
+        }
+        if (serial <= 0) return const QueueUploadResult.ok();
+        final r = await AuthHttp.delete(Uri.parse(
+                '$_base/delete/${Uri.encodeComponent(company)}/${Uri.encodeComponent(branch)}/$serial'))
+            .timeout(const Duration(seconds: 15));
+        if (r.statusCode == 200 || r.statusCode == 404) {
+          return const QueueUploadResult.ok();
+        }
+        if (r.statusCode >= 500 || r.statusCode == 408 || r.statusCode == 429) {
+          return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})');
+        }
+        return QueueUploadResult.rejected(_detail(r.body));
+      }
+
+      final payload = Map<String, dynamic>.from(data)
+        ..remove('_prev_row')
+        ..remove('_local_serial')
+        ..remove('_qkey');
+      final r = await AuthHttp.post(Uri.parse('$_base/save'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(payload))
+          .timeout(const Duration(seconds: 15));
+      Map<String, dynamic>? result;
+      if (r.statusCode == 200) {
+        final v = jsonDecode(r.body);
+        if (v is Map && v['status'] == 'success') {
+          result = Map<String, dynamic>.from(v);
+        } else {
+          return const QueueUploadResult.retry('لم تصل نتيجة حفظ صالحة');
+        }
+      } else if (r.statusCode == 409) {
+        // قد يكون الإيصال موجودًا (إعادة إرسال لعملية سبق قبولها)
+        final st = await _status(
+            company, branch, payload['operation_id']?.toString() ?? '');
+        if (st == null) return QueueUploadResult.rejected(_detail(r.body));
+        result = st;
+      } else if (r.statusCode >= 500 ||
+          r.statusCode == 408 ||
+          r.statusCode == 429) {
+        return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})');
+      } else {
+        return QueueUploadResult.rejected(_detail(r.body));
+      }
+      try {
+        await _svc._applyJournalAck(op, data, result);
+      } catch (e) {
+        print('⚠️ [journal] ack محلي: $e');
+      }
+      return const QueueUploadResult.ok();
+    } on _StatusFailure catch (e) {
+      if (e.code >= 500 || e.code == 408 || e.code == 429) {
+        return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${e.code})');
+      }
+      return QueueUploadResult.rejected(_detail(e.body));
+    } catch (e) {
+      return QueueUploadResult.retry(friendlyConnectivityError(e));
+    }
+  }
+}
+
+class _StatusFailure implements Exception {
+  final int code;
+  final String body;
+  _StatusFailure(this.code, this.body);
 }

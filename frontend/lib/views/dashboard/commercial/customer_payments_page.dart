@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../services/commercial_service.dart';
 import '../../../services/permissions_service.dart';
+import '../../../services/form_draft_store.dart';
 import 'commercial_shared.dart';
 
 // صفحة تحصيل مبالغ من العملاء
@@ -31,6 +32,17 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
   String? _customer, _branch, _method, _safe;
   bool _busy = false;
 
+  // القيم الافتراضية عند الفتح
+  String? _initialCustomer, _initialBranch, _initialMethod, _initialSafe;
+
+  // مسودة الكتابة المحلية
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.customerPayment,
+    recordId: widget.editItem?['id']?.toString(),
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
   // يتحقق من البيانات ويحفظها
   @override
   void initState() {
@@ -56,6 +68,65 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
         _safes.firstOrNull?['name']?.toString();
     if (widget.editItem != null)
       _amount.text = '${widget.editItem!['amount'] ?? 0}';
+    _initialCustomer = _customer;
+    _initialBranch = _branch;
+    _initialMethod = _method;
+    _initialSafe = _safe;
+    _draft.bind([_amount]);
+    _draft.load().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  // يلتقط ما كُتب في الصفحة للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final amount = _amount.text.trim();
+    final unchanged = _customer == _initialCustomer &&
+        _branch == _initialBranch &&
+        _method == _initialMethod &&
+        _safe == _initialSafe;
+    if (amount.isEmpty && unchanged) return const {};
+    return {
+      'amount': amount,
+      'customer': _customer,
+      'branch': _branch,
+      'method': _method,
+      'safe': _safe,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      _amount.text = data['amount']?.toString() ?? '';
+      final customer = data['customer']?.toString();
+      if (customer != null &&
+          _customers.any((c) => '${c['code']}' == customer)) {
+        _customer = customer;
+      }
+      final branch = data['branch']?.toString();
+      if (branch != null && _branches.any((b) => '${b['code']}' == branch)) {
+        _branch = branch;
+      }
+      final method = data['method']?.toString();
+      if (method != null && _methods.any((m) => '${m['name']}' == method)) {
+        _method = method;
+      }
+      final safe = data['safe']?.toString();
+      if (safe != null && _safes.any((s) => '${s['name']}' == safe)) {
+        _safe = safe;
+      }
+    });
+  }
+
+  // يحرّر الموارد المستخدمة عند إغلاق الشاشة
+  @override
+  void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
+    _amount.dispose();
+    super.dispose();
   }
 
   // يتحقق من البيانات ويحفظها
@@ -87,6 +158,8 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
           'statement': 'تحصيل مديونية عميل',
           'employee': widget.userName ?? ''
         });
+        // دخل الطابور أو حُفظ على الخادم: المسودة انتهت مهمتها
+        await _draft.clear();
         if (widget.editItem == null) _amount.clear();
         if (mounted)
           ScaffoldMessenger.of(context)
@@ -102,10 +175,25 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
   }
 
   // يبني واجهة الصفحة
+  // رقم الإذن المعروض فوق: بيتحسب مرة لكل فرع (عرض فقط، السيرفر يخصص الفعلي)
+  final Map<String, int> _serialMemo = {};
+  String? _serialLabel(String? branch) {
+    if (widget.editItem != null) return 'إذن رقم: ${widget.editItem!['serial']}';
+    if (branch == null || branch.isEmpty) return null;
+    final n = _serialMemo.putIfAbsent(branch,
+        () => _service.nextSerialPreview('customer-payments', widget.companyCode, branch));
+    return 'إذن رقم: $n';
+  }
+
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
-      title: 'تحصيل من عميل',
+        companyCode: widget.companyCode,
+        lastSyncKey: 'last_sync_customer_payments_${widget.companyCode}',
+        refreshSection: 'customer-payments',
+        serialLabel: _serialLabel(_branch),
+        title: 'تحصيل من عميل',
       child: ListView(padding: const EdgeInsets.all(16), children: [
+        FormDraftBar(draft: _draft, onResolved: () => setState(() {})),
         DropdownButtonFormField<String>(
             initialValue: _customers.any((c) => '${c['code']}' == _customer)
                 ? _customer

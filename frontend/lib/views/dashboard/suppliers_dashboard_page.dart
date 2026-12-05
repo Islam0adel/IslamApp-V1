@@ -9,6 +9,7 @@ import 'supplier_settlement_page.dart';
 import 'supplier_settlement_history_page.dart';
 import 'commercial_pages.dart';
 import '../../services/permissions_service.dart';
+import '../widgets/page_refresh_button.dart';
 
 // لوحة الموردين
 class SuppliersDashboardPage extends StatelessWidget {
@@ -29,6 +30,13 @@ class SuppliersDashboardPage extends StatelessWidget {
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: AppBar(
+        actions: [
+          PageRefreshButton(
+            companyCode: companyCode,
+            localOnly: true,
+            onRefreshed: null,
+          ),
+        ],
         title: Text(
           'المشتريات والموردين',
           style: TextStyle(
@@ -162,7 +170,6 @@ class SuppliersDashboardPage extends StatelessWidget {
                       );
                     },
                   ),
-                const SizedBox(height: 20),
                 const SizedBox(height: 16),
 
                 if (PermissionsService().pageVisible('التحويلات المخزنية',
@@ -231,6 +238,8 @@ class SuppliersDashboardPage extends StatelessWidget {
     return GlassCard(
         onTap: onTap,
         opensPage: true,
+        // مسافة موحّدة بين كروت اللوحات في كل التطبيق
+        margin: const EdgeInsets.only(bottom: 12),
         child: Padding(
           padding: const EdgeInsets.all(16.0),
           child: Row(

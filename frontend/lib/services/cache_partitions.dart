@@ -26,6 +26,16 @@ class CachePartitions {
     'stock_transfers_box',
     'commercial_stock_events_box',
     'commercial_pending_box',
+    'purchases_pending_box',
+    'inventory_pending_box',
+    'supplier_settlement_pending_box',
+    'treasury_pending_box',
+    'coding_pending_box',
+    'vacations_pending_box',
+    'employees_pending_box',
+    'adjustments_pending_box',
+    'journal_pending_box',
+    'employee_settings_pending_box',
     'notifications_box',
     'notification_settings_box',
     'product_lookup_box',
@@ -34,6 +44,7 @@ class CachePartitions {
     'users_box',
     'journal_save_intents_box',
     'journal_import_batches_box',
+    'form_drafts_box',
   ];
   static const _zoneKey = #islamAppCachePartition;
   static bool _enabled = false;
@@ -63,9 +74,15 @@ class CachePartitions {
     _enabled = true;
   }
 
+  /// للاختبار في المعزول فقط: يحقن هوية مستخدم وهمية بدل FirebaseAuth
+  /// (لا يُضبط من كود التطبيق أبدًا؛ بدونه السلوك كما هو).
+  static String Function()? uidOverrideForTest;
+
   // يعيد معرّف المستخدم الحالي
   static String? _uid() {
     try {
+      final override = uidOverrideForTest;
+      if (override != null) return override();
       return FirebaseAuth.instance.currentUser?.uid;
     } catch (_) {
       return null;
@@ -176,6 +193,16 @@ class CachePartitions {
     if (metadata.get('legacy_pending_copied_v2') == true) return;
     for (final name in [
       'commercial_pending_box',
+    'purchases_pending_box',
+    'inventory_pending_box',
+    'supplier_settlement_pending_box',
+    'treasury_pending_box',
+    'coding_pending_box',
+    'vacations_pending_box',
+    'employees_pending_box',
+    'adjustments_pending_box',
+    'journal_pending_box',
+    'employee_settings_pending_box',
       'hr_pending_box',
       'journal_save_intents_box',
       'journal_import_batches_box'

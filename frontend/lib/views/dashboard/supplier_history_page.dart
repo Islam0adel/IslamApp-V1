@@ -1,6 +1,7 @@
 // frontend/lib/views/dashboard/supplier_history_page.dart
 import '../../services/cache_partitions.dart';
 
+import '../widgets/glass_dropdown.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import 'package:intl/intl.dart';
@@ -1664,7 +1665,7 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
 
   // يبني مرشح المورد
   Widget _buildSupplierFilter() {
-    return DropdownButtonFormField<String?>(
+    return GlassDropdownField<String?>(
       initialValue: _selectedSupplierCode,
       dropdownColor: AppTheme.dropdownBackground(context),
       style: TextStyle(color: AppTheme.textMainFor(context), fontSize: 12),
@@ -1703,7 +1704,7 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
 
   // يبني مرشح المخزن
   Widget _buildStoreFilter() {
-    return DropdownButtonFormField<String?>(
+    return GlassDropdownField<String?>(
       initialValue: _filterStore,
       dropdownColor: AppTheme.dropdownBackground(context),
       style: TextStyle(color: AppTheme.textMainFor(context), fontSize: 12),

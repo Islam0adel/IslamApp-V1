@@ -12,6 +12,7 @@ from app.routes import commercial
 from app.routes import treasury_transfers
 from app.routes import transfers  # ⭐ التحويلات المخزنية (وحدة مستقلة)
 from app.routes import hr  # ← NEW (ملف واحد لكل HR)
+from app.routes import passkeys  # مفاتيح الدخول (passkeys)
 from app.core.auth_middleware import authenticate_http_request
 from app.core.changes_v2 import FeedNotApplied
 from app.core import feed_migrator
@@ -97,6 +98,7 @@ async def feed_not_applied_handler(request, exc):
 # ========== ربط المسارات (Routes) ==========
 # ربط كل مجموعات المسارات (routes) بالتطبيق
 app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
+app.include_router(passkeys.router, tags=["Passkeys"])
 app.include_router(transactions.router, prefix="/transactions", tags=["Transactions"])
 app.include_router(coding.router, prefix="/coding", tags=["Coding"])
 app.include_router(employees.router, prefix="/employees", tags=["Employees"])

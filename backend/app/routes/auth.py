@@ -39,6 +39,22 @@ from app.core.company_policy_store import (
 )
 
 
+# يقرأ بريد الحساب من التوكن (يدعم جلسة مفتاح الدخول التي تحمل app_email)
+def _email_claim(decoded_token: dict) -> str:
+    email = str(decoded_token.get("email") or decoded_token.get("app_email") or "").strip().lower()
+    if email:
+        return email
+    uid = str(decoded_token.get("uid") or "").strip()
+    if uid and db is not None:
+        try:
+            docs = list(db.collection("users").where("uid", "==", uid).limit(1).stream())
+            if docs:
+                return str(docs[0].id).strip().lower()
+        except Exception as exc:
+            print(f"⚠️ تعذر قراءة الحساب من uid: {exc}")
+    return ""
+
+
 # يبعت تنبيه لحظي بتغيّر قائمة مستخدمين الشركة
 async def _notify_user_directory_changed(company_code: str) -> None:
     try:
@@ -1195,7 +1211,9 @@ async def verify_user(
         token = authorization.split("Bearer ")[1]
         decoded_token = admin_auth.verify_id_token(token,
     clock_skew_seconds=60,)
-        email = decoded_token.get("email")
+        email = _email_claim(decoded_token)
+        if not email:
+            raise HTTPException(status_code=401, detail="تعذر تحديد الحساب من التوكن")
 
         # ✅ قراءة بيانات المستخدم من Firestore
         user_doc = db.collection("users").document(email).get()

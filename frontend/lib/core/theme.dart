@@ -263,9 +263,9 @@ class AppTheme {
 
   /// تدرج خلفية الصفحات "الداكنة" (أسود ← نيلي ← أسود).
   static const List<Color> darkPageGradient = [
-    Colors.black,
-    Color(0xFF1A237E),
-    Colors.black
+    Color(0xFF020617),
+    Color(0xFF2F36BE),
+    Color(0xFF020617)
   ];
 
   // يعيد تدرج خلفية الصفحات العامة حسب الوضع
@@ -285,9 +285,9 @@ class AppTheme {
 
   /// التدرج الداكن الرئيسي (أسود ← نيلي ← أسود) — التقارير، المورّدين، الكودينج، اليومية.
   static const List<Color> dashDarkGradientMain = [
-    Colors.black,
-    Color(0xFF1A237E),
-    Colors.black
+    Color(0xFF020617),
+    Color(0xFF2F36BE),
+    Color(0xFF020617)
   ];
 
   /// التدرج الداكن "الأزرق" — صفحة التقارير وصفحة تحويل الخزينة.
@@ -298,8 +298,8 @@ class AppTheme {
 
   /// التدرج الداكن (نيلي ← أسود) — صفحة شركات الأدمن وصفحة إعادة الضبط.
   static const List<Color> dashDarkGradientIndigo = [
-    Color(0xFF1A237E),
-    Colors.black
+    Color(0xFF020617),
+    Color(0xFF2F36BE)
   ];
 
   /// التدرج الداكن العميق (كحلي غامق ← أزرق ← كحلي غامق) — الصفحة الرئيسية ولوحة الموردين.

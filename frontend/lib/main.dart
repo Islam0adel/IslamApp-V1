@@ -10,6 +10,7 @@ import 'services/treasury_transfer_service.dart';
 import 'dart:async';
 import 'core/constants.dart';
 import 'services/permissions_service.dart';
+import 'services/passkey_service.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -23,6 +24,7 @@ import 'services/startup_push_state.dart';
 import 'core/theme.dart';
 import 'services/hr_service.dart';
 import 'views/auth/login_screen.dart';
+import 'views/auth/passkey_lock_overlay.dart';
 import 'views/auth/phone_entry_screen.dart';
 import 'views/dashboard/home_page.dart';
 import 'views/auth/forgot_password_screen.dart';
@@ -37,6 +39,7 @@ import 'services/inventory_service.dart';
 import 'services/coding_service.dart';
 import 'services/supplier_settlement_service.dart';
 import 'services/commercial_service.dart';
+import 'services/queue_drain_order.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:universal_html/html.dart' as html;
 import 'services/company_service.dart';
@@ -494,7 +497,8 @@ Future<bool> _runDataSync(String companyCode) async {
             })()),
         modules.run(() => (() async {
               try {
-                await CommercialService().syncPending(companyCode);
+                // التكويد الأول: أي عميل/مخزن اتضاف أوفلاين يوصل قبل مستنداته
+                await drainCodingBeforeCommercial(companyCode: companyCode);
               } catch (error) {
                 succeeded = false;
                 print('Commercial pending failed: $error');
@@ -554,6 +558,27 @@ Future<bool> _runDataSync(String companyCode) async {
         } catch (e) {
           succeeded = false;
           print("  ❌ retryPending: $e");
+        }
+
+        // ──────────────────────────────────────────────────────
+        // دفع طوابير الكتابة (مشتريات/جرد/تسويات/تكويد/خزنة) عند عودة الاتصال
+        // ──────────────────────────────────────────────────────
+        try {
+          await SupplierService().syncPendingPurchases(companyCode);
+          await InventoryService().syncPendingInventory(companyCode);
+          await SupplierSettlementService()
+              .syncPendingSettlements(companyCode);
+          await CodingService().syncPendingCoding(companyCode);
+          await TreasuryTransferService().syncPendingTransfers(companyCode);
+          await HRService().syncPendingVacations(companyCode);
+          await HRService().syncPendingEmployeeSettings(companyCode);
+          await EmployeeService().syncPendingEmployees(companyCode);
+          await HRService().syncPendingAdjustments(companyCode);
+          await DailyService().syncPendingJournal(companyCode);
+          print("  ✅ طوابير الكتابة");
+        } catch (e) {
+          succeeded = false;
+          print("  ❌ طوابير الكتابة: $e");
         }
 
         // ──────────────────────────────────────────────────────
@@ -754,7 +779,12 @@ Future<void> main() async {
 
   final prefs = await CachePartitions.preferences();
 
-  final bool rememberMe = prefs.getBool('remember_me') ?? false;
+  // ⭐ تنظيف لمرة واحدة من بيانات "تذكرني" القديمة (استُبدلت بمفاتيح الدخول)
+  await PasskeyService.oneTimeLegacyCleanup();
+
+  // ⭐ الفتح التلقائي للرئيسية أصبح مشروطًا بوجود مفتاح دخول مسجل على الجهاز
+  final bool hasPasskey =
+      prefs.getBool(PasskeyService.kAvailabilityFlag) ?? false;
   final String? userName = prefs.getString('user_name');
   final String? companyName = prefs.getString('company_name');
   final String? companyCode = prefs.getString('company_code');
@@ -766,7 +796,7 @@ Future<void> main() async {
 
   Widget initialScreen;
 
-  if (rememberMe &&
+  if (hasPasskey &&
       userName != null &&
       companyCode != null &&
       CachePartitions.isReady) {
@@ -1079,10 +1109,11 @@ class _IslamAppState extends State<IslamApp> with WidgetsBindingObserver {
     try {
       final prefs = await CachePartitions.preferences();
 
-      final bool rememberMe = prefs.getBool('remember_me') ?? false;
+      final bool hasPasskey =
+          prefs.getBool(PasskeyService.kAvailabilityFlag) ?? false;
       final String? companyCode = prefs.getString('company_code');
 
-      if (!rememberMe || companyCode == null || companyCode.isEmpty) {
+      if (!hasPasskey || companyCode == null || companyCode.isEmpty) {
         return;
       }
 
@@ -1100,7 +1131,7 @@ class _IslamAppState extends State<IslamApp> with WidgetsBindingObserver {
         }
         print("✅ WebSocket متصل؛ جاري syncPending فقط...");
         try {
-          await CommercialService().syncPending(companyCode);
+          await drainCodingBeforeCommercial(companyCode: companyCode);
           print("  ✅ Commercial pending synced (resume)");
         } catch (e) {
           print("  ⚠️ Commercial pending (resume): $e");
@@ -1169,9 +1200,10 @@ class _IslamAppState extends State<IslamApp> with WidgetsBindingObserver {
         '/forgot-password': (context) => const ForgotPasswordScreen(),
       },
       builder: (context, child) {
+        // ⭐ بوابة البصمة: تظهر فوق كل الشاشات قبل أي بيانات في كل فتحة
         return Directionality(
           textDirection: TextDirection.rtl,
-          child: child!,
+          child: PasskeyLockOverlay(child: child!),
         );
       },
     );

@@ -12,6 +12,8 @@ import 'staged_changes.dart';
 import 'sync_read_access.dart';
 import 'permissions_service.dart';
 import 'read_authorization_snapshot.dart';
+import 'dart:async';
+import 'offline_write_queue.dart';
 
 // خدمة الترميز: تجلب بيانات الترميز وتخزنها محليًا وتزامنها مع الخادم
 class CodingService {
@@ -851,7 +853,9 @@ class CodingService {
     required String companyCode,
     required String category,
     required CodingModel model,
+    bool provisionalCode = false,
   }) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
         final Map<String, dynamic> bodyData = Map<String, dynamic>.from(
@@ -862,34 +866,17 @@ class CodingService {
 
         bodyData['category'] = category;
 
-        final response = await AuthHttp.post(
-          Uri.parse(
-            "$baseUrl/coding/save",
-          ),
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: json.encode(
-            bodyData,
-          ),
-        );
+        // الكود ده مولَّد تلقائيًا على الجهاز: السيرفر يتعامل مع التصادم
+        // (إعادة ترقيم للفئات الآمنة، رفض واضح للفروع/المخازن)
+        if (provisionalCode) bodyData['provisional_code'] = true;
 
-        if (response.statusCode != 200) {
-          return {
-            'success': false,
-            'error': 'فشل الحفظ من السيرفر. '
-                'كود الخطأ: '
-                '${response.statusCode}',
-          };
-        }
+        // --------------------------------------------------------
+        // حفظ محلي فوري + رفع في الخلفية (نمط الحضور)
+        // --------------------------------------------------------
 
-        final Map<String, dynamic> result = json.decode(
-          response.body,
-        );
+        final String newCode = model.code;
 
-        final String newCode = result['code']?.toString() ?? model.code;
-
-        final String action = result['action']?.toString() ?? 'update';
+        const String action = 'pending';
 
         final String localKey = "${companyCode}_$category";
 
@@ -934,6 +921,8 @@ class CodingService {
         newItem['category'] = category;
 
         newItem['is_deleted'] = false;
+
+        newItem['sync_status'] = 'pending';
 
         // --------------------------------------------------------
         // حذف النسخة القديمة
@@ -994,6 +983,18 @@ class CodingService {
           currentList,
         );
 
+        // إدراج في طابور الكتابة + دفع خلفية فوري إن وُجد اتصال
+        await OfflineWriteQueue.instance.enqueueSave(
+          _codingAdapter,
+          key: '${companyCode}_${category}_$newCode',
+          companyCode: companyCode,
+          data: bodyData,
+        );
+        unawaited(
+          OfflineWriteQueue.instance
+              .syncPending(_codingAdapter, companyCode),
+        );
+
         print(
           "✅ تم الحفظ المحلي للتكويد "
           "[$category/$newCode]",
@@ -1017,96 +1018,270 @@ class CodingService {
   // 5. حذف تكويد
   // ============================================================
 
-  // يحذف كود ترميز
+  // يحذف كود ترميز (متفائل: يختفي فورًا + الحذف يكسب)
+  /// الحذف يُطبَّق محليًا أولًا ويدخل الطابور. كود لم يصل الخادم بعد يعيد
+  /// الخادم عليه 404 = تقارب لا رفض (يُعالج في الموائم).
   Future<bool> deleteCode({
     required String companyCode,
     required String category,
     required String code,
   }) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
-        final response = await AuthHttp.delete(
-          Uri.parse(
-            "$baseUrl/coding/delete/"
-            "$companyCode/"
-            "$category/"
-            "$code",
-          ),
-        );
-
-        if (response.statusCode != 200) {
-          print(
-            "❌ السيرفر رفض حذف التكويد "
-            "[$category/$code] "
-            "HTTP ${response.statusCode}",
-          );
-
-          return false;
-        }
-
-        // --------------------------------------------------------
-        // حذف محلي فوري
-        // --------------------------------------------------------
-
         final String localKey = "${companyCode}_$category";
 
-        if (_codingBox.containsKey(
-          localKey,
-        )) {
-          final dynamic rawData = _codingBox.get(
-            localKey,
-          );
-
+        if (_codingBox.containsKey(localKey)) {
+          final dynamic rawData = _codingBox.get(localKey);
           if (rawData is List) {
             final List<Map<String, dynamic>> safeList = [];
-
             for (final item in rawData) {
-              if (item is! Map) {
-                continue;
-              }
-
+              if (item is! Map) continue;
               final Map<String, dynamic> safeMap =
                   Map<String, dynamic>.from(item);
-
-              if (safeMap['code']?.toString() == code.toString()) {
-                continue;
-              }
-
-              if (safeMap['is_deleted'] == true) {
-                continue;
-              }
-
-              safeList.add(
-                safeMap,
-              );
+              if (safeMap['code']?.toString() == code.toString()) continue;
+              if (safeMap['is_deleted'] == true) continue;
+              safeList.add(safeMap);
             }
-
             if (safeList.isEmpty) {
-              await _codingBox.delete(
-                localKey,
-              );
+              await _codingBox.delete(localKey);
             } else {
-              await _codingBox.put(
-                localKey,
-                safeList,
-              );
+              await _codingBox.put(localKey, safeList);
             }
-
-            print(
-              "✅ تم حذف التكويد "
-              "[$category/$code] من Hive",
-            );
           }
         }
 
+        await OfflineWriteQueue.instance.enqueueDelete(
+          _codingAdapter,
+          key: '${companyCode}_${category}_$code',
+          companyCode: companyCode,
+          data: {
+            'company_code': companyCode,
+            'category': category,
+            'code': code,
+          },
+        );
+        unawaited(
+          OfflineWriteQueue.instance.syncPending(_codingAdapter, companyCode),
+        );
         return true;
       } catch (e) {
-        print(
-          "❌ خطأ أثناء حذف التكويد: $e",
-        );
-
+        print("❌ خطأ أثناء حذف التكويد: $e");
         return false;
       }
     });
   }
+
+  // ============================================================
+  // طابور عدم الاتصال — التكويد
+  // ============================================================
+
+  late final CodingQueueAdapter _codingAdapter = CodingQueueAdapter(this);
+
+  /// يستدعيه main.dart عند عودة الاتصال لدفع معلّقات التكويد
+  Future<void> syncPendingCoding([String? companyCode]) {
+    return OfflineWriteQueue.instance
+        .syncPending(_codingAdapter, companyCode);
+  }
+
+  int pendingCodingCount(String companyCode) {
+    return OfflineWriteQueue.instance
+        .pendingCount(_codingAdapter, companyCode);
+  }
+
+  List<Map<String, dynamic>> rejectedCoding(String companyCode) {
+    return OfflineWriteQueue.instance
+        .rejectedOps(_codingAdapter, companyCode);
+  }
+
+  /// يسقط تكويدًا مرفوضًا بقرار المستخدم: من الطابور وإخفاء الصف المحلي
+  /// (المفتاح = company_category_code، وقراءة الحمولة تعطي الشركة والتصنيف).
+  /// يعيد محاولة عملية مرفوضة كما هي (بدون تعديل)
+  Future<void> retryRejectedCoding(String key) =>
+      OfflineWriteQueue.instance.retryRejected(_codingAdapter, key);
+
+  Future<void> discardRejectedCoding(String key) async {
+    final box = CachePartitions.isBoxOpen('coding_pending_box')
+        ? CachePartitions.box('coding_pending_box')
+        : null;
+    final raw = box?.get(key);
+    final data = raw is Map && raw['data'] is Map
+        ? Map<String, dynamic>.from(raw['data'] as Map)
+        : <String, dynamic>{};
+    await OfflineWriteQueue.instance.discard(_codingAdapter, key);
+    final company = data['company_code']?.toString() ?? '';
+    final category = data['category']?.toString() ?? '';
+    final code = data['code']?.toString() ?? '';
+    if (company.isEmpty || category.isEmpty || code.isEmpty) return;
+    await CachePartitions.run(() async {
+      final localKey = '${company}_$category';
+      final current = _codingBox.get(localKey);
+      if (current is! List) return;
+      final kept = current
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) => e['code']?.toString() != code)
+          .toList();
+      await _codingBox.put(localKey, kept);
+    });
+  }
+
+  /// إجابة الخادم: يثبّت الكود الرسمي ويُزيل علم الانتظار
+  Future<void> _applySaveAck(String localKey, String code,
+      {String? finalCode}) async {
+    return CachePartitions.run(() async {
+      final raw = _codingBox.get(localKey);
+      if (raw is! List) return;
+      bool changed = false;
+      final List<dynamic> list = [];
+      for (final item in raw) {
+        if (item is Map && item['code']?.toString() == code) {
+          final m = Map<String, dynamic>.from(item);
+          // السيرفر أعاد ترقيم الكود: نستبدل المحلي بالنهائي
+          if (finalCode != null && finalCode != code) {
+            m['code'] = finalCode;
+          }
+          m['sync_status'] = 'synced';
+          list.add(m);
+          changed = true;
+        } else {
+          list.add(item);
+        }
+      }
+      if (changed) {
+        await _codingBox.put(localKey, list);
+      }
+    });
+  }
+
+  /// السيرفر أعاد ترقيم كود عميل اتضاف أوفلاين: نصلّح المراجع المعلقة بس.
+  /// المرفوع خلاص ما بيتلمسش، والمستخدمين التانيين مالهمش سجلات محلية هنا.
+  Future<void> rewritePendingCustomerCode(
+      String companyCode, String oldCode, String newCode) async {
+    return CachePartitions.run(() async {
+      // 1) عمليات المبيعات/المرتجعات/التحصيلات المعلقة في الطابور
+      final pending = CachePartitions.box('commercial_pending_box');
+      for (final key in pending.keys.toList()) {
+        final raw = pending.get(key);
+        if (raw is! Map || raw['data'] is! Map) continue;
+        final data = Map<String, dynamic>.from(raw['data'] as Map);
+        if (data['company_code']?.toString() != companyCode) continue;
+        if (data['customer_code']?.toString() != oldCode) continue;
+        data['customer_code'] = newCode;
+        await pending.put(key, {...Map<String, dynamic>.from(raw), 'data': data});
+      }
+      // 2) السجلات المحلية اللي لسه ما اترفعتش
+      for (final boxName in [
+        'sales_box',
+        'sales_returns_box',
+        'customer_payments_box',
+      ]) {
+        final box = CachePartitions.box(boxName);
+        for (final key in box.keys.toList()) {
+          final raw = box.get(key);
+          if (raw is! List) continue;
+          var changed = false;
+          final updated = <dynamic>[];
+          for (final row in raw) {
+            if (row is Map &&
+                row['company_code']?.toString() == companyCode &&
+                row['customer_code']?.toString() == oldCode &&
+                row['sync_status']?.toString() == 'pending') {
+              updated.add({...Map<String, dynamic>.from(row), 'customer_code': newCode});
+              changed = true;
+            } else {
+              updated.add(row);
+            }
+          }
+          if (changed) await box.put(key, updated);
+        }
+      }
+    });
+  }
 }
+
+/// موائم قسم التكويد لطابور الكتابة
+class CodingQueueAdapter extends QueueSectionAdapter {
+  final CodingService _svc;
+  CodingQueueAdapter(this._svc);
+
+  @override
+  String get section => 'coding';
+
+  @override
+  Future<QueueUploadResult> upload(Map<String, dynamic> op) async {
+    final rawData = op['data'];
+    if (rawData is! Map) {
+      return const QueueUploadResult.rejected('عملية بلا بيانات');
+    }
+    final data = Map<String, dynamic>.from(rawData);
+
+    try {
+      if (op['action'] == 'delete') {
+        final company = data['company_code']?.toString() ?? '';
+        final category = data['category']?.toString() ?? '';
+        final code = data['code']?.toString() ?? '';
+        if (company.isEmpty || category.isEmpty || code.isEmpty) {
+          return const QueueUploadResult.rejected('عملية حذف تكويد غير صالحة');
+        }
+        final r = await AuthHttp.delete(Uri.parse(
+                '${ApiConstants.baseUrl}/coding/delete/$company/$category/$code'))
+            .timeout(const Duration(seconds: 15));
+        // 404 = الكود غير موجود على الخادم أصلًا: تقارب لا رفض
+        if (r.statusCode == 200 || r.statusCode == 404) {
+          return const QueueUploadResult.ok();
+        }
+        if (r.statusCode >= 500) {
+          return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})');
+        }
+        return QueueUploadResult.rejected(_serverDetailCod(r.body));
+      }
+      final r = await AuthHttp.post(
+        Uri.parse("${ApiConstants.baseUrl}/coding/save"),
+        headers: {"Content-Type": "application/json"},
+        body: jsonEncode(data),
+      ).timeout(const Duration(seconds: 15));
+
+      if (r.statusCode == 200) {
+        final company = data['company_code']?.toString() ?? '';
+        final category = data['category']?.toString() ?? '';
+        final code = data['code']?.toString() ?? '';
+        String? finalCode;
+        try {
+          final body = jsonDecode(r.body);
+          if (body is Map && body['code'] != null) {
+            finalCode = body['code'].toString();
+          }
+        } catch (_) {}
+        await _svc._applySaveAck('${company}_$category', code,
+            finalCode: finalCode);
+        if (finalCode != null &&
+            finalCode != code &&
+            category == 'customers') {
+          // كود العميل اتغيّر: نصلّح المراجع في العمليات المعلقة لنفس المستخدم
+          await _svc.rewritePendingCustomerCode(company, code, finalCode);
+        }
+        return const QueueUploadResult.ok();
+      }
+      if (r.statusCode >= 500) {
+        return QueueUploadResult.retry(
+          'خطأ خادم مؤقت (HTTP ${r.statusCode})',
+        );
+      }
+      return QueueUploadResult.rejected(_serverDetailCod(r.body));
+    } catch (e) {
+      return QueueUploadResult.retry(friendlyConnectivityError(e));
+    }
+  }
+}
+
+String _serverDetailCod(String body) {
+  try {
+    final j = jsonDecode(body);
+    final d = j['detail'];
+    if (d is String && d.isNotEmpty) return d;
+    if (d is List && d.isNotEmpty) return d.first.toString();
+  } catch (_) {}
+  return 'رفض الخادم العملية';
+}
+

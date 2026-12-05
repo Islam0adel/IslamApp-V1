@@ -6,6 +6,7 @@ import '../../services/permissions_service.dart';
 import '../../views/widgets/glass_card.dart';
 import 'reports_page.dart';
 import 'advanced_reports_page.dart';
+import '../widgets/page_refresh_button.dart';
 
 // لوحة التقارير
 class ReportsDashboardPage extends StatelessWidget {
@@ -142,6 +143,8 @@ class ReportsDashboardPage extends StatelessWidget {
   Widget _card(BuildContext context, String title, IconData icon, Color color,
           VoidCallback onTap) =>
       GlassCard(
+          // مسافة موحّدة بين كروت اللوحات في كل التطبيق
+          margin: const EdgeInsets.only(bottom: 12),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Row(
@@ -232,6 +235,13 @@ class ReportsDashboardPage extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
+        actions: [
+          PageRefreshButton(
+            companyCode: companyCode,
+            localOnly: true,
+            onRefreshed: null,
+          ),
+        ],
         title: const Text('لوحة التقارير',
             style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
         backgroundColor: AppTheme.appBarBg,

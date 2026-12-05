@@ -2,6 +2,7 @@
 import '../../widgets/visibility_page_shell.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme.dart';
+import '../../widgets/glass_card.dart';
 import '../../../services/permissions_service.dart';
 import 'commercial_shared.dart';
 import 'sales_page.dart';
@@ -126,18 +127,56 @@ class SalesDashboardPage extends StatelessWidget {
         child: ListView(
             padding: const EdgeInsets.all(16),
             children: pages
-                .map((e) => Card(
-                    child: ListTile(
-                        leading: Icon(e.$3, color: AppTheme.accentFor(context)),
-                        title: Text(e.$1,
-                            style: const TextStyle(
-                                fontFamily: 'Cairo',
-                                fontWeight: FontWeight.bold)),
-                        subtitle: Text(e.$2,
-                            style: const TextStyle(fontFamily: 'Cairo')),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.push(
-                            context, MaterialPageRoute(builder: (_) => e.$4)))))
+                .map((e) => GlassCard(
+                    // مسافة موحّدة بين كروت اللوحات في كل التطبيق
+                    margin: const EdgeInsets.only(bottom: 12),
+                    child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: AppTheme.accentFor(context)
+                                    .withValues(alpha: .12),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                    color: AppTheme.accentFor(context)
+                                        .withValues(alpha: .3)),
+                              ),
+                              child: Icon(e.$3,
+                                  color: AppTheme.accentFor(context)),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(e.$1,
+                                      style: TextStyle(
+                                          color: AppTheme.textMainFor(context),
+                                          fontFamily: 'Cairo',
+                                          fontWeight: FontWeight.bold)),
+                                  const SizedBox(height: 2),
+                                  Text(e.$2,
+                                      style: TextStyle(
+                                          color: AppTheme.textMutedFor(context),
+                                          fontFamily: 'Cairo',
+                                          fontSize: 11)),
+                                ],
+                              ),
+                            ),
+                            Icon(Icons.arrow_back_ios_new,
+                                color: AppTheme.textFaintFor(context),
+                                size: 16),
+                          ],
+                        ),
+                    ),
+                    opensPage: true,
+                    onTap: () => Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => e.$4))))
                 .toList()));
   }
 }

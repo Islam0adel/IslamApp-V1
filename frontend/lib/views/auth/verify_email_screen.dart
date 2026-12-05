@@ -77,7 +77,7 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
     await prefs.setString('job_title', result['job_title'] ?? '');
     await prefs.setString('role', result['role'] ?? 'employee');
     await prefs.setString('user_email', result['email'] ?? widget.email);
-    await prefs.setBool('remember_me', true);
+    // ⭐ مفاتيح الدخول حلّت محل "تذكرني" — الفتح التلقائي أصبح مشروطًا بمفتاح مسجل
 
     if ((result['branch_code'] ?? '').toString().isNotEmpty) {
       await prefs.setString('selected_branch_code', result['branch_code']);

@@ -15,8 +15,10 @@ class ApiService {
 
   // يجلب الملف الفعلي للمستخدم (الصلاحيات والنطاق)
   Future<Map<String, dynamic>> getEffectiveProfile() async {
-    final response =
-        await AuthHttp.get(Uri.parse('$baseUrl/auth/session-profile'));
+    // سقف زمني: بدون مهلة الطلب يفضل معلقًا لما السيرفر مش متاح (اتقاس أكثر من 30 ثانية)
+    final response = await AuthHttp.get(
+      Uri.parse('$baseUrl/auth/session-profile'),
+    ).timeout(const Duration(seconds: 3));
     if (response.statusCode != 200)
       throw StateError(
           'Effective profile unavailable (${response.statusCode})');
@@ -281,7 +283,8 @@ class ApiService {
         if (username != null && username.trim().isNotEmpty)
           'username': username.trim().toLowerCase(),
       }),
-    );
+    ).timeout(const Duration(seconds: 20),
+          onTimeout: () => throw 'تعذّر الوصول للخادم. لم تتم العملية، أعد المحاولة.');
     if (response.statusCode == 200) return jsonDecode(response.body);
     throw jsonDecode(response.body)['detail'] ?? 'فشل إضافة المستخدم';
   }
@@ -336,7 +339,8 @@ class ApiService {
         if (expectedPolicyRevision != null)
           'expected_policy_revision': expectedPolicyRevision,
       }),
-    );
+    ).timeout(const Duration(seconds: 20),
+          onTimeout: () => throw 'تعذّر الوصول للخادم. لم تتم العملية، أعد المحاولة.');
     if (response.statusCode == 200) return jsonDecode(response.body);
     throw jsonDecode(response.body)['detail'] ?? 'فشل تعديل المستخدم';
   }
@@ -348,7 +352,8 @@ class ApiService {
   }) async {
     final uri = Uri.parse('$baseUrl/auth/admin/delete-user')
         .replace(queryParameters: {'email': email.trim().toLowerCase()});
-    final response = await AuthHttp.delete(uri);
+    final response = await AuthHttp.delete(uri).timeout(const Duration(seconds: 20),
+          onTimeout: () => throw 'تعذّر الوصول للخادم. لم تتم العملية، أعد المحاولة.');
     if (response.statusCode == 200) return jsonDecode(response.body);
     throw jsonDecode(response.body)['detail'] ?? 'فشل حذف المستخدم';
   }
@@ -360,7 +365,8 @@ class ApiService {
   }) async {
     final uri = Uri.parse('$baseUrl/auth/admin/reset-pending-user')
         .replace(queryParameters: {'email': email.trim().toLowerCase()});
-    final response = await AuthHttp.post(uri);
+    final response = await AuthHttp.post(uri).timeout(const Duration(seconds: 20),
+          onTimeout: () => throw 'تعذّر الوصول للخادم. لم تتم العملية، أعد المحاولة.');
     if (response.statusCode == 200) return jsonDecode(response.body);
     throw jsonDecode(response.body)['detail'] ?? 'فشل إعادة التعيين';
   }
@@ -452,7 +458,8 @@ class ApiService {
         if (companyCode != null && companyCode.trim().isNotEmpty)
           'company_code': companyCode.trim(),
       }),
-    );
+    ).timeout(const Duration(seconds: 20),
+          onTimeout: () => throw 'تعذّر الوصول للخادم. لم تتم العملية، أعد المحاولة.');
     if (response.statusCode == 200) return jsonDecode(response.body);
     throw jsonDecode(response.body)['detail'] ?? 'فشل الموافقة';
   }
@@ -465,7 +472,8 @@ class ApiService {
     final response = await AuthHttp.post(
       Uri.parse('$baseUrl/auth/admin/registration-requests/$requestId/reject'),
       headers: {'Content-Type': 'application/json'},
-    );
+    ).timeout(const Duration(seconds: 20),
+          onTimeout: () => throw 'تعذّر الوصول للخادم. لم تتم العملية، أعد المحاولة.');
     if (response.statusCode == 200) return jsonDecode(response.body);
     throw jsonDecode(response.body)['detail'] ?? 'فشل الرفض';
   }
@@ -608,7 +616,8 @@ class ApiService {
         Uri.parse('$baseUrl/auth/update-permissions'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(body),
-      );
+      ).timeout(const Duration(seconds: 20),
+          onTimeout: () => throw 'تعذّر الوصول للخادم. لم تتم العملية، أعد المحاولة.');
 
       if (response.statusCode != 200) {
         throw jsonDecode(response.body)['detail'] ?? 'فشل تحديث الصلاحيات';

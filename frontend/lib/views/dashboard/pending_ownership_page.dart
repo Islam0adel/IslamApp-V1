@@ -6,6 +6,7 @@ import '../../core/theme.dart';
 import '../../services/permissions_service.dart';
 import '../../services/revocation_service.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/page_refresh_button.dart';
 
 // صفحة تسوية العمليات المعلقة
 /// مسار التسوية المرئي للعمليات المعلقة مجهولة المالك.
@@ -255,6 +256,13 @@ class _PendingOwnershipPageState extends State<PendingOwnershipPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        actions: [
+          PageRefreshButton(
+            companyCode: widget.companyCode,
+            localOnly: true,
+            onRefreshed: () async { if (mounted) setState(() {}); },
+          ),
+        ],
         title: Text(
           'عمليات معلقة مجهولة المالك',
           style: TextStyle(

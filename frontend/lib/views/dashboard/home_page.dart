@@ -2,6 +2,7 @@
 import '../widgets/visibility_page_shell.dart';
 import '../../services/cache_partitions.dart';
 import '../../services/staged_inbox.dart';
+import '../../services/form_draft_store.dart';
 import 'treasury_transfers_page.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -33,6 +34,8 @@ import '../../services/web_loading_helper.dart';
 import '../../pages/hr/hr_dashboard_page.dart'; // ← NEW
 import '../../services/notification_router.dart'; // ⭐ Deep Link
 import '../../services/deep_link_service.dart'; // ⭐ Pending pattern
+import 'rejected_operations_page.dart';
+import '../widgets/sync_status_chip.dart';
 
 // الصفحة الرئيسية
 class HomePage extends StatefulWidget {
@@ -1034,6 +1037,8 @@ class _HomePageState extends State<HomePage>
                 const SizedBox(height: 10),
                 _buildHeader(),
                 const SizedBox(height: 15),
+                RejectedOperationsBanner(companyCode: widget.companyCode),
+                SyncStatusChip(companyCode: widget.companyCode),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -1656,6 +1661,12 @@ class _HomePageState extends State<HomePage>
     // ... باقي الكود زي ما هو
 
     disposeGlobalListener();
+    // مسودات الكتابة تُمسح عند تسجيل الخروج (قرار المستخدم)
+    try {
+      await FormDraftStore.clearForSession();
+    } catch (e) {
+      print('⚠️ Draft clear on logout: $e');
+    }
     CachePartitions.suspend();
 
     // 3) امسح prefs

@@ -1,4 +1,6 @@
 // frontend/lib/views/dashboard/commercial/commercial_shared.dart
+import '../../widgets/last_updated_label.dart';
+import '../../widgets/page_refresh_button.dart';
 import '../../../services/cache_partitions.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -59,25 +61,63 @@ class CommercialPageFrame extends StatelessWidget {
   final String title;
   final Widget child;
   final bool dashboard;
+
+  // اختياري: لو اتمرر قسم التحديث، يظهر زر "تحديث" في أعلى الصفحة
+  final String? companyCode;
+  final String? refreshSection;
+  final Future<void> Function()? onRefreshed;
+
+  // اختياري: مفتاح آخر مزامنة لعرض علامة "آخر تحديث" تحت العنوان
+  final String? lastSyncKey;
+
+  // اختياري: رقم الإذن يظهر تحت العنوان (زي صفحة اليومية)
+  final String? serialLabel;
+
   const CommercialPageFrame(
       {super.key,
       required this.title,
       required this.child,
-      this.dashboard = false});
+      this.dashboard = false,
+      this.companyCode,
+      this.refreshSection,
+      this.onRefreshed,
+      this.lastSyncKey,
+      this.serialLabel});
 
   // يبني واجهة العنصر ويعيد شجرة العناصر
   @override
   Widget build(BuildContext context) => Scaffold(
         extendBodyBehindAppBar: true,
         appBar: AppBar(
-            title: Text(title,
-                style: TextStyle(
-                    color: AppTheme.textMainFor(context),
-                    fontFamily: 'Cairo',
-                    fontWeight: FontWeight.bold)),
+            title: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(title,
+                      style: TextStyle(
+                          color: AppTheme.textMainFor(context),
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold)),
+                  if (serialLabel != null)
+                    Text(serialLabel!,
+                        style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 13,
+                            color: AppTheme.accentFor(context),
+                            fontWeight: FontWeight.bold)),
+                  if (lastSyncKey != null) LastUpdatedLabel(lastSyncKey: lastSyncKey!),
+                ]),
             centerTitle: true,
             backgroundColor: AppTheme.appBarBg,
-            elevation: 0),
+            elevation: 0,
+            actions: [
+              if (companyCode != null && refreshSection != null)
+                PageRefreshButton(
+                  companyCode: companyCode!,
+                  section: refreshSection!,
+                  onRefreshed: onRefreshed,
+                  color: AppTheme.textMainFor(context),
+                ),
+            ]),
         body: Container(
             decoration: BoxDecoration(
                 gradient: LinearGradient(

@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/company_service.dart';
 import '../../services/permissions_service.dart';
+import '../../services/form_draft_store.dart';
 import '../../services/user_service.dart';
 import '../../services/account_editor_snapshot.dart';
 import '../../services/read_authorization_snapshot.dart';
@@ -333,6 +334,8 @@ class _CompanyUsersPageState extends State<CompanyUsersPage> {
         );
 
         if (!mounted) return;
+        // الدعوة اتبعتت: المسودة انتهت مهمتها
+        await FormDraftStore.clear(page: DraftPages.companyUser);
         final displayName =
             (result['name'] as String?)?.trim().isNotEmpty == true
                 ? result['name']
@@ -1678,17 +1681,67 @@ class _AddUserDialogState extends State<_AddUserDialog> {
   late String _branchCode;
   late String _role;
 
+  // مسودة صامتة: النافذة تتفتح على ما كُتب آخر مرة بدون أي شريط
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.companyUser,
+    silent: true,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
+  // يلتقط ما كُتب في النافذة
+  Map<String, dynamic> _draftSnapshot() {
+    if (_nameCtrl.text.trim().isEmpty &&
+        _phoneCtrl.text.trim().isEmpty &&
+        _emailCtrl.text.trim().isEmpty &&
+        _usernameCtrl.text.trim().isEmpty) {
+      return const {};
+    }
+    return {
+      'name': _nameCtrl.text,
+      'phone': _phoneCtrl.text,
+      'email': _emailCtrl.text,
+      'username': _usernameCtrl.text,
+      'branch': _branchCode,
+      'role': _role,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      _nameCtrl.text = data['name']?.toString() ?? '';
+      _phoneCtrl.text = data['phone']?.toString() ?? '';
+      _emailCtrl.text = data['email']?.toString() ?? '';
+      _usernameCtrl.text = data['username']?.toString() ?? '';
+      final branch = data['branch']?.toString();
+      if (branch != null &&
+          widget.branches.any((b) => '${b['code']}' == branch)) {
+        _branchCode = branch;
+      }
+      final role = data['role']?.toString();
+      if (role != null && widget.allowedRoles.containsKey(role)) {
+        _role = role;
+      }
+    });
+  }
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
     super.initState();
     _role = widget.allowedRoles.keys.first;
     _branchCode = widget.branches.first['code'] ?? '';
+    _draft.bind([_nameCtrl, _phoneCtrl, _emailCtrl, _usernameCtrl]);
+    _draft.load();
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
     _emailCtrl.dispose();

@@ -11,6 +11,7 @@ import '../../services/export_service.dart';
 import '../../services/permissions_service.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/stock_balance_service.dart';
+import '../widgets/page_refresh_button.dart';
 
 // صفحة التقارير التحليلية المتقدمة
 class AdvancedReportsPage extends StatefulWidget {
@@ -1091,6 +1092,11 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
         backgroundColor: AppTheme.appBarBg,
         elevation: 0,
         actions: [
+          PageRefreshButton(
+            companyCode: widget.companyCode,
+            localOnly: true,
+            onRefreshed: () async { if (mounted) setState(() {}); },
+          ),
           if (PermissionsService().canShareReports)
             PopupMenuButton<String>(
               icon: Icon(Icons.share, color: AppTheme.accentFor(context)),

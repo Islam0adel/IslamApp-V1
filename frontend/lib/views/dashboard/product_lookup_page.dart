@@ -332,12 +332,28 @@ class _ProductLookupPageState extends State<ProductLookupPage> {
     final valid = _result?['barcode_format_valid'] == true;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('البحث عن المنتجات')),
+      extendBodyBehindAppBar: true,
+        appBar: AppBar(
+            backgroundColor: AppTheme.appBarBg,
+            elevation: 0,
+            iconTheme: IconThemeData(color: AppTheme.textMainFor(context)),
+            title: Text('البحث عن المنتجات',
+                style: TextStyle(
+                    color: AppTheme.textMainFor(context),
+                    fontFamily: 'Cairo'))),
       // تمتد الواجهة خلف شريط المتصفح السفلي، ويُضاف هامش سفلي في نهاية المحتوى ليبقى آخر عنصر ظاهرًا فوق الشريط.
-      body: SafeArea(
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: AppTheme.dashGradientIndigo(context),
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: SafeArea(
         bottom: false,
         child: ListView(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
+          padding: EdgeInsets.fromLTRB(16, 16 + kToolbarHeight, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
           children: [
             GlassCard(
               child: Column(
@@ -503,7 +519,7 @@ class _ProductLookupPageState extends State<ProductLookupPage> {
             ],
           ],
         ),
-      ),
+      )),
     );
   }
 }

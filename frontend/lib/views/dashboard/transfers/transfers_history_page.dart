@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/transfers/transfers_history_page.dart
+import '../../widgets/glass_card.dart';
 import '../../../services/cache_partitions.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -92,6 +93,8 @@ class _TransfersHistoryPageState extends State<TransfersHistoryPage> {
   // يبني واجهة العنصر ويعيد شجرة العناصر
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
+        companyCode: widget.companyCode,
+        refreshSection: 'transfers',
         title: 'معاينة التحويلات المخزنية',
         child: _busy
             ? const Center(child: CircularProgressIndicator())
@@ -113,7 +116,9 @@ class _TransfersHistoryPageState extends State<TransfersHistoryPage> {
                                         sum +
                                         n(item['quantity']) * n(item['price']))
                             : 0));
-                    return Card(
+                    return GlassCard(
+                      margin: const EdgeInsets.all(4),
+                      padding: EdgeInsets.zero,
                       child: ListTile(
                         title: Text(title),
                         subtitle: Text(

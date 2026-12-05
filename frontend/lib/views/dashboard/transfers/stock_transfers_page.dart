@@ -1,13 +1,16 @@
 // frontend/lib/views/dashboard/transfers/stock_transfers_page.dart
 import '../../../services/cache_partitions.dart';
 import 'dart:async';
+import '../../widgets/glass_dropdown.dart';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/intl.dart';
 import '../../../services/permissions_service.dart';
 import '../../../services/stock_balance_service.dart';
 import '../../../services/transfers_service.dart';
+import '../../../services/commercial_service.dart';
 import '../commercial/commercial_shared.dart';
+import '../../../services/form_draft_store.dart';
 
 // صفحة تحويل مخزني
 class StockTransfersPage extends StatefulWidget {
@@ -41,16 +44,93 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
   String? _fromBranch, _toBranch, _fromStore, _toStore;
   bool _busy = false;
 
+  // مسودة الكتابة المحلية
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.stockTransfer,
+    recordId: widget.editItem?['id']?.toString(),
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   // يحرّر الاشتراكات والمؤقتات عند إغلاق الصفحة
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _catalogSubscription?.cancel();
     _catalogDebounce?.cancel();
     for (final item in _items) {
       item.dispose();
     }
     super.dispose();
+  }
+
+  // كل حقول النص التي تهم المسودة
+  List<TextEditingController> _draftControllers() =>
+      [for (final item in _items) item.qty];
+
+  // يلتقط ما كُتب في التحويل للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final items = _items
+        .map((item) => {
+              'code': item.product['code'],
+              'name': item.product['name'],
+              'qty': item.qty.text,
+            })
+        .toList();
+    if (items.isEmpty) return const {};
+    return {
+      'from_branch': _fromBranch,
+      'to_branch': _toBranch,
+      'from_store': _fromStore,
+      'to_store': _toStore,
+      'items': items,
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى التحويل
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      final fromBranch = data['from_branch']?.toString();
+      if (fromBranch != null &&
+          _branches.any((b) => '${b['code']}' == fromBranch)) {
+        _fromBranch = fromBranch;
+      }
+      final toBranch = data['to_branch']?.toString();
+      if (toBranch != null &&
+          _branches.any((b) => '${b['code']}' == toBranch)) {
+        _toBranch = toBranch;
+      }
+      final fromStore = data['from_store']?.toString();
+      if (fromStore != null &&
+          _fromStores.any((row) => '${row['code']}' == fromStore)) {
+        _fromStore = fromStore;
+      }
+      final toStore = data['to_store']?.toString();
+      if (toStore != null &&
+          _toStores.any((row) => '${row['code']}' == toStore)) {
+        _toStore = toStore;
+      }
+      for (final item in _items) {
+        item.dispose();
+      }
+      _items.clear();
+      for (final row in (data['items'] as List? ?? const [])) {
+        if (row is! Map) continue;
+        final code = row['code']?.toString() ?? '';
+        final product = _productIndex.byCode(code) ??
+            <String, dynamic>{
+              'code': code,
+              'name': row['name']?.toString() ?? '',
+            };
+        final line = SaleLine(product, 0, 0);
+        line.qty.text = row['qty']?.toString() ?? '';
+        _items.add(line);
+      }
+    });
+    _draft.bind(_draftControllers());
   }
 
   // يعيد مخازن الفرع المصدر
@@ -105,6 +185,10 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
         }
       }
     }
+    _draft.bind(_draftControllers());
+    _draft.load().then((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   // يحدّث القوائم عند تغيّر الكتالوج
@@ -143,6 +227,7 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
           branchCode: _fromBranch!,
           storeCode: _fromStore!,
           toDate: DateTime.now(),
+          refreshWait: const Duration(seconds: 2),
         );
 
         final balances = {
@@ -193,6 +278,8 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
           'employee': widget.userName ?? '',
         });
 
+        // دخل الطابور أو حُفظ على الخادم: المسودة انتهت مهمتها
+        await _draft.clear();
         if (widget.editItem == null) {
           for (final item in _items) {
             item.dispose();
@@ -224,7 +311,7 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
     List<JMap> list,
     ValueChanged<String?> onChanged,
   ) {
-    return DropdownButtonFormField<String>(
+    return GlassDropdownField<String>(
       initialValue: list.any((e) => '${e['code']}' == value) ? value : null,
       decoration: InputDecoration(labelText: title),
       items: list
@@ -239,14 +326,27 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
     );
   }
 
+  // رقم الإذن المعروض فوق: على مستوى الشركة (نفس ترقيم السيرفر)، عرض فقط
+  int? _serialMemo;
+  String _serialLabel() {
+    if (widget.editItem != null) return 'إذن رقم: ${widget.editItem!['serial']}';
+    _serialMemo ??=
+        CommercialService().nextSerialPreview('transfers', widget.companyCode, null);
+    return 'إذن رقم: $_serialMemo';
+  }
+
   // يبني واجهة العنصر ويعيد شجرة العناصر
   @override
   Widget build(BuildContext context) {
     return CommercialPageFrame(
-      title: widget.editItem == null ? 'تحويل مخزني' : 'تعديل تحويل مخزني',
+        companyCode: widget.companyCode,
+        serialLabel: _serialLabel(),
+        refreshSection: 'transfers',
+        title: widget.editItem == null ? 'تحويل مخزني' : 'تعديل تحويل مخزني',
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          FormDraftBar(draft: _draft, onResolved: () => setState(() {})),
           Wrap(
             spacing: 12,
             runSpacing: 8,
@@ -311,7 +411,53 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
                 (item) => '${item.product['code']}' == '${product['code']}',
               )) {
                 setState(() => _items.add(SaleLine(product, 1, 0)));
+                _draft.bind(_draftControllers());
               }
+            },
+            optionsViewBuilder: (context, onSelected, options) {
+              final w = (MediaQuery.sizeOf(context).width - 32)
+                  .clamp(200.0, 420.0)
+                  .toDouble();
+              return Align(
+                alignment: AlignmentDirectional.topStart,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: GlassMenuBox(
+                      width: w,
+                      maxHeight: 240,
+                      child: ListView.builder(
+                        padding: EdgeInsets.zero,
+                        shrinkWrap: true,
+                        itemCount: options.length,
+                        itemBuilder: (context, index) {
+                          final option = options.elementAt(index);
+                          return InkWell(
+                            onTap: () => onSelected(option),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 10),
+                              child: Text(
+                                '${option['code']} — ${option['name']}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 13,
+                                    color: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.color),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              );
             },
             fieldViewBuilder: (context, controller, focusNode, onSubmit) {
               return TextField(

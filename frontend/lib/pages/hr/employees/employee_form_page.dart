@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import '../../../core/theme.dart';
 import '../../../views/widgets/glass_card.dart';
 import '../../../services/employee_service.dart';
+import '../../../services/form_draft_store.dart';
 import '../../../services/permissions_service.dart';
+import '../../../services/offline_write_queue.dart';
 import '../../../models/employee_model.dart';
 
 // صفحة إضافة أو تعديل موظف
@@ -102,6 +104,14 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
   DateTime? _hireDate;
   DateTime? _endDate;
 
+  // مسودة الكتابة المحلية
+  late final FormDraft _draft = FormDraft(
+    pageId: DraftPages.employee,
+    recordId: widget.employee?.code,
+    snapshot: _draftSnapshot,
+    restore: _draftRestore,
+  );
+
   // ============================================================
   // Lifecycle
   // ============================================================
@@ -113,11 +123,143 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
     _loadBranches();
     _initializeForm();
     _attachListeners();
+    _fillNextCode();
+    _draft.bind([
+      _codeCtrl,
+      _nameCtrl,
+      _phoneCtrl,
+      _emailCtrl,
+      _nationalIdCtrl,
+      _addressCtrl,
+      _jobTitleCtrl,
+      _departmentCtrl,
+      _salaryCtrl,
+      _userUidCtrl,
+      _userEmailCtrl,
+      _emergencyCtrl,
+      _bankNameCtrl,
+      _bankAccountCtrl,
+      _notesCtrl,
+    ]);
+    _draft.load().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  // يلتقط ما كُتب في استمارة الموظف للمسودة
+  Map<String, dynamic> _draftSnapshot() {
+    final texts = [
+      _nameCtrl,
+      _phoneCtrl,
+      _emailCtrl,
+      _nationalIdCtrl,
+      _addressCtrl,
+      _jobTitleCtrl,
+      _departmentCtrl,
+      _salaryCtrl,
+      _userUidCtrl,
+      _userEmailCtrl,
+      _emergencyCtrl,
+      _bankNameCtrl,
+      _bankAccountCtrl,
+      _notesCtrl,
+    ];
+    final hasText = texts.any((c) => c.text.trim().isNotEmpty);
+    if (!hasText &&
+        _gender.isEmpty &&
+        _contractType.isEmpty &&
+        _branchCode == null &&
+        _birthDate == null &&
+        _hireDate == null &&
+        _endDate == null) {
+      return const {};
+    }
+    return {
+      'code': _codeCtrl.text,
+      'name': _nameCtrl.text,
+      'phone': _phoneCtrl.text,
+      'email': _emailCtrl.text,
+      'national_id': _nationalIdCtrl.text,
+      'address': _addressCtrl.text,
+      'job_title': _jobTitleCtrl.text,
+      'department': _departmentCtrl.text,
+      'salary': _salaryCtrl.text,
+      'user_uid': _userUidCtrl.text,
+      'user_email': _userEmailCtrl.text,
+      'emergency': _emergencyCtrl.text,
+      'bank_name': _bankNameCtrl.text,
+      'bank_account': _bankAccountCtrl.text,
+      'notes': _notesCtrl.text,
+      'gender': _gender,
+      'contract_type': _contractType,
+      'status': _status,
+      'branch': _branchCode,
+      'birth_date': _dateToStr(_birthDate),
+      'hire_date': _dateToStr(_hireDate),
+      'end_date': _dateToStr(_endDate),
+    };
+  }
+
+  // يعيد ما كُتب من المسودة إلى الحقول
+  Future<void> _draftRestore(Map<String, dynamic> data) async {
+    if (!mounted) return;
+    setState(() {
+      _codeCtrl.text = data['code']?.toString() ?? _codeCtrl.text;
+      _nameCtrl.text = data['name']?.toString() ?? '';
+      _phoneCtrl.text = data['phone']?.toString() ?? '';
+      _emailCtrl.text = data['email']?.toString() ?? '';
+      _nationalIdCtrl.text = data['national_id']?.toString() ?? '';
+      _addressCtrl.text = data['address']?.toString() ?? '';
+      _jobTitleCtrl.text = data['job_title']?.toString() ?? '';
+      _departmentCtrl.text = data['department']?.toString() ?? '';
+      _salaryCtrl.text = data['salary']?.toString() ?? '';
+      _userUidCtrl.text = data['user_uid']?.toString() ?? '';
+      _userEmailCtrl.text = data['user_email']?.toString() ?? '';
+      _emergencyCtrl.text = data['emergency']?.toString() ?? '';
+      _bankNameCtrl.text = data['bank_name']?.toString() ?? '';
+      _bankAccountCtrl.text = data['bank_account']?.toString() ?? '';
+      _notesCtrl.text = data['notes']?.toString() ?? '';
+      _gender = data['gender']?.toString() ?? '';
+      _contractType = data['contract_type']?.toString() ?? '';
+      final status = data['status']?.toString();
+      if (status != null && status.isNotEmpty) _status = status;
+      final branch = data['branch']?.toString();
+      _branchCode = (branch == null || branch.isEmpty) ? null : branch;
+      _birthDate = _parseDate(data['birth_date']?.toString() ?? '');
+      _hireDate = _parseDate(data['hire_date']?.toString() ?? '');
+      _endDate = _parseDate(data['end_date']?.toString() ?? '');
+      _hasChanges = true;
+    });
+  }
+
+
+
+  // إضافة موظف جديد: يعرض الكود التالي (أعلى كود رقمي + 1) في خانة مقفولة.
+  // عرض فقط: السيرفر يخصص الكود النهائي كما هو اليوم.
+  Future<void> _fillNextCode() async {
+    if (widget.employee != null) return;
+    try {
+      final list = await CachePartitions.run(() => _employeeService
+          .getEmployeesList(companyCode: widget.companyCode));
+      var maxCode = 0;
+      for (final e in list) {
+        final n = int.tryParse(e.code) ?? 0;
+        if (n > maxCode) maxCode = n;
+      }
+      if (!mounted || _codeCtrl.text.isNotEmpty) return;
+      _codeCtrl.text = (maxCode + 1).toString();
+      // تعبئة تلقائية مش تعديل من المستخدم
+      if (_hasChanges) setState(() => _hasChanges = false);
+    } catch (_) {
+      // لو فشلت القراءة تفضل الخانة فاضية والسيرفر يولّد الكود (السلوك القديم)
+    }
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _draft.flushNow();
+    _draft.dispose();
     _codeCtrl.dispose();
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
@@ -282,6 +424,14 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
   // يتحقق من البيانات ويحفظها
   Future<void> _save() async {
     return CachePartitions.run(() async {
+      // صفحات الإدارة/الموظفين تنتظر الخادم (قراره): بلا شبكة رسالة فورية
+      // واضحة بدل التعليق أو استثناء خام.
+      if (!connectivityLooksOnline()) {
+        _showSnackBar(
+            'هذه العملية تحتاج اتصالاً بالإنترنت. لم يُحفظ شيء',
+            AppTheme.warningOrangeFor(context));
+        return;
+      }
       if (!_formKey.currentState!.validate()) {
         _showSnackBar(
           "يرجى تصحيح الأخطاء أولاً",
@@ -341,11 +491,14 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
         final result = await _employeeService.saveEmployee(
           companyCode: widget.companyCode,
           model: model,
+          provisionalCode: !_isEditMode && codeTrimmed.isNotEmpty,
         );
 
         if (!mounted) return;
 
         if (result['success'] == true) {
+          // دخل الطابور أو حُفظ على الخادم: المسودة انتهت مهمتها
+          await _draft.clear();
           _showSnackBar(
             _isEditMode ? "تم تحديث الموظف" : "تم إضافة الموظف",
             AppTheme.successStrongFor(context),
@@ -362,7 +515,7 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
         if (!mounted) return;
         setState(() => _isSaving = false);
         _showSnackBar(
-          "خطأ: $e",
+          friendlyConnectivityError(e),
           AppTheme.dangerStrongFor(context),
         );
       }
@@ -551,6 +704,8 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    FormDraftBar(
+                        draft: _draft, onResolved: () => setState(() {})),
                     _buildSection1_Basic(),
                     const SizedBox(height: 16),
                     _buildSection2_Personal(),
@@ -652,10 +807,12 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
     int maxLines = 1,
     String? Function(String?)? validator,
     bool enabled = true,
+    bool readOnly = false,
     String? hint,
   }) {
     return TextFormField(
       controller: controller,
+      readOnly: readOnly,
       keyboardType: keyboardType,
       inputFormatters: formatters,
       maxLength: maxLength,
@@ -868,9 +1025,10 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
               Expanded(
                 child: _buildTextField(
                   controller: _codeCtrl,
-                  label: _isEditMode ? 'الكود' : 'الكود (تلقائي لو فاضي)',
+                  label: 'الكود',
                   icon: Icons.qr_code_rounded,
                   enabled: !_isEditMode,
+                  readOnly: !_isEditMode,
                   hint: _isEditMode ? null : 'اتركه فاضي لتوليده',
                   validator: (v) {
                     // ⭐ في وضع التعديل، الكود إجباري

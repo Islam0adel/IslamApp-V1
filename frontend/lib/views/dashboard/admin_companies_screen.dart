@@ -8,6 +8,8 @@ import '../../core/theme.dart';
 import '../../services/company_service.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/permissions_service.dart';
+import '../../services/form_draft_store.dart';
+import '../../services/offline_write_queue.dart';
 
 // شاشة إدارة الشركات للمدير العام
 class AdminCompaniesScreen extends StatefulWidget {
@@ -84,6 +86,14 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
   // يضيف شركة جديدة
   Future<void> _addCompany() async {
     return CachePartitions.run(() async {
+      // صفحات الإدارة/الموظفين تنتظر الخادم (قراره): بلا شبكة رسالة فورية
+      // واضحة بدل التعليق أو استثناء خام.
+      if (!connectivityLooksOnline()) {
+        _showSnackBar(
+            'هذه العملية تحتاج اتصالاً بالإنترنت. لم يُحفظ شيء',
+            AppTheme.warningOrangeFor(context));
+        return;
+      }
       if (!_formKey.currentState!.validate()) return;
       setState(() => _isLoading = true);
       try {
@@ -93,6 +103,7 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
         );
         _codeController.clear();
         _nameController.clear();
+        await FormDraftStore.clear(page: DraftPages.company);
         if (mounted) {
           _showSnackBar(
               '✅ تم إضافة الشركة بنجاح', AppTheme.successStrongFor(context));
@@ -111,6 +122,14 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
   // يعدّل بيانات الشركة
   Future<void> _updateCompany() async {
     return CachePartitions.run(() async {
+      // صفحات الإدارة/الموظفين تنتظر الخادم (قراره): بلا شبكة رسالة فورية
+      // واضحة بدل التعليق أو استثناء خام.
+      if (!connectivityLooksOnline()) {
+        _showSnackBar(
+            'هذه العملية تحتاج اتصالاً بالإنترنت. لم يُحفظ شيء',
+            AppTheme.warningOrangeFor(context));
+        return;
+      }
       if (!_editFormKey.currentState!.validate()) return;
       setState(() => _isLoading = true);
       try {
@@ -202,9 +221,30 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
   }
 
   // يعرض نافذة إضافة شركة
-  void _showAddCompanyDialog() {
+  Future<void> _showAddCompanyDialog() async {
     _codeController.clear();
     _nameController.clear();
+    // مسودة صامتة لنافذة إضافة شركة
+    final draft = FormDraft(
+      pageId: DraftPages.company,
+      silent: true,
+      snapshot: () {
+        if (_codeController.text.trim().isEmpty &&
+            _nameController.text.trim().isEmpty) {
+          return const {};
+        }
+        return {
+          'code': _codeController.text,
+          'name': _nameController.text,
+        };
+      },
+      restore: (data) async {
+        _codeController.text = data['code']?.toString() ?? '';
+        _nameController.text = data['name']?.toString() ?? '';
+      },
+    );
+    draft.bind([_codeController, _nameController]);
+    await draft.load();
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -237,14 +277,38 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
         ],
       ),
     );
+    draft.flushNow();
+    draft.dispose();
   }
 
   // يعرض نافذة تعديل شركة
-  void _showEditCompanyDialog(String code, String name) {
+  Future<void> _showEditCompanyDialog(String code, String name) async {
     _currentCompanyCode = code;
     _editCodeController.text = code;
     _editNameController.text = name;
 
+    // مسودة صامتة لنافذة تعديل شركة
+    final draft = FormDraft(
+      pageId: DraftPages.company,
+      recordId: code,
+      silent: true,
+      snapshot: () {
+        if (_editCodeController.text.trim().isEmpty &&
+            _editNameController.text.trim().isEmpty) {
+          return const {};
+        }
+        return {
+          'code': _editCodeController.text,
+          'name': _editNameController.text,
+        };
+      },
+      restore: (data) async {
+        _editCodeController.text = data['code']?.toString() ?? '';
+        _editNameController.text = data['name']?.toString() ?? '';
+      },
+    );
+    draft.bind([_editCodeController, _editNameController]);
+    await draft.load();
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -288,6 +352,8 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
         ],
       ),
     );
+    draft.flushNow();
+    draft.dispose();
   }
 
   // يعرض رسالة سريعة بالنص واللون المحددين
@@ -331,9 +397,15 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
     }
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
-        title: const Text('إدارة الشركات'),
+        title: Text('إدارة الشركات',
+            style: TextStyle(
+                color: AppTheme.textMainFor(context), fontFamily: 'Cairo')),
         centerTitle: true,
+        backgroundColor: AppTheme.appBarBg,
+        elevation: 0,
+        iconTheme: IconThemeData(color: AppTheme.textMainFor(context)),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -353,7 +425,10 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
               ),
             ),
           ),
-          ValueListenableBuilder<Box>(
+          SafeArea(
+            child: Padding(
+            padding: const EdgeInsets.only(top: kToolbarHeight),
+            child: ValueListenableBuilder<Box>(
             valueListenable: _service.companiesListenable,
             builder: (context, box, _) {
               final companies = _service.getCompaniesFromHive();
@@ -467,6 +542,7 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
               );
             },
           ),
+          )),
         ],
       ),
     );

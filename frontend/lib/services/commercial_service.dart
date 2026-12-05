@@ -1,5 +1,6 @@
 // frontend/lib/services/commercial_service.dart
 import 'cache_partitions.dart';
+import 'offline_write_queue.dart';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:async';
@@ -200,6 +201,12 @@ class CommercialService {
                     : e['branch_code']?.toString() == branchCode)))
         .toList();
   }
+
+  /// رقم الإذن المعروض أعلى صفحة الإدخال: آخر رقم محلي + 1 (عرض فقط).
+  /// السيرفر هو اللي يخصص الرقم الفعلي زي ما هو. للتحويلات المخزنية الترقيم
+  /// على مستوى الشركة كلها (نفس فهرس السيرفر)، فبنمرر فرع null.
+  int nextSerialPreview(String kind, String companyCode, String? branchCode) =>
+      _nextLocalSerial(kind, companyCode, branchCode ?? '');
 
   // يحسب الرقم التسلسلي المحلي التالي
   int _nextLocalSerial(String kind, String companyCode, String branchCode) {
@@ -404,6 +411,7 @@ class CommercialService {
   // يحفظ سجلًا ويضعه في طابور المزامنة
   Future<Map<String, dynamic>> save(
       String kind, Map<String, dynamic> data) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       late Map<String, dynamic> result;
       await _queueMutation(() async {
@@ -465,6 +473,7 @@ class CommercialService {
 
   // يحذف سجلًا محليًا ويرسل الحذف للخادم
   Future<void> delete(String kind, String companyCode, String id) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       await _queueMutation(() async {
         final box = CachePartitions.box(_boxes[kind]!);
@@ -564,7 +573,8 @@ class CommercialService {
   }
 
   // يحدّث أحداث المخزون للشركة
-  Future<void> refreshStockEvents(String companyCode) async {
+  Future<void> refreshStockEvents(String companyCode,
+      {Duration maxWait = const Duration(seconds: 8)}) async {
     return CachePartitions.run(() async {
       final box = CachePartitions.box('commercial_stock_events_box');
       final syncedAt = DateTime.tryParse(
@@ -574,7 +584,7 @@ class CommercialService {
       try {
         final response = await AuthHttp.get(
                 Uri.parse('$_baseUrl/commercial/stock-events/$companyCode'))
-            .timeout(const Duration(seconds: 8));
+            .timeout(maxWait);
         if (response.statusCode != 200) throw Exception(response.body);
         final raw = jsonDecode(response.body);
         final events = raw is List

@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/commercial/sales_treasury_balances_page.dart
+import '../../widgets/glass_card.dart';
 import '../../../services/cache_partitions.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -78,7 +79,10 @@ class _SalesTreasuryBalancesPageState extends State<SalesTreasuryBalancesPage> {
   // يبني واجهة الصفحة
   @override
   Widget build(BuildContext context) => CommercialPageFrame(
-      title: 'أرصدة خزائن المبيعات',
+        companyCode: widget.companyCode,
+        lastSyncKey: 'last_sync_sales_${widget.companyCode}',
+        refreshSection: 'sales',
+        title: 'أرصدة خزائن المبيعات',
       child: _busy
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
@@ -86,7 +90,9 @@ class _SalesTreasuryBalancesPageState extends State<SalesTreasuryBalancesPage> {
               child: ListView(
                   padding: const EdgeInsets.all(14),
                   children: _balances.entries
-                      .map<Widget>((e) => Card(
+                      .map<Widget>((e) => GlassCard(
+                          margin: const EdgeInsets.all(4),
+                          padding: EdgeInsets.zero,
                           child: ListTile(
                               leading: const Icon(Icons.account_balance_wallet),
                               title: Text(e.key),
