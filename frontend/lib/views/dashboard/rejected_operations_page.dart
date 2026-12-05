@@ -1,16 +1,24 @@
 // frontend/lib/views/dashboard/rejected_operations_page.dart
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/theme.dart';
+import '../widgets/glass_card.dart';
 
 import '../../models/inventory_model.dart';
 import '../../models/supplier_settlement_model.dart';
 import '../../models/supplier_transaction_model.dart';
+import '../../models/employee_model.dart';
+import '../../pages/hr/employees/employee_form_page.dart';
 import '../../services/coding_service.dart';
+import '../../services/employee_service.dart';
 import '../../services/hr_service.dart';
+import '../../services/daily_service.dart';
+import 'daily_page.dart';
+import 'sync_page.dart';
 import '../../services/inventory_service.dart';
 import '../../services/offline_write_queue.dart';
 import '../../services/supplier_service.dart';
@@ -97,6 +105,23 @@ class RejectedOperation {
         add('الموظف', ['employee_code']);
         add('النوع', ['type']);
         break;
+      case 'journal':
+        add('الإذن', ['serial', '_local_serial']);
+        add('الخزينة', ['treasury']);
+        add('المبلغ', ['amount']);
+        add('البيان', ['statement']);
+        break;
+      case 'adjustments':
+        add('الموظف', ['employee_code']);
+        add('النوع', ['type']);
+        add('المبلغ', ['amount']);
+        add('السبب', ['reason']);
+        break;
+      case 'employees':
+        add('الكود', ['code']);
+        add('الاسم', ['name']);
+        add('الوظيفة', ['job_title']);
+        break;
       case 'treasury':
         add('التحويل', ['serial']);
         add('من', ['from_treasury']);
@@ -117,7 +142,11 @@ class RejectedOperation {
 class RejectedOperationsPage extends StatefulWidget {
   final String companyCode;
 
-  const RejectedOperationsPage({super.key, required this.companyCode});
+  // true = داخل تبويب صفحة المزامنة (بدون شريط علوي)
+  final bool embedded;
+
+  const RejectedOperationsPage(
+      {super.key, required this.companyCode, this.embedded = false});
 
   // مجموع العمليات المرفوضة (للمؤشر في الصفحة الرئيسية)
   static int totalRejected(String companyCode) {
@@ -129,9 +158,13 @@ class RejectedOperationsPage extends StatefulWidget {
     final out = <RejectedOperation>[];
     void add(String section, String label,
         List<Map<String, dynamic>> ops) {
+      final me = FirebaseAuth.instance.currentUser?.uid ?? '';
       for (final op in ops) {
         final key = op['_key']?.toString() ?? '';
         if (key.isEmpty) continue;
+        // كل مستخدم يرى عملياته فقط
+        final owner = op['user_uid']?.toString() ?? '';
+        if (owner.isNotEmpty && me.isNotEmpty && owner != me) continue;
         out.add(RejectedOperation(
             section: section, sectionLabel: label, key: key, op: op));
       }
@@ -156,6 +189,16 @@ class RejectedOperationsPage extends StatefulWidget {
     try {
       add('employee_settings', 'إعدادات موظفين',
           HRService().rejectedEmployeeSettings(companyCode));
+    } catch (_) {}
+    try {
+      add('journal', 'اليومية', DailyService().rejectedJournal(companyCode));
+    } catch (_) {}
+    try {
+      add('adjustments', 'خصومات وتسويات موظفين',
+          HRService().rejectedAdjustments(companyCode));
+    } catch (_) {}
+    try {
+      add('employees', 'موظفون', EmployeeService().rejectedEmployees(companyCode));
     } catch (_) {}
     try {
       add('treasury', 'تحويلات خزنة',
@@ -245,6 +288,18 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
           unawaited(
               HRService().syncPendingEmployeeSettings(widget.companyCode));
           break;
+        case 'journal':
+          await DailyService().retryRejectedJournal(item.key);
+          unawaited(DailyService().syncPendingJournal(widget.companyCode));
+          break;
+        case 'adjustments':
+          await HRService().retryRejectedAdjustment(item.key);
+          unawaited(HRService().syncPendingAdjustments(widget.companyCode));
+          break;
+        case 'employees':
+          await EmployeeService().retryRejectedEmployee(item.key);
+          unawaited(EmployeeService().syncPendingEmployees(widget.companyCode));
+          break;
         case 'treasury':
           await TreasuryTransferService().retryRejectedTransfer(item.key);
           unawaited(TreasuryTransferService()
@@ -308,6 +363,18 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
         case 'employee_settings':
           await HRService()
               .discardRejectedEmployeeSettings(widget.companyCode, item.key);
+          break;
+        case 'journal':
+          await DailyService()
+              .discardRejectedJournal(widget.companyCode, item.key);
+          break;
+        case 'adjustments':
+          await HRService()
+              .discardRejectedAdjustment(widget.companyCode, item.key);
+          break;
+        case 'employees':
+          await EmployeeService()
+              .discardRejectedEmployee(widget.companyCode, item.key);
           break;
         case 'treasury':
           await TreasuryTransferService().discardRejectedTransfer(item.key);
@@ -375,6 +442,28 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
           editItem: SupplierSettlementModel.fromMap(data),
         );
         break;
+      case 'employees':
+        if (item.op['action'] == 'delete') {
+          page = null;
+        } else {
+          page = EmployeeFormPage(
+            companyCode: widget.companyCode,
+            employee: EmployeeModel.fromMap(data),
+          );
+        }
+        break;
+      case 'journal':
+        if (item.op['action'] == 'delete') {
+          page = null;
+        } else {
+          page = DailyPage(
+            companyCode: widget.companyCode,
+            selectedBranchCode: data['branch_code']?.toString(),
+            userName: userName,
+            editItem: {...data, 'serial': data['_local_serial']},
+          );
+        }
+        break;
       case 'treasury':
         page = TreasuryTransferPage(
           companyCode: widget.companyCode,
@@ -406,8 +495,10 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        extendBodyBehindAppBar: true,
-        appBar: AppBar(
+        extendBodyBehindAppBar: !widget.embedded,
+        appBar: widget.embedded
+            ? null
+            : AppBar(
             backgroundColor: AppTheme.appBarBg,
             elevation: 0,
             iconTheme: IconThemeData(color: AppTheme.textMainFor(context)),
@@ -415,8 +506,11 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
                 style: TextStyle(
                     color: AppTheme.textMainFor(context),
                     fontFamily: 'Cairo'))),
+        backgroundColor: widget.embedded ? Colors.transparent : null,
         body: Container(
-          decoration: BoxDecoration(
+          decoration: widget.embedded
+              ? null
+              : BoxDecoration(
             gradient: LinearGradient(
               colors: AppTheme.dashGradientIndigo(context),
               begin: Alignment.topLeft,
@@ -425,7 +519,7 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
           ),
           child: SafeArea(
               child: Padding(
-                  padding: const EdgeInsets.only(top: kToolbarHeight),
+                  padding: EdgeInsets.only(top: widget.embedded ? 0 : kToolbarHeight),
                   child: Column(children: [
           const Padding(
             padding: EdgeInsets.all(12),
@@ -441,7 +535,8 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
                     itemCount: _items.length,
                     itemBuilder: (context, index) {
                       final item = _items[index];
-                      return Card(
+                      return GlassCard(
+                        margin: const EdgeInsets.only(bottom: 10),
                         child: Padding(
                           padding: const EdgeInsets.all(12),
                           child: Column(
@@ -550,8 +645,8 @@ class _RejectedOperationsBannerState extends State<RejectedOperationsBanner> {
     await Navigator.push(
         context,
         MaterialPageRoute(
-            builder: (_) =>
-                RejectedOperationsPage(companyCode: widget.companyCode)));
+            builder: (_) => SyncPage(
+                companyCode: widget.companyCode, initialTab: 1)));
     _load();
   }
 

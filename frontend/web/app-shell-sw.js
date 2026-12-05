@@ -10,7 +10,7 @@
 // تلك تمر للشبكة مباشرة دون أي تخزين.
 
 // اسم وإصدار الكاش (يُرفع يدويًا فقط عند تغيير منطق هذا العامل نفسه)
-const AS_CACHE = "islam-app-shell-v3";
+const AS_CACHE = "islam-app-shell-v4";
 
 // ملفات الإقلاع الحرجة: تُخزّن عند التثبيت حتى يفتح التطبيق أوفلاين من أول مرة
 // (الخطوط وملف الأصول جزء منها: بدونهما يقف التطبيق على شاشة التحميل أوفلاين
@@ -31,6 +31,14 @@ const AS_CORE = [
   "assets/FontManifest.json",
   "assets/AssetManifest.bin.json",
   "assets/fonts/MaterialIcons-Regular.otf",
+  // سكربت صفحة المزامنة المرحلية: بدونه التطبيق مايفتحش أوفلاين بكاش بارد
+  "staged-sync-page.js",
+  // ⭐ Firebase JS SDK محليًا (كان من CDN) — لازم يتخزن عشان الفتح أوفلاين
+  "firebasejs/11.9.1/firebase-app.js",
+  "firebasejs/11.9.1/firebase-auth.js",
+  "firebasejs/11.9.1/firebase-firestore.js",
+  "firebasejs/11.9.1/firebase-database.js",
+  "firebasejs/11.9.1/firebase-messaging.js",
 ];
 
 // ملف يحتوي مسارات كل الأصول: يُقرأ عند التثبيت لتخزين الخطوط والصور
@@ -148,9 +156,11 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin && !isFirebaseCdn) return;
 
   // لا تخزين لملفي عاملي الخدمة الآخرين (إشعارات FCM) حتى لا يعلق بإصدار قديم
+  // عامل الخدمة نفسه مايتخزنش أبدًا (وإلا يعلق بإصدار قديم).
+  // staged-sync-page.js سكربت صفحة عادي: يُخزَّن زي باقي ملفات التطبيق،
+  // وبدونه التطبيق مايفتحش أوفلاين.
   if (url.pathname.endsWith("firebase-messaging-sw.js") ||
-      url.pathname.endsWith("staged-sync-sw.js") ||
-      url.pathname.endsWith("staged-sync-page.js")) {
+      url.pathname.endsWith("staged-sync-sw.js")) {
     return;
   }
 

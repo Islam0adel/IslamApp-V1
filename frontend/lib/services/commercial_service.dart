@@ -573,7 +573,8 @@ class CommercialService {
   }
 
   // يحدّث أحداث المخزون للشركة
-  Future<void> refreshStockEvents(String companyCode) async {
+  Future<void> refreshStockEvents(String companyCode,
+      {Duration maxWait = const Duration(seconds: 8)}) async {
     return CachePartitions.run(() async {
       final box = CachePartitions.box('commercial_stock_events_box');
       final syncedAt = DateTime.tryParse(
@@ -583,7 +584,7 @@ class CommercialService {
       try {
         final response = await AuthHttp.get(
                 Uri.parse('$_baseUrl/commercial/stock-events/$companyCode'))
-            .timeout(const Duration(seconds: 8));
+            .timeout(maxWait);
         if (response.statusCode != 200) throw Exception(response.body);
         final raw = jsonDecode(response.body);
         final events = raw is List

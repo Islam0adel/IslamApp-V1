@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/cache_partitions.dart';
 import '../../services/offline_write_queue.dart';
+import '../dashboard/sync_page.dart';
 
 class SyncStatusChip extends StatefulWidget {
   final String companyCode;
@@ -27,6 +28,9 @@ class _SyncStatusChipState extends State<SyncStatusChip> {
     'treasury_pending_box',
     'coding_pending_box',
     'vacations_pending_box',
+    'employees_pending_box',
+    'adjustments_pending_box',
+    'journal_pending_box',
     'employee_settings_pending_box',
     'hr_pending_box',
   ];
@@ -102,15 +106,12 @@ class _SyncStatusChipState extends State<SyncStatusChip> {
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
           onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  _busy
-                      ? 'جارٍ رفع $_pending عملية محفوظة على الجهاز…'
-                      : 'محفوظة على الجهاز — سيتم رفعها تلقائيًا عند توفر الاتصال.',
-                ),
-                duration: const Duration(seconds: 3),
-              ),
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => SyncPage(
+                      companyCode: widget.companyCode,
+                      initialTab: _pending == 0 && _rejected > 0 ? 1 : 0)),
             );
           },
           child: Container(

@@ -91,6 +91,7 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
   // يعيد الفرع المقصود
   String get _intentBranch => widget.selectedBranchCode ?? 'all';
 
+  String Function()? importProgress;
   Map<String, double> _treasuryBalances = {};
 
   int _currentSerial = 1;
@@ -1374,6 +1375,11 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
               });
             }
           }
+          final importWatch = Stopwatch()..start();
+          var importedOk = 0;
+          final importTotal = importRows.length;
+          importProgress = () =>
+              'اترفع $importedOk من $importTotal، والباقي تقدر تكمل باستخدام نفس الملف';
           await JournalImportBatch(
                   ownerUid: _formOwnerUid!,
                   companyCode: widget.companyCode,
@@ -1385,8 +1391,16 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
                 _sameFormOwner &&
                 PermissionsService().canImportExcel &&
                 PermissionsService().canAccessBranch(_intentBranch),
-            submit: (intent, store) =>
-                _dailyService.saveCapturedTransaction(intent, store: store),
+            submit: (intent, store) async {
+              // مهلة إجمالية للدفعة: بعدها نتوقف ونقول كم اترفع
+              if (importWatch.elapsed > const Duration(seconds: 60)) {
+                throw 'انتهت مهلة الدفعة (60 ثانية)';
+              }
+              final r = await _dailyService.saveCapturedTransaction(intent,
+                  store: store);
+              importedOk++;
+              return r;
+            },
           );
           if (!mounted || !_sameFormOwner) return;
           _showSnackBar("تم تأكيد استيراد كل الصفوف في الخادم",
@@ -1396,7 +1410,7 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
         } catch (e) {
           if (mounted && _sameFormOwner)
             _showSnackBar(
-                "لم يكتمل الاستيراد: $e. أعد اختيار نفس الملف لاستكمال المحاولة المحفوظة.",
+                "لم يكتمل الاستيراد: $e. ${importProgress?.call() ?? ''}. أعد اختيار نفس الملف لاستكمال المحاولة المحفوظة.",
                 AppTheme.dangerStrongFor(context));
         } finally {
           if (mounted) setState(() => _isLoading = false);

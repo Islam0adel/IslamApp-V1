@@ -83,6 +83,9 @@ _PUBLIC_PATHS = {
     "/auth/complete-registration",
     "/auth/cancel-registration",
     "/auth/request-registration",
+    # مفاتيح الدخول: خيارات الدخول والتحقق منه يحدثان قبل وجود جلسة
+    "/auth/passkeys/login/options",
+    "/auth/passkeys/login/verify",
 }
 
 _COMPANY_PATH_PREFIXES = (
@@ -243,7 +246,8 @@ async def _authenticate_http_request(request: Request, call_next):
             authorization.split(" ", 1)[1].strip(), clock_skew_seconds=60
         )
         uid = str(decoded.get("uid", ""))
-        email = str(decoded.get("email", "")).strip().lower()
+        # جلسة مفتاح الدخول تحمل بريد الحساب في app_email (التوكن المخصص لا يحمل email)
+        email = str(decoded.get("email") or decoded.get("app_email") or "").strip().lower()
         if not uid or not email:
             raise ValueError("Firebase token does not include uid/email")
         # A concurrent explicit revocation must not be overwritten by a read

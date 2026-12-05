@@ -384,10 +384,29 @@
       var KEY = "islam_build_id";
       var TIMEOUT_MS = 3000;
       function startApp() {
+        // ⭐ تحميل Firebase SDK محليًا قبل تشغيل Flutter.
+        // كان بيتحمّل من CDN وقت التشغيل، فالتطبيق ماكانش يفتح أوفلاين بكاش بارد.
+        loadLocalFirebase().then(injectBootstrap);
+      }
+      function injectBootstrap() {
         var s = document.createElement("script");
         s.src = "flutter_bootstrap.js";
         s.async = true;
         document.body.appendChild(s);
+      }
+      function loadLocalFirebase() {
+        var version = "11.9.1";
+        var names = ["app", "auth", "firestore", "database", "messaging"];
+        var vars = ["firebase_core", "firebase_auth", "firebase_firestore",
+                    "firebase_database", "firebase_messaging"];
+        return Promise.all(names.map(function (n) {
+          return import("./firebasejs/" + version + "/firebase-" + n + ".js");
+        })).then(function (mods) {
+          mods.forEach(function (m, i) { window[vars[i]] = m; });
+        }).catch(function (e) {
+          // لو الملفات المحلية مش متاحة، FlutterFire هيرجع يحمّل من الـCDN
+          console.warn("local firebase sdk unavailable, falling back to CDN", e);
+        });
       }
       // بصمة البناء: build_id من version.json لو موجود، وإلا مُعرّفات الخادم لـ main.dart.js
       function readBuildId() {

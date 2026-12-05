@@ -1599,7 +1599,8 @@ class _SalesPageState extends State<SalesPage> {
             companyCode: widget.companyCode,
             branchCode: _branch!,
             storeCode: _store!,
-            toDate: DateTime.now());
+            toDate: DateTime.now(),
+            refreshWait: const Duration(seconds: 2));
         final available = {
           for (final row in stock) '${row['code']}': n(row['quantity'])
         };

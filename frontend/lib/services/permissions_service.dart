@@ -675,6 +675,7 @@ class PermissionsService extends ChangeNotifier {
       'remember_me',
       'saved_email',
       'saved_password',
+      'passkey_available',
       'user_name',
       'company_name',
       'company_code',

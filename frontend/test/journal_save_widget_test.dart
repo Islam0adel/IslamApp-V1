@@ -11,6 +11,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth_platform_interface/firebase_auth_platform_interface.dart';
 import 'package:firebase_core_platform_interface/firebase_core_platform_interface.dart';
+import 'package:islam_app/services/daily_service.dart';
 import 'package:islam_app/services/journal_save_intent.dart';
 import 'package:islam_app/services/journal_import_batch.dart';
 import 'package:islam_app/services/permissions_service.dart';
@@ -73,6 +74,7 @@ void main() {
       'daily_transactions_box',
       'supplier_settlement_box',
       JournalIntentStore.boxName,
+      'journal_pending_box',
       JournalImportBatch.boxName
     ]) {
       await Hive.openBox(box);
@@ -86,7 +88,8 @@ void main() {
             'المعاينة': true,
             'التعديل': true,
             'شاشات الارصدة': true
-          }
+          },
+          'صلاحيات عامة': {'العمل أوفلاين': true}
         },
         role: 'employee',
         branches: ['B1']);
@@ -157,12 +160,13 @@ void main() {
       await open(tester,editItem:{'serial':1,'amount':10,'statement':'old','date':'2026-11-22','treasury':'A','category':'Income','updated_at':'2026-11-22T09:00:00'});
       await tester.ensureVisible(find.text('تعديل الإذن'));
       await tester.tap(find.text('تعديل الإذن'));await drain(tester);
+      // السلوك الجديد: الحفظ محلي فوري، والتعارض يرجع من الخادم لشاشة المرفوضة
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));
+      await drain(tester);
       expect(server.posts.single['base_updated_at'],'2026-11-22T09:00:00');
-      expect(find.textContaining('تغيّر السجل'),findsOneWidget);
-      await tester.pump(const Duration(milliseconds:300));
-      await expectLater(find.byType(Scaffold),matchesGoldenFile('goldens/journal_edit_conflict.png'));
       expect(server.posts.length,1);
-      expect(tester.widgetList<TextField>(find.byType(TextField)).first.controller!.text,'10');
+      final rejected = DailyService().rejectedJournal('C1');
+      expect(rejected.length,1, reason: 'التعارض لازم يظهر في المرفوضة، مش يضيع');
       await finish(tester);
     },()=>MockClient((request) async {
       if (request.method=='POST') {server.posts.add(Map<String,dynamic>.from(jsonDecode(request.body)));return j.respond('{}',409);}

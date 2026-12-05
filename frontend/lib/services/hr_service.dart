@@ -42,6 +42,9 @@ class HRService {
   // صندوق معلقات الإجازات (طابور الكتابة)
   static const vacationsPendingBox = 'vacations_pending_box';
   late final VacationQueueAdapter _vacationsAdapter = VacationQueueAdapter(this);
+  static const adjustmentsPendingBox = 'adjustments_pending_box';
+  late final AdjustmentQueueAdapter _adjustmentsAdapter =
+      AdjustmentQueueAdapter(this);
   static const employeeSettingsPendingBox = 'employee_settings_pending_box';
   late final EmployeeSettingsQueueAdapter _settingsAdapter =
       EmployeeSettingsQueueAdapter(this);
@@ -2127,79 +2130,48 @@ class HRService {
   }
 
   // يحفظ تسوية (خصم أو مكافأة أو سلفة)
-  /// حفظ تسوية (خصم/مكافأة/سلفة)
+  /// حفظ تسوية (خصم/مكافأة/سلفة): محلي فوري + رفع خلفية (نمط الحضور).
+  /// الصف الجديد يأخذ رقمًا محليًا سالبًا لحين رد الخادم.
   Future<Map<String, dynamic>> saveAdjustment({
     required HRAdjustmentModel model,
   }) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
-      final cacheScope = await ReadAuthorizationSnapshot.capture();
       try {
-        cacheScope.check();
-        // عملية منتظِرة للخادم (قرار المستخدم): فحص مسبق — بلا شبكة
-        // تفشل فورًا برسالة واضحة بدل تعليق المؤشر بلا نهاية
-        if (!connectivityLooksOnline()) {
-          return {
-            'success': false,
-            'error':
-                'هذه العملية تحتاج اتصالاً بالإنترنت. لم يُحفظ شيء — أعد المحاولة عند عودة الاتصال.',
-          };
-        }
-        final response = await AuthHttp.post(
-          Uri.parse("$baseUrl/hr/adjustments/save"),
-          headers: {"Content-Type": "application/json"},
-          body: jsonEncode(model.toMap()),
-        ).timeout(const Duration(seconds: 15));
-
-        if (!_ok(response.statusCode)) {
-          return {
-            'success': false,
-            'error': 'HTTP ${response.statusCode}: ${response.body}',
-          };
-        }
-
-        final Map<String, dynamic> result = jsonDecode(response.body);
-        if (!cacheScope.isCurrent)
-          return {
-            'success': true,
-            'id': result['id'],
-            'action': result['action'],
-            'scope_changed': true
-          };
         final localKey = _adjustmentsKey(model.companyCode);
+        final int rowId = model.id ?? -DateTime.now().microsecondsSinceEpoch;
+        final row = <String, dynamic>{
+          ...model.toMap(),
+          'id': rowId,
+          'is_deleted': false,
+          'sync_status': 'pending',
+          if (rowId < 0) 'local_id': true,
+        };
 
-        List<Map<String, dynamic>> currentList = [];
+        List<Map<String, dynamic>> current = [];
         if (_codingBox.containsKey(localKey)) {
           final raw = _codingBox.get(localKey);
           if (raw is List) {
-            currentList = raw
+            current = raw
                 .whereType<Map>()
                 .map((e) => Map<String, dynamic>.from(e))
                 .where((e) => e['is_deleted'] != true)
                 .toList();
           }
         }
+        current.removeWhere((e) => e['id']?.toString() == rowId.toString());
+        current.add(row);
+        await _codingBox.put(localKey, current);
 
-        final newItem = model.toMap();
-        newItem['is_deleted'] = false;
-        if (result['id'] != null) {
-          newItem['id'] = result['id'];
-        }
-
-        if (result['id'] != null) {
-          currentList.removeWhere(
-            (e) => e['id']?.toString() == result['id'].toString(),
-          );
-        }
-
-        currentList.add(newItem);
-
-        await _codingBox.put(localKey, currentList);
-
-        return {
-          'success': true,
-          'id': result['id'],
-          'action': result['action'],
-        };
+        await OfflineWriteQueue.instance.enqueueSave(
+          _adjustmentsAdapter,
+          key: 'a$rowId',
+          companyCode: model.companyCode,
+          data: row,
+        );
+        unawaited(OfflineWriteQueue.instance
+            .syncPending(_adjustmentsAdapter, model.companyCode));
+        return {'success': true, 'id': rowId, 'action': 'pending'};
       } catch (e) {
         return {
           'success': false,
@@ -2210,24 +2182,15 @@ class HRService {
   }
 
   // يحذف تسوية
-  /// حذف تسوية
+  /// حذف تسوية (متفائل: تختفي فورًا + الحذف يكسب). صف لم يصل الخادم بعد
+  /// (رقم سالب) يُسقط من الطابور فقط.
   Future<bool> deleteAdjustment({
     required String companyCode,
     required int adjustmentId,
   }) async {
+    await requireOfflineWritePermission();
     return CachePartitions.run(() async {
       try {
-        final response = await AuthHttp.delete(
-          Uri.parse(
-            "$baseUrl/hr/adjustments/delete/$companyCode/$adjustmentId",
-          ),
-        );
-
-        if (!_ok(response.statusCode)) {
-          print("❌ [adjustment delete] HTTP ${response.statusCode}");
-          return false;
-        }
-
         final localKey = _adjustmentsKey(companyCode);
         if (_codingBox.containsKey(localKey)) {
           final raw = _codingBox.get(localKey);
@@ -2241,7 +2204,6 @@ class HRService {
                       e['is_deleted'] != true,
                 )
                 .toList();
-
             if (safeList.isEmpty) {
               await _codingBox.delete(localKey);
             } else {
@@ -2249,11 +2211,134 @@ class HRService {
             }
           }
         }
-
+        final key = 'a$adjustmentId';
+        if (adjustmentId < 0) {
+          if (CachePartitions.isBoxOpen(adjustmentsPendingBox)) {
+            await CachePartitions.box(adjustmentsPendingBox).delete(key);
+          }
+          return true;
+        }
+        await OfflineWriteQueue.instance.enqueueDelete(
+          _adjustmentsAdapter,
+          key: key,
+          companyCode: companyCode,
+          data: {'id': adjustmentId},
+        );
+        unawaited(OfflineWriteQueue.instance
+            .syncPending(_adjustmentsAdapter, companyCode));
         return true;
       } catch (e) {
         print("❌ [adjustment delete] $e");
         return false;
+      }
+    });
+  }
+
+  // ============================================================
+  // طابور التسويات: إجابة الخادم، إعادة دمج المعلّقات، واجهة الطابور
+  // ============================================================
+
+  // يثبّت الرقم الرسمي على الصف المحلي بعد قبول الخادم
+  Future<void> _applyAdjustmentAck(
+      String company, int localId, Map result) async {
+    return CachePartitions.run(() async {
+      final localKey = _adjustmentsKey(company);
+      final raw = _codingBox.get(localKey);
+      if (raw is! List) return;
+      final serverId = (result['id'] as num?)?.toInt();
+      final updated = <Map<String, dynamic>>[];
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        if (map['id']?.toString() == localId.toString()) {
+          if (serverId != null) map['id'] = serverId;
+          map['sync_status'] = 'synced';
+          map.remove('local_id');
+        }
+        if (map['is_deleted'] == true) continue;
+        updated.add(map);
+      }
+      if (updated.isEmpty) {
+        await _codingBox.delete(localKey);
+      } else {
+        await _codingBox.put(localKey, updated);
+      }
+    });
+  }
+
+  // يعيد دمج الصفوف المعلقة بعد مزامنة كاملة (استبدال للقائمة)
+  Future<void> _restorePendingAdjustments(String company) async {
+    return CachePartitions.run(() async {
+      if (!CachePartitions.isBoxOpen(adjustmentsPendingBox)) return;
+      final box = CachePartitions.box(adjustmentsPendingBox);
+      final localKey = _adjustmentsKey(company);
+      final raw = _codingBox.get(localKey);
+      final rows = raw is List
+          ? raw
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .where((e) => e['is_deleted'] != true)
+              .toList()
+          : <Map<String, dynamic>>[];
+      var changed = false;
+      for (final key in box.keys.toList()) {
+        final op = box.get(key);
+        if (op is! Map ||
+            op['action'] != 'save' ||
+            op['discarded'] == true ||
+            op['company_code']?.toString() != company) continue;
+        final data = op['data'];
+        if (data is! Map) continue;
+        final map = Map<String, dynamic>.from(data);
+        final id = map['id']?.toString() ?? '';
+        if (id.isEmpty) continue;
+        if (rows.any((e) => e['id']?.toString() == id)) continue;
+        map['sync_status'] =
+            op['blocked_conflict'] == true ? 'rejected' : 'pending';
+        rows.add(map);
+        changed = true;
+      }
+      if (changed) await _codingBox.put(localKey, rows);
+    });
+  }
+
+  Future<void> syncPendingAdjustments(String companyCode) =>
+      OfflineWriteQueue.instance.syncPending(_adjustmentsAdapter, companyCode);
+
+  int pendingAdjustmentsCount(String companyCode) => OfflineWriteQueue.instance
+      .pendingCount(_adjustmentsAdapter, companyCode);
+
+  List<Map<String, dynamic>> rejectedAdjustments(String companyCode) =>
+      OfflineWriteQueue.instance.rejectedOps(_adjustmentsAdapter, companyCode);
+
+  Future<void> retryRejectedAdjustment(String key) =>
+      OfflineWriteQueue.instance.retryRejected(_adjustmentsAdapter, key);
+
+  Future<void> discardRejectedAdjustment(String companyCode, String key) async {
+    final box = CachePartitions.isBoxOpen(adjustmentsPendingBox)
+        ? CachePartitions.box(adjustmentsPendingBox)
+        : null;
+    final raw = box?.get(key);
+    final data = raw is Map && raw['data'] is Map
+        ? Map<String, dynamic>.from(raw['data'] as Map)
+        : <String, dynamic>{};
+    final wasSave = raw is Map && raw['action'] == 'save';
+    await OfflineWriteQueue.instance.discard(_adjustmentsAdapter, key);
+    final id = data['id']?.toString() ?? '';
+    if (id.isEmpty || !wasSave) return;
+    await CachePartitions.run(() async {
+      final localKey = _adjustmentsKey(companyCode);
+      final current = _codingBox.get(localKey);
+      if (current is! List) return;
+      final kept = current
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) => e['id']?.toString() != id && e['is_deleted'] != true)
+          .toList();
+      if (kept.isEmpty) {
+        await _codingBox.delete(localKey);
+      } else {
+        await _codingBox.put(localKey, kept);
       }
     });
   }
@@ -2328,6 +2413,7 @@ class HRService {
           await _markCovered('adjustments', companyCode, '*', entry.key);
           readScope.check();
         }
+        await _restorePendingAdjustments(companyCode);
         if (failed)
           throw StateError('لم يكتمل تحميل شهور التسويات. ستتم إعادة المحاولة');
       } catch (e) {
@@ -3105,6 +3191,66 @@ class VacationQueueAdapter extends QueueSectionAdapter {
           return const QueueUploadResult.retry('لم تصل نتيجة حفظ صالحة');
         }
         await _svc._applyVacationAck(company, id, decoded);
+        return const QueueUploadResult.ok();
+      }
+      if (r.statusCode >= 500) {
+        return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})');
+      }
+      return QueueUploadResult.rejected(_serverDetailHr(r.body));
+    } catch (e) {
+      return QueueUploadResult.retry(friendlyConnectivityError(e));
+    }
+  }
+}
+
+/// موائم قسم التسويات (الخصم المباشر وغيره) لطابور الكتابة
+class AdjustmentQueueAdapter extends QueueSectionAdapter {
+  final HRService _svc;
+  AdjustmentQueueAdapter(this._svc);
+
+  @override
+  String get section => 'adjustments';
+
+  @override
+  Future<QueueUploadResult> upload(Map<String, dynamic> op) async {
+    final rawData = op['data'];
+    if (rawData is! Map) {
+      return const QueueUploadResult.rejected('عملية بلا بيانات');
+    }
+    final data = Map<String, dynamic>.from(rawData);
+    final company = op['company_code']?.toString() ?? '';
+    final int id = (data['id'] as num?)?.toInt() ?? 0;
+    if (company.isEmpty || id == 0) {
+      return const QueueUploadResult.rejected('عملية تسوية غير صالحة');
+    }
+    try {
+      if (op['action'] == 'delete') {
+        final r = await AuthHttp.delete(Uri.parse(
+                '${ApiConstants.baseUrl}/hr/adjustments/delete/$company/$id'))
+            .timeout(const Duration(seconds: 15));
+        if (r.statusCode == 200 || r.statusCode == 404) {
+          return const QueueUploadResult.ok();
+        }
+        if (r.statusCode >= 500) {
+          return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})');
+        }
+        return QueueUploadResult.rejected(_serverDetailHr(r.body));
+      }
+      final payload = Map<String, dynamic>.from(data)
+        ..remove('sync_status')
+        ..remove('local_id');
+      if (id < 0) payload.remove('id');
+      final r = await AuthHttp.post(
+        Uri.parse('${ApiConstants.baseUrl}/hr/adjustments/save'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      ).timeout(const Duration(seconds: 15));
+      if (r.statusCode == 200) {
+        final decoded = jsonDecode(r.body);
+        if (decoded is! Map) {
+          return const QueueUploadResult.retry('لم تصل نتيجة حفظ صالحة');
+        }
+        await _svc._applyAdjustmentAck(company, id, decoded);
         return const QueueUploadResult.ok();
       }
       if (r.statusCode >= 500) {

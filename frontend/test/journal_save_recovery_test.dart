@@ -134,18 +134,27 @@ void main() {
       ownerUid: 'uid-A', companyCode: 'C1', branchCode: 'B1', serial: 0);
   Future<Map<String, dynamic>> save(JournalSaveIntent value,
           {JournalIntentStore? into}) =>
-      service.saveTransaction(
-          companyCode: 'C1',
-          serial: 0,
-          treasury: 'A',
-          amount: 10,
-          statement: 'test',
-          category: 'Income',
-          date: '2026-11-22',
-          type: 'وارد',
-          branchCode: 'B1',
-          intent: value,
-          intentStore: into ?? store);
+      Future(() {
+        // المسار الأمامي القديم (إعادة التأكيد) ما زال مغطى: نلتقط النية ثم نرسلها
+        value.capture({
+          'company_code': 'C1',
+          'base_updated_at': null,
+          'serial': 0,
+          'treasury': 'A',
+          'amount': 10,
+          'statement': 'test',
+          'category': 'Income',
+          'date': '2026-11-22',
+          'type': 'وارد',
+          'employee': 'غير محدد',
+          'branch_code': 'B1',
+          'link_id': null,
+          'supplier_name': null,
+          'add_to_settlement': false,
+          'unlink_settlement': false,
+        });
+        return service.saveCapturedTransaction(value, store: into ?? store);
+      });
   Future<JournalSaveIntent?> pending({JournalIntentStore? from}) =>
       (from ?? store).load(
           ownerUid: 'uid-A', companyCode: 'C1', branchCode: 'B1', serial: 0);

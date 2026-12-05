@@ -13,9 +13,11 @@ class StockBalanceService {
     required String branchCode,
     required String storeCode,
     required DateTime toDate,
+    Duration refreshWait = const Duration(seconds: 8),
   }) async {
     return CachePartitions.run(() async {
-      await CommercialService().refreshStockEvents(companyCode);
+      await CommercialService()
+          .refreshStockEvents(companyCode, maxWait: refreshWait);
       final inventoryBox = CachePartitions.box('inventory_box');
       final supplierBox = CachePartitions.box('supplier_box');
       final codingBox = CachePartitions.box('coding_box');

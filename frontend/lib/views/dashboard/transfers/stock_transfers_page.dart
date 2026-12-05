@@ -227,6 +227,7 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
           branchCode: _fromBranch!,
           storeCode: _fromStore!,
           toDate: DateTime.now(),
+          refreshWait: const Duration(seconds: 2),
         );
 
         final balances = {

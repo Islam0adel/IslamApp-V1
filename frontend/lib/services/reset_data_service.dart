@@ -201,6 +201,9 @@ class ResetDataService {
       // 2ب) امسح طابور الإجازات المعلق
       await _clearPendingQueue('vacations_pending_box', companyCode);
       await _clearPendingQueue('employee_settings_pending_box', companyCode);
+      await _clearPendingQueue('employees_pending_box', companyCode);
+      await _clearPendingQueue('adjustments_pending_box', companyCode);
+      await _clearPendingQueue('journal_pending_box', companyCode);
       await FormDraftStore.clearPage(DraftPages.employee);
       await FormDraftStore.clearPage(DraftPages.attendance);
       await FormDraftStore.clearPage(DraftPages.vacation);

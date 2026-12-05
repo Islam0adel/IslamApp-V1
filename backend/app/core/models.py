@@ -1842,3 +1842,35 @@ class TreasurySyncEntry(Base):
     revision = Column(Integer, nullable=False)
     payload = Column(JSON, nullable=False)
     __table_args__ = (Index('idx_treasury_sync_revision', 'company_code', 'revision'),)
+
+
+# جدول مفاتيح المرور (Passkeys) — مفتاح عام واحد لكل جهاز مسجَّل
+class PasskeyCredential(Base):
+    """Public key credential bound to an account (Firebase uid), one row per device."""
+    __tablename__ = 'passkey_credentials'
+    id = Column(String(64), primary_key=True)
+    credential_id = Column(String(512), nullable=False, unique=True, index=True)
+    user_uid = Column(String(128), nullable=False, index=True)
+    email = Column(String(320), nullable=False)
+    public_key = Column(Text, nullable=False)
+    alg = Column(Integer, nullable=False)
+    sign_count = Column(Integer, nullable=False, default=0)
+    rp_id = Column(String(255), nullable=False)
+    device_label = Column(String(120), nullable=True)
+    transports = Column(String(120), nullable=True)
+    aaguid = Column(String(64), nullable=True)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    last_used_at = Column(DateTime, nullable=True)
+
+
+# جدول تحديات WebAuthn المؤقتة (تُستهلك مرة واحدة وتنتهي بعد دقائق)
+class PasskeyChallenge(Base):
+    """Single-use WebAuthn challenge, deleted on use or expiry."""
+    __tablename__ = 'passkey_challenges'
+    id = Column(String(64), primary_key=True)
+    challenge = Column(String(255), nullable=False, unique=True, index=True)
+    purpose = Column(String(20), nullable=False)
+    user_uid = Column(String(128), nullable=True)
+    rp_id = Column(String(255), nullable=False)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    expires_at = Column(DateTime, nullable=False)

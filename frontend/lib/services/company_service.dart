@@ -162,7 +162,8 @@ class CompanyService {
         Uri.parse('$baseUrl/auth/companies/add?admin_job_code=$adminJobCode'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'code': code.trim(), 'name': name.trim()}),
-      );
+      ).timeout(const Duration(seconds: 20),
+          onTimeout: () => throw Exception('تعذّر الوصول للخادم. لم تتم العملية، أعد المحاولة.'));
 
       if (response.statusCode != 200) {
         final detail =
@@ -214,7 +215,8 @@ class CompanyService {
         Uri.parse(
           '$baseUrl/auth/companies/delete/$code?admin_job_code=$adminJobCode',
         ),
-      );
+      ).timeout(const Duration(seconds: 20),
+          onTimeout: () => throw Exception('تعذّر الوصول للخادم. لم تتم العملية، أعد المحاولة.'));
 
       if (response.statusCode != 200) {
         final detail = jsonDecode(response.body)['detail'] ?? 'فشل حذف الشركة';
@@ -240,7 +242,8 @@ class CompanyService {
           'is_active': isActive,
           'admin_job_code': adminJobCode,
         }),
-      );
+      ).timeout(const Duration(seconds: 20),
+          onTimeout: () => throw Exception('تعذّر الوصول للخادم. لم تتم العملية، أعد المحاولة.'));
 
       if (response.statusCode != 200) {
         final detail =
