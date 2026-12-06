@@ -1,5 +1,6 @@
 // frontend/lib/services/commercial_service.dart
 import 'cache_partitions.dart';
+import 'server_clock.dart';
 import 'offline_write_queue.dart';
 import 'dart:convert';
 import 'dart:math';
@@ -17,6 +18,8 @@ import 'sync_read_access.dart';
 /// legacy daily journal. Payment allocations still affect this module's own
 /// treasury balance.
 class CommercialService {
+  // آخر توقيت سيرفر من رد latest-cursor (لا نستخدم ساعة الجهاز)
+  String? _lastServerTime;
   static const Map<String, String> _boxes = {
     'sales': 'sales_box',
     'returns': 'sales_returns_box',
@@ -302,10 +305,18 @@ class CommercialService {
               : Map<String, dynamic>.from(op['data'] as Map);
           if (data['provisional_serial'] == true) data['serial'] = 0;
           try {
+            final deleteBase = op['base_updated_at']?.toString();
             final response = deleting
                 ? await AuthHttp.post(
                         Uri.parse('$_baseUrl/commercial/$kind/delete/'
-                            '${op['company_code']}/${op['id']}'))
+                            '${op['company_code']}/${op['id']}'),
+                        headers: {'Content-Type': 'application/json'},
+                        body: jsonEncode({
+                          if (deleteBase != null && deleteBase.isNotEmpty) ...{
+                            'operation_id': op['operation_id']?.toString(),
+                            'base_updated_at': deleteBase,
+                          }
+                        }))
                     .timeout(const Duration(seconds: 10))
                 : await AuthHttp.post(
                         Uri.parse('$_baseUrl/commercial/$kind/save'),
@@ -491,6 +502,16 @@ class CommercialService {
           }
           await box.put(key, list);
         }
+        // النسخة اللي المستخدم شافها قبل الحذف — السيرفر بيرفض الحذف لو اتغيرت
+        String? base;
+        for (final key in box.keys.toList()) {
+          final values = box.get(key);
+          if (values is! List) continue;
+          for (final item in values.whereType<Map>()) {
+            if (item['id']?.toString() != id) continue;
+            base = (item['base_updated_at'] ?? item['updated_at'])?.toString();
+          }
+        }
         // Even a legacy attempted=false entry may have reached the server.
         // A delete is idempotent (200/404); retain it until acknowledged.
         await CachePartitions.box('commercial_pending_box').put('$kind:$id', {
@@ -498,12 +519,63 @@ class CommercialService {
           'action': 'delete',
           'id': id,
           'company_code': companyCode,
+          if (base != null && base.isNotEmpty) 'base_updated_at': base,
+          'operation_id': newId(),
           'user_uid': FirebaseAuth.instance.currentUser?.uid ?? '',
           'revision': newId(),
           'attempted': false
         });
       });
       unawaited(syncPending(companyCode));
+    });
+  }
+
+  // يرجّع نسخة السجل المحفوظة على الجهاز (بعد تحديثها من السيرفر)
+  Future<Map<String, dynamic>?> cachedRecord(
+      String kind, String companyCode, String id) async {
+    final box = CachePartitions.box(_boxes[kind]!);
+    for (final key in box.keys.toList()) {
+      final values = box.get(key);
+      if (values is! List) continue;
+      for (final item in values.whereType<Map>()) {
+        if (item['id']?.toString() == id) {
+          return Map<String, dynamic>.from(item);
+        }
+      }
+    }
+    return null;
+  }
+
+  // يعيد عملية حفظ مرفوضة للطابور بعد دمجها على النسخة الجديدة
+  Future<void> rebasePendingSave(
+      String key, Map<String, dynamic> merged) async {
+    await _queueMutation(() async {
+      final queue = CachePartitions.box('commercial_pending_box');
+      final raw = queue.get(key);
+      if (raw is! Map) return;
+      final op = Map<String, dynamic>.from(raw);
+      op['data'] = merged;
+      op['blocked_conflict'] = false;
+      op['last_error'] = '';
+      op['attempted'] = false;
+      op['revision'] = newId();
+      await queue.put(key, op);
+    });
+  }
+
+  // يعيد عملية حذف مرفوضة للطابور بالنسخة الجديدة
+  Future<void> rebasePendingDelete(String key, String base) async {
+    await _queueMutation(() async {
+      final queue = CachePartitions.box('commercial_pending_box');
+      final raw = queue.get(key);
+      if (raw is! Map) return;
+      final op = Map<String, dynamic>.from(raw);
+      if (base.isNotEmpty) op['base_updated_at'] = base;
+      op['blocked_conflict'] = false;
+      op['last_error'] = '';
+      op['attempted'] = false;
+      op['revision'] = newId();
+      await queue.put(key, op);
     });
   }
 
@@ -574,12 +646,14 @@ class CommercialService {
 
   // يحدّث أحداث المخزون للشركة
   Future<void> refreshStockEvents(String companyCode,
-      {Duration maxWait = const Duration(seconds: 8)}) async {
+      {Duration maxWait = const Duration(seconds: 8),
+      bool force = false}) async {
     return CachePartitions.run(() async {
       final box = CachePartitions.box('commercial_stock_events_box');
       final syncedAt = DateTime.tryParse(
           box.get('${companyCode}_synced_at')?.toString() ?? '');
-      if (syncedAt != null &&
+      if (!force &&
+          syncedAt != null &&
           DateTime.now().difference(syncedAt).inSeconds < 30) return;
       try {
         final response = await AuthHttp.get(
@@ -803,30 +877,30 @@ class CommercialService {
       final lastSyncKey = '${_lastSyncKeyFor(kind)}$companyCode';
       final lastSyncValue = lastSync ?? prefs.getString(lastSyncKey);
 
+      // نلتقط توقيت السيرفر قبل الـ full sync كمان، عشان أول مزامنة على جهاز
+      // جديد تكتب نقطة استكمال بتوقيت السيرفر بدل ما تعيد full sync كل مرة.
+      final v2Candidate = await _captureV2(kind, companyCode);
+
       // مفيش last_sync → Full sync
       if (lastSyncValue == null || lastSyncValue.isEmpty) {
         print('📥 [$kind] لا يوجد lastSync → FULL SYNC');
-        final syncStartedAt = DateTime.now().toUtc();
         await fetchAll(kind, companyCode);
-        await prefs.setString(lastSyncKey, syncStartedAt.toIso8601String());
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
         return;
       }
 
       print('📡 [$kind] INCREMENTAL SYNC منذ $lastSyncValue');
 
       try {
-        final v2Candidate = await _captureV2(kind, companyCode);
         final storedEpoch = prefs.getString(v2EpochKey(kind, companyCode));
         if (v2Candidate != null &&
             storedEpoch != null &&
             storedEpoch != v2Candidate.epoch) {
           print('📥 [$kind] feed epoch changed → FULL SYNC');
-          final startedAt = DateTime.now().toUtc();
           await fetchAll(kind, companyCode);
-          await prefs.setString(lastSyncKey, startedAt.toIso8601String());
+          await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
           return;
         }
-        final syncStartedAt = DateTime.now().toUtc();
         final sinceDt = DateTime.parse(lastSyncValue).toUtc();
         final effectiveSince = sinceDt.toIso8601String();
 
@@ -850,7 +924,7 @@ class CommercialService {
 
         if (changes.isEmpty) {
           print('⏭️ [$kind] لا يوجد تغييرات');
-          await prefs.setString(lastSyncKey, syncStartedAt.toIso8601String());
+          await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
           await _commitV2(kind, companyCode, v2Candidate);
           return;
         }
@@ -858,7 +932,7 @@ class CommercialService {
         await _mergeServerRecords(kind, companyCode, changes, snapshot: false);
 
         // ⭐ حفظ last_sync بعد النجاح
-        await prefs.setString(lastSyncKey, syncStartedAt.toIso8601String());
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
         await _commitV2(kind, companyCode, v2Candidate);
 
         print(
@@ -966,6 +1040,8 @@ class CommercialService {
           .timeout(const Duration(seconds: 5));
       if (r.statusCode != 200) return null;
       final m = jsonDecode(r.body);
+      _lastServerTime =
+          m is Map ? ServerClock.fromPayload(Map<String, dynamic>.from(m)) : null;
       if (m is! Map ||
           m['invalid'] == true ||
           m['next_cursor'] is! String ||

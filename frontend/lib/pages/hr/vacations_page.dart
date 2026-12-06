@@ -1,4 +1,6 @@
 // frontend/lib/pages/hr/vacations_page.dart
+import 'dart:async';
+
 import '../../services/cache_partitions.dart';
 
 import 'package:flutter/material.dart';
@@ -55,6 +57,10 @@ class _VacationsPageState extends State<VacationsPage>
   bool _isLoading = true;
   bool _isSaving = false;
 
+  // تحديث لحظي من صندوق HR المحلي (بدون أي طلب شبكة)
+  StreamSubscription? _hrBoxSub;
+  Timer? _watchDebounce;
+
   List<EmployeeModel> _employees = [];
   EmployeeModel? _selectedEmployee;
 
@@ -80,6 +86,25 @@ class _VacationsPageState extends State<VacationsPage>
       vsync: this,
     );
     _loadEmployees();
+
+    // أي تغيير في صندوق coding_box (فيه الإجازات والإعدادات) يعيد تحميل الموظف من المحلي
+    _hrBoxSub = CachePartitions.box('coding_box').watch().listen((_) {
+      _watchDebounce?.cancel();
+      _watchDebounce = Timer(const Duration(milliseconds: 300), () {
+        if (!mounted) return;
+        if (_isLoading || _isSaving) return;
+        // لا إعادة تحميل فوق حوار أو شاشة مفتوحة
+        if (ModalRoute.of(context)?.isCurrent != true) return;
+        final employee = _selectedEmployee;
+        if (employee == null) return;
+        // شرط "مفيش طلب شبكة": الإعدادات والإجازات وتسويات الشهر كلها محلية
+        if (!_hrService.isEmployeeDataLocal(
+            companyCode: _companyCode,
+            employeeCode: employee.code,
+            adjustmentsMonth: _currentMonth())) return;
+        _loadEmployeeData(showLoader: false);
+      });
+    });
   }
 
   // ⭐ عدد التبويبات المرئية حسب الصلاحيات
@@ -105,6 +130,8 @@ class _VacationsPageState extends State<VacationsPage>
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _watchDebounce?.cancel();
+    _hrBoxSub?.cancel();
     _tabController.dispose();
     super.dispose();
   }

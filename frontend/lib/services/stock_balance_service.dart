@@ -4,20 +4,104 @@ import 'cache_partitions.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../models/inventory_model.dart';
 import 'commercial_service.dart';
+import 'stock_snapshot_service.dart';
+import 'sync_read_access.dart';
 
 // خدمة حساب أرصدة المخزون
 class StockBalanceService {
-  // تحسب أرصدة الأصناف من حركات المخزون
+  // هل الصناديق الحية (مبيعات/مرتجعات/تحويلات) متاحة لهذا المستخدم؟
+  // المزامنة بتملاها فقط لو عنده معاينة الأنواع التلاتة (sync_read_access.dart)،
+  // وساعتها السوكت بيحدّثها أصلًا، فالحساب منها مباشرة. غير كده الحساب من
+  // commercial_stock_events_box اللي بتتملا من مزامنة الفتح (مشتقات من السيرفر).
+  static bool liveBoxesCoverStock() =>
+      SyncReadAccess.allows('sales') &&
+      SyncReadAccess.allows('returns') &&
+      SyncReadAccess.allows('transfers');
+
+  // تحديث يدوي من السيرفر (زر التحديث فقط). غير كده القراءة من الكاش.
+  static Future<void> refreshFromServer(String companyCode,
+      {Duration maxWait = const Duration(seconds: 8), bool? liveBoxesCover}) async {
+    if (liveBoxesCover ?? liveBoxesCoverStock()) {
+      for (final kind in const ['sales', 'returns', 'transfers']) {
+        try {
+          await CommercialService()
+              .fetch(kind, companyCode, forceRefresh: true);
+        } catch (_) {}
+      }
+      return;
+    }
+    await CommercialService()
+        .refreshStockEvents(companyCode, maxWait: maxWait, force: true);
+  }
+
+  // تحسب أرصدة الأصناف من حركات المخزون (صورة محفوظة + إصدار قبل الحساب الكامل)
   static Future<List<Map<String, dynamic>>> calculateBalances({
     required String companyCode,
     required String branchCode,
     required String storeCode,
     required DateTime toDate,
     Duration refreshWait = const Duration(seconds: 8),
+    bool refreshEvents = false,
+    bool? liveBoxesCover,
   }) async {
     return CachePartitions.run(() async {
-      await CommercialService()
-          .refreshStockEvents(companyCode, maxWait: refreshWait);
+      final cover = liveBoxesCover ?? liveBoxesCoverStock();
+      // الافتراضي: القراءة والحساب من الكاش فقط، من غير أي طلب شبكة.
+      // refreshEvents=true: تحديث يدوي من السيرفر (زر التحديث) قبل الحساب.
+      if (refreshEvents) {
+        await refreshFromServer(companyCode,
+            maxWait: refreshWait, liveBoxesCover: cover);
+      }
+      // صورة المخزون: لو الإصدار ما اتغيرش ومدة التأكيد ما عدّتش، من غير حساب كامل
+      try {
+        final version =
+            '${await StockSnapshot.versionFor(companyCode)}|c${cover ? 1 : 0}';
+        final cached = await StockSnapshot.load(
+          companyCode: companyCode,
+          branchCode: branchCode,
+          storeCode: storeCode,
+          toDate: toDate,
+          version: version,
+        );
+        if (cached != null) return cached;
+        final items = await _computeBalances(
+          companyCode: companyCode,
+          branchCode: branchCode,
+          storeCode: storeCode,
+          toDate: toDate,
+          liveBoxesCover: cover,
+        );
+        await StockSnapshot.save(
+          companyCode: companyCode,
+          branchCode: branchCode,
+          storeCode: storeCode,
+          toDate: toDate,
+          version: version,
+          items: items,
+        );
+        return items;
+      } catch (_) {
+        // أي مشكلة في الصورة ما تمنعش الحساب
+        return _computeBalances(
+          companyCode: companyCode,
+          branchCode: branchCode,
+          storeCode: storeCode,
+          toDate: toDate,
+          liveBoxesCover: cover,
+        );
+      }
+    });
+  }
+
+  // الحساب الكامل من الحركات (يُستدعى عند أول مرة أو تغيّر الإصدار أو التأكيد الدوري)
+  static Future<List<Map<String, dynamic>>> _computeBalances({
+    required String companyCode,
+    required String branchCode,
+    required String storeCode,
+    required DateTime toDate,
+    required bool liveBoxesCover,
+  }) async {
+    return CachePartitions.run(() async {
       final inventoryBox = CachePartitions.box('inventory_box');
       final supplierBox = CachePartitions.box('supplier_box');
       final codingBox = CachePartitions.box('coding_box');
@@ -27,7 +111,9 @@ class StockBalanceService {
       final commercialEventBox =
           CachePartitions.box('commercial_stock_events_box');
       final rawCommercialEvents = commercialEventBox.get(companyCode);
-      final hasCommercialSnapshot = rawCommercialEvents is List;
+      // لو الصناديق الحية متاحة للمستخدم فهي الأساس (بيحدّثها السوكت)، حتى لو فيه
+      // لقطة مشتقات قديمة متبقية. غير كده الأساس صندوق المشتقات من مزامنة الفتح.
+      final hasCommercialSnapshot = !liveBoxesCover && rawCommercialEvents is List;
 
       final selectedDay = DateTime(toDate.year, toDate.month, toDate.day);
 
@@ -498,6 +584,7 @@ class StockBalanceService {
     required String branchCode,
     required String storeCode,
     required DateTime toDate,
+    bool refreshEvents = false,
   }) async {
     return CachePartitions.run(() async {
       final items = await calculateBalances(
@@ -505,6 +592,7 @@ class StockBalanceService {
         branchCode: branchCode,
         storeCode: storeCode,
         toDate: toDate,
+        refreshEvents: refreshEvents,
       );
 
       double total = 0.0;

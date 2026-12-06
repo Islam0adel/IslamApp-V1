@@ -1,4 +1,6 @@
 // frontend/lib/views/dashboard/supplier_settlement_history_page.dart
+import 'dart:async';
+
 import '../../services/cache_partitions.dart';
 
 import '../widgets/glass_dropdown.dart';
@@ -83,10 +85,26 @@ class _SupplierSettlementHistoryPageState
 
   bool _isLoading = true;
 
+  // تحديث لحظي من صندوق التسويات المحلي (بدون أي طلب شبكة)
+  StreamSubscription? _settlementSub;
+  Timer? _watchDebounce;
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
     super.initState();
+    // أي تغيير في صندوق التسويات (من WebSocket أو مزامنة خلفية) يعيد التحميل من المحلي
+    _settlementSub =
+        CachePartitions.box('supplier_settlement_box').watch().listen((_) {
+      _watchDebounce?.cancel();
+      _watchDebounce = Timer(const Duration(milliseconds: 300), () {
+        if (!mounted) return;
+        if (_isLoading) return;
+        // لا إعادة تحميل فوق حوار أو شاشة مفتوحة
+        if (ModalRoute.of(context)?.isCurrent != true) return;
+        _loadData();
+      });
+    });
     _widenForFocus();
     _loadData();
   }
@@ -94,6 +112,8 @@ class _SupplierSettlementHistoryPageState
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _watchDebounce?.cancel();
+    _settlementSub?.cancel();
     _focusCtl.dispose();
     super.dispose();
   }

@@ -1,5 +1,6 @@
 // frontend/lib/services/coding_service.dart
 import 'cache_partitions.dart';
+import 'server_clock.dart';
 
 import 'dart:convert';
 
@@ -17,6 +18,8 @@ import 'offline_write_queue.dart';
 
 // خدمة الترميز: تجلب بيانات الترميز وتخزنها محليًا وتزامنها مع الخادم
 class CodingService {
+  // آخر توقيت سيرفر من رد latest-cursor (لا نستخدم ساعة الجهاز)
+  String? _lastServerTime;
   // ============================================================
   // API
   // ============================================================
@@ -362,6 +365,7 @@ class CodingService {
       // جهاز جديد
       // ==========================================================
 
+      final v2Candidate = await _captureV2(companyCode);
       if (lastSyncValue == null || lastSyncValue.isEmpty) {
         print(
           "📥 التكويد: لا يوجد lastSync "
@@ -373,10 +377,7 @@ class CodingService {
         );
 
         // حفظ وقت المزامنة بعد النجاح
-        await prefs.setString(
-          lastSyncKey,
-          DateTime.now().toUtc().toIso8601String(),
-        );
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
 
         return;
       }
@@ -391,7 +392,6 @@ class CodingService {
       );
 
       try {
-        final v2Candidate = await _captureV2(companyCode);
 
         // The server feed was re-applied since this device last reconciled (rollback + re-apply
         // creates a new epoch; changes made while it was off were never stamped). The stored
@@ -402,9 +402,8 @@ class CodingService {
             storedEpoch != null &&
             storedEpoch != v2Candidate.epoch) {
           print("📥 التكويد: feed epoch changed → FULL SYNC");
-          final startedAt = DateTime.now().toUtc();
           await fetchAllCoding(companyCode);
-          await prefs.setString(lastSyncKey, startedAt.toIso8601String());
+          await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
           return;
         }
 
@@ -707,6 +706,8 @@ class CodingService {
           .timeout(const Duration(seconds: 5));
       if (r.statusCode != 200) return null;
       final m = jsonDecode(r.body);
+      _lastServerTime =
+          m is Map ? ServerClock.fromPayload(Map<String, dynamic>.from(m)) : null;
       if (m is! Map ||
           m['invalid'] == true ||
           m['next_cursor'] is! String ||

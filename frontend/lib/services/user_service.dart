@@ -92,12 +92,22 @@ class UserService {
   }
 
   // يستجيب لتغيّر التفويض
+  /// كاش أولًا: صفوف الدليل تبقى معروضة طالما الحساب/الشركة نفسهم وصلاحية
+  /// الدليل قائمة، والتحديث يجري في الخلفية. المسح الفعلي يحدث فقط عند فقد
+  /// الصلاحية أو تغيّر السياق (حساب/شركة/قسم تخزين).
   void _authorizationChanged() {
     if (_verifiedReads.isNotEmpty &&
         PermissionsService().canOpenUserManagement &&
         _verifiedReads.values.every((scope) => scope.isCurrent)) return;
-    _verifiedReads.clear();
     _readVersions.updateAll((key, value) => value + 1);
+    final permissions = PermissionsService();
+    // إثبات رفض نهائي فقط: isLoaded false تعني تحققًا جاريًا (قبض مؤقت)،
+    // فلا نمسح كاشًا يمكن عرضه بعد نجاح التحقق.
+    final denied = permissions.isLoaded && !permissions.canOpenUserManagement;
+    final contextBroke =
+        _verifiedReads.values.any((scope) => !scope.sameContext);
+    if (!denied && !contextBroke) return;
+    _verifiedReads.clear();
     if (_cachePurgeQueued) return;
     _cachePurgeQueued = true;
     unawaited(_cache(() async {
@@ -127,12 +137,14 @@ class UserService {
   }
 
   // يقرأ البيانات المحققة بالمفتاح
+  /// العرض من الكاش مربوط بالقسم الفعلي (uid+company) وبقاء صلاحية الدليل.
+  /// اللقطة القديمة لا تمنع العرض؛ إعادة التحقق تجري في الخلفية عبر ensure.
   List<Map<String, dynamic>> _readVerified(String key) {
     final scope = _verifiedReads[key];
-    if (!PermissionsService().canOpenUserManagement ||
-        scope == null ||
-        !scope.isCurrent) return [];
+    if (!PermissionsService().canOpenUserManagement) return [];
+    if (scope != null && !scope.sameContext) return [];
     try {
+      if (_box.get(_verifiedKey(key)) != true) return [];
       final raw = _box.get(key);
       if (raw is! List) return [];
       return raw
@@ -153,11 +165,7 @@ class UserService {
       _requireDirectoryAccess();
       final version = (_readVersions[key] ?? 0) + 1;
       _readVersions[key] = version;
-      _verifiedReads.remove(key);
-      await _cache(() async {
-        scope.check();
-        if (_readVersions[key] == version) await _box.delete(key);
-      });
+      // كاش أولًا: لا نمسح المعروض قبل الطلب؛ الصفوف الجديدة تستبدله ذرّيًا.
       scope.check();
       _requireDirectoryAccess();
       if (_readVersions[key] != version) return;
@@ -187,24 +195,24 @@ class UserService {
                   .compareTo((b['name'] ?? '').toString());
         });
       await _cache(() async {
-        scope.check();
-        _requireDirectoryAccess();
         if (_readVersions[key] != version) return;
         _verifiedReads[key] = scope;
         try {
           // Bind before the synchronous Hive event, never after an awaited write.
-          await _box.put(key, rows);
-          if (!scope.isCurrent ||
+          await _box.putAll({key: rows, _verifiedKey(key): true});
+          // نحتفظ بالصفوف الجديدة ما دام السياق نفسه والصلاحية قائمة؛ لقطة
+          // قديمة (عهد متغير) تعني إعادة تحقق خلفية لاحقة، لا مسح المعروض.
+          if (!scope.sameContext ||
               !PermissionsService().canOpenUserManagement ||
               _readVersions[key] != version) {
             _verifiedReads.remove(key);
-            await _box.delete(key);
+            await _box.deleteAll([key, _verifiedKey(key)]);
             scope.check();
             _requireDirectoryAccess();
           }
         } catch (_) {
           _verifiedReads.remove(key);
-          await _box.delete(key);
+          await _box.deleteAll([key, _verifiedKey(key)]);
           rethrow;
         }
       });
@@ -219,6 +227,9 @@ class UserService {
 
   // يعيد صندوق المستخدمين المحلي
   Box get _box => CachePartitions.box(_boxName);
+
+  // مفتاح إثبات أن الصفوف كتبت بقراءة متحققة (لا صفوف قديمة غير مربوطة)
+  String _verifiedKey(String key) => 'verified_$key';
 
   // يبني مفتاح الشركة
   String _companyKey(String? code) =>
@@ -246,7 +257,8 @@ class UserService {
   // يجلب كل المستخدمين من الخادم
   Future<void> fetchAllUsers({String? companyCode}) => _fetchDirectory(
       _companyKey(companyCode),
-      () => _api.getCompanyUsers(companyCode: companyCode),
+      () => _api.getCompanyUsers(
+          companyCode: companyCode, interactive: true),
       sortUsers: true,
       companyCode: companyCode);
 
@@ -256,7 +268,9 @@ class UserService {
       throw StateError('Registration request review is unavailable');
     }
     return _fetchDirectory(
-        _requestsKey, () => _api.getRegistrationRequests(status: 'pending'));
+        _requestsKey,
+        () => _api.getRegistrationRequests(
+            status: 'pending', interactive: true));
   }
 
   // ============================================================

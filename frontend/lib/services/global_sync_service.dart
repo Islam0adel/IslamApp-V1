@@ -256,6 +256,14 @@ class GlobalSyncService {
     return _wsService.isConnected;
   }
 
+  // يفحص حياة السوكت فعليًا (ping/pong) قبل الاعتماد عليه عند العودة
+  Future<bool> verifyAlive(
+          {Duration timeout = const Duration(seconds: 4)}) =>
+      _wsService.verifyAlive(timeout: timeout);
+
+  // يعيد الاتصال فورًا بعد ثبوت أن السوكت ميت
+  Future<void> reconnectNow() => _wsService.reconnectNow();
+
   // ============================================================
   // الشركة الحالية
   // ============================================================

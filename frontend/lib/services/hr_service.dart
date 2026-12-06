@@ -2,6 +2,7 @@
 import 'sync_read_access.dart';
 import 'staged_changes.dart';
 import 'cache_partitions.dart';
+import 'server_clock.dart';
 import 'permissions_service.dart';
 import 'read_authorization_snapshot.dart';
 
@@ -28,6 +29,8 @@ import 'offline_write_queue.dart';
 /// - Part 2: Vacations + Adjustments
 /// - Part 3: Employee Settings
 class HRService {
+  // آخر توقيت سيرفر من رد latest-cursor (لا نستخدم ساعة الجهاز)
+  String? _lastServerTime;
   // ============================================================
   // Setup
   // ============================================================
@@ -82,17 +85,64 @@ class HRService {
       '${company}_hr_coverage_${kind}_${employee}_$month';
 
   // يحدد هل البيانات مغطاة محليًا
-  bool _covered(String kind, String company, String employee, String month) =>
-      _codingBox.get(_coverageKey(kind, company, employee, month)) ==
-          PermissionsService().hrCoverageScope ||
-      _codingBox.get(_coverageKey(kind, company, '*', month)) ==
-          PermissionsService().hrCoverageScope;
+  bool _covered(String kind, String company, String employee, String month) {
+    // قبل تحميل الصلاحيات مفيش بصمة موثوقة: نعتبره مش مغطى.
+    if (!PermissionsService().isLoaded) return false;
+    final scope = employee == '*'
+        ? PermissionsService().hrCoverageScope
+        : PermissionsService().hrEmployeeCoverageScope;
+    return PermissionsService.scopeMatches(
+            _codingBox.get(_coverageKey(kind, company, employee, month)),
+            scope) ||
+        PermissionsService.scopeMatches(
+            _codingBox.get(_coverageKey(kind, company, '*', month)),
+            PermissionsService().hrCoverageScope);
+  }
 
   // يسجّل أن البيانات مغطاة محليًا
-  Future<void> _markCovered(
-          String kind, String company, String employee, String month) =>
-      _codingBox.put(_coverageKey(kind, company, employee, month),
-          PermissionsService().hrCoverageScope);
+  Future<void> _markCovered(String kind, String company, String employee,
+      String month) async {
+    // مفيش كتابة بصمة قبل ما الصلاحيات تخلص تحميل، عشان العلامة ما تبقاش
+    // بنطاق ناقص وتتلغي عند أول تحديث للصلاحيات.
+    if (!PermissionsService().isLoaded) return;
+    await _codingBox.put(
+        _coverageKey(kind, company, employee, month),
+        employee == '*'
+            ? PermissionsService().hrCoverageScope
+            : PermissionsService().hrEmployeeCoverageScope);
+  }
+
+  /// قراءة فقط: هل شهر حضور الموظف مغطى محليًا؟
+  /// يستخدمه التحديث اللحظي في صفحة الحضور حتى لا يفتح أي طلب شبكة.
+  bool isAttendanceMonthCovered({
+    required String companyCode,
+    required String employeeCode,
+    required String month,
+  }) =>
+      _covered('attendance', companyCode, employeeCode, month);
+
+  /// قراءة فقط: هل كل ما تحتاجه شاشات HR موجود محليًا (بدون أي طلب شبكة)؟
+  /// إعدادات الموظف وإجازاته، ولو اتحدد شهر: تغطية تسوياته.
+  bool isEmployeeDataLocal({
+    required String companyCode,
+    required String employeeCode,
+    String? adjustmentsMonth,
+  }) {
+    if (!_codingBox.containsKey(_vacationKey(companyCode))) return false;
+    final settings = _codingBox.get(_employeeSettingsKey(companyCode));
+    if (settings is! List ||
+        !settings.whereType<Map>().any(
+            (m) => m['employee_code']?.toString() == employeeCode)) {
+      return false;
+    }
+    if (adjustmentsMonth != null &&
+        !_covered('adjustments', companyCode, '*', adjustmentsMonth) &&
+        !_covered(
+            'adjustments', companyCode, employeeCode, adjustmentsMonth)) {
+      return false;
+    }
+    return true;
+  }
 
   // ============================================================
   // Helpers
@@ -230,6 +280,95 @@ class HRService {
     });
   }
 
+  // ============================================================
+  // فهارس الشهر — تُبنى مرة واحدة وتُستخدم لكل الموظفين
+  //
+  // نفس فلاتر القراءات الفردية بالحرف (نفس الشروط ونفس إزالة التكرار)،
+  // الفرق إن التحويل من Map لـmodel بيحصل مرة واحدة بدل مرة لكل موظف.
+  // مفيش أي تغيير في الحساب: نفس الـmodels بتدخل نفس HRSalaryCalculator.
+  // ============================================================
+
+  /// حضور الشهر مفهرس بالموظف ثم التاريخ.
+  Map<String, Map<String, HRAttendanceModel>> attendanceIndexForMonth(
+      String companyCode, String month) {
+    final result = <String, Map<String, HRAttendanceModel>>{};
+    final raw = _codingBox.get(_attendanceKey(companyCode));
+    if (raw is! List) return result;
+    for (final item in raw) {
+      if (item is! Map) continue;
+      try {
+        final model =
+            HRAttendanceModel.fromMap(Map<String, dynamic>.from(item));
+        if (model.isDeleted) continue;
+        if (!model.date.startsWith('$month-')) continue;
+        (result[model.employeeCode] ??= <String, HRAttendanceModel>{})[
+            model.date] = model;
+      } catch (_) {}
+    }
+    return result;
+  }
+
+  /// تسويات الشهر مفهرسة بالموظف.
+  Map<String, List<HRAdjustmentModel>> adjustmentsIndexForMonth(
+      String companyCode, String month) {
+    final parsed = <HRAdjustmentModel>[];
+    final raw = _codingBox.get(_adjustmentsKey(companyCode));
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final model =
+            HRAdjustmentModel.fromMap(Map<String, dynamic>.from(item));
+        if (model.isDeleted) continue;
+        if (model.month != month) continue;
+        parsed.add(model);
+      }
+    }
+    final result = <String, List<HRAdjustmentModel>>{};
+    final seen = <String, Set<String>>{};
+    for (final m in parsed) {
+      final bucket = result[m.employeeCode] ??= <HRAdjustmentModel>[];
+      final keys = seen[m.employeeCode] ??= <String>{};
+      if (keys.add('${m.id}_${m.type}')) bucket.add(m);
+    }
+    return result;
+  }
+
+  /// إجازات الشهر (بدون تكرار)، مع فلتر التاريخ مثل getVacations.
+  List<HRVacationModel> vacationsForMonth(
+      String companyCode, String month) {
+    final fromDate = '$month-01';
+    final toDate = '$month-31';
+    final unique = <String, HRVacationModel>{};
+    final raw = _codingBox.get(_vacationKey(companyCode));
+    if (raw is! List) return const [];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final v = HRVacationModel.fromMap(Map<String, dynamic>.from(item));
+      if (v.isDeleted) continue;
+      if (v.date.compareTo(fromDate) < 0) continue;
+      if (v.date.compareTo(toDate) > 0) continue;
+      unique.putIfAbsent(
+          '${v.id}_${v.date}_${v.branchCode}_${v.employeeCode}', () => v);
+    }
+    return unique.values.toList();
+  }
+
+  /// الموظفون مفهرسين بالكود (أول صف غير محذوف، مثل _getEmployeeData).
+  Map<String, Map<String, dynamic>> employeesIndex(String companyCode) {
+    final result = <String, Map<String, dynamic>>{};
+    final raw = _codingBox.get('${companyCode}_employees');
+    if (raw is! List) return result;
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final map = Map<String, dynamic>.from(item);
+      if (map['is_deleted'] == true) continue;
+      final code = map['code']?.toString();
+      if (code == null) continue;
+      result.putIfAbsent(code, () => map);
+    }
+    return result;
+  }
+
   // يجلب حضور موظف خلال شهر
   Future<Map<String, HRAttendanceModel>> getEmployeeMonthAttendance({
     required String companyCode,
@@ -306,6 +445,9 @@ class HRService {
         readScope.check();
         return result;
       } catch (e) {
+        if (e is ReadAuthorizationChanged) rethrow;
+        // أوفلاين أو السيرفر مش متاح: نعرض اللي عندنا محليًا بدل ما الشهر يبقى فاضي
+        if (result.isNotEmpty) return result;
         rethrow;
       }
     });
@@ -522,6 +664,129 @@ class HRService {
     });
   }
 
+  // ============================================================
+  // تجهيز شهور نافذة المزامنة (من المزامنة، مش من الصفحات)
+  //
+  // المشكلة اللي بيحلها: التغطية كانت بتتعلّم في الـfull sync بس. أي جهاز
+  // عنده last_sync_hr_attendance (يعني مزامنة تزايدية) ما بيدخلش الـfull sync
+  // تاني، فالشهر الجديد اللي بيدخل النافذة (مثلاً ديسمبر) ما بيتعلّمش تغطية،
+  // وكل قراءة لموظف بتفتح طلب شبكة. الحل: المزامنة بتجهّز الشهر الناقص مرة
+  // واحدة على مستوى الشركة وتعلّمه تغطية ثابتة.
+  // ============================================================
+
+  /// يتأكد إن شهور نافذة المزامنة (آخر 7 شهور) معلّمة تغطية، ويجيب الشهر
+  /// الناقص مرة واحدة لكل شركة. بيتنادى من [syncAll] فقط.
+  Future<void> ensureWindowCoverage(String companyCode,
+      {bool attendance = true, bool adjustments = true}) async {
+    final now = DateTime.now();
+    // الحضور: 7 شهور (نفس fetchAllAttendance). التسويات: 6 شهور (نفس
+    // fetchAllAdjustments) عشان ما نفتحش شهر زيادة عن نطاق المزامنة.
+    final attendanceMonths = [
+      for (var i = 0; i <= 6; i++)
+        HRConstants.monthToStr(DateTime(now.year, now.month - i, 1))
+    ];
+    final adjustmentsMonths = [
+      for (var i = 0; i < 6; i++)
+        HRConstants.monthToStr(DateTime(now.year, now.month - i, 1))
+    ];
+    if (attendance && SyncReadAccess.allows('attendance')) {
+      for (final month in attendanceMonths) {
+        if (_covered('attendance', companyCode, '*', month)) continue;
+        try {
+          await _fetchAttendanceMonth(companyCode, month);
+        } catch (e) {
+              break;
+        }
+      }
+    }
+    if (adjustments && SyncReadAccess.allows('adjustments')) {
+      for (final month in adjustmentsMonths) {
+        if (_covered('adjustments', companyCode, '*', month)) continue;
+        try {
+          await _fetchAdjustmentsMonth(companyCode, month);
+        } catch (e) {
+          break;
+        }
+      }
+    }
+  }
+
+  // يجيب شهر حضور كامل (كل الموظفين) ويعلّمه تغطية
+  Future<void> _fetchAttendanceMonth(String companyCode, String month) {
+    return CachePartitions.run(() async {
+      final readScope = await ReadAuthorizationSnapshot.capture();
+      final y = int.parse(month.substring(0, 4));
+      final m = int.parse(month.substring(5, 7));
+      final start = '$month-01';
+      final end = HRConstants.dateToStr(DateTime(y, m + 1, 0));
+      final url =
+          Uri.parse("$baseUrl/hr/attendance/list/$companyCode").replace(
+        queryParameters: {'from_date': start, 'to_date': end},
+      );
+      readScope.check();
+      final response = await AuthHttp.get(url);
+      readScope.check();
+      if (!_ok(response.statusCode))
+        throw StateError('HTTP ${response.statusCode}');
+      final List<dynamic> data = jsonDecode(response.body);
+      final list = <Map<String, dynamic>>[];
+      for (final item in data) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        if (map['is_deleted'] == true) continue;
+        list.add(map);
+      }
+      readScope.check();
+      final key = _attendanceKey(companyCode);
+      final prev = _codingBox.get(key);
+      final kept = prev is List
+          ? prev.whereType<Map>().where((row) {
+              final d = row['date']?.toString() ?? '';
+              return d.compareTo(start) < 0 || d.compareTo(end) > 0;
+            }).toList()
+          : <Map>[];
+      await _codingBox.put(key, [...kept, ...list]);
+      readScope.check();
+      await _markCovered('attendance', companyCode, '*', month);
+    });
+  }
+
+  // يجيب شهر تسويات كامل (كل الموظفين) ويعلّمه تغطية
+  Future<void> _fetchAdjustmentsMonth(String companyCode, String month) {
+    return CachePartitions.run(() async {
+      final readScope = await ReadAuthorizationSnapshot.capture();
+      final url =
+          Uri.parse("$baseUrl/hr/adjustments/list/$companyCode").replace(
+        queryParameters: {'month': month},
+      );
+      readScope.check();
+      final response = await AuthHttp.get(url);
+      readScope.check();
+      if (!_ok(response.statusCode))
+        throw StateError('HTTP ${response.statusCode}');
+      final List<dynamic> data = jsonDecode(response.body);
+      final list = <Map<String, dynamic>>[];
+      for (final item in data) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        if (map['is_deleted'] == true) continue;
+        list.add(map);
+      }
+      readScope.check();
+      final key = _adjustmentsKey(companyCode);
+      final prev = _codingBox.get(key);
+      final kept = prev is List
+          ? prev
+              .whereType<Map>()
+              .where((row) => row['month'] != month)
+              .toList()
+          : <Map>[];
+      await _codingBox.put(key, [...kept, ...list]);
+      readScope.check();
+      await _markCovered('adjustments', companyCode, '*', month);
+    });
+  }
+
   // يزامن تغييرات الحضور من الخادم
   /// Delta sync للحضور
   Future<void> syncChangesFromServer(
@@ -547,10 +812,7 @@ class HRService {
         await fetchAllAttendance(companyCode);
         readScope.check();
         await _commitV2('hr-attendance', companyCode, v2Candidate);
-        await prefs.setString(
-          lastSyncKey,
-          DateTime.now().toUtc().toIso8601String(),
-        );
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
         readScope.check();
         return;
       }
@@ -558,7 +820,6 @@ class HRService {
       print("📡 [attendance] INCREMENTAL منذ $lastSyncValue");
 
       try {
-        final syncStartedAt = DateTime.now().toUtc();
         final sinceDt = DateTime.parse(lastSyncValue).toUtc();
         final effectiveSince = sinceDt.toIso8601String();
 
@@ -580,7 +841,7 @@ class HRService {
         if (changes.isEmpty) {
           print("⏭️ [attendance] لا يوجد تغييرات");
           readScope.check();
-          await prefs.setString(lastSyncKey, syncStartedAt.toIso8601String());
+          await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
           readScope.check();
           await _commitV2('hr-attendance', companyCode, v2Candidate);
           return;
@@ -634,7 +895,7 @@ class HRService {
         }
 
         readScope.check();
-        await prefs.setString(lastSyncKey, syncStartedAt.toIso8601String());
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
         readScope.check();
         await _commitV2('hr-attendance', companyCode, v2Candidate);
         print("✅ [attendance] تم تحديث ${changes.length} تغيير");
@@ -746,6 +1007,8 @@ class HRService {
           .timeout(const Duration(seconds: 5));
       if (r.statusCode != 200) return null;
       final m = jsonDecode(r.body);
+      _lastServerTime =
+          m is Map ? ServerClock.fromPayload(Map<String, dynamic>.from(m)) : null;
       if (m is! Map ||
           m['invalid'] == true ||
           m['next_cursor'] is! String ||
@@ -818,7 +1081,7 @@ class HRService {
 
   // يمسح بيانات التغطية للنوع والشركة
   Future<void> _clearCoverage(String kind, String company,
-      {String? olderThanMonth}) async {
+      {String? olderThanMonth, Set<String>? keepEmployees}) async {
     final prefix = _covPrefix(kind, company);
     if (prefix == null) return;
     for (final k in _codingBox.keys.toList()) {
@@ -827,6 +1090,14 @@ class HRService {
       if (olderThanMonth != null) {
         final month = key.substring(key.length - 7);
         if (month.compareTo(olderThanMonth) >= 0) continue;
+      }
+      if (keepEmployees != null) {
+        // نحذف بس تغطية الموظف اللي خرج عن النطاق الجديد.
+        // مفاتيح التغطية: <prefix><employee>_<yyyy-MM>
+        final body = key.substring(prefix.length);
+        final cut = body.lastIndexOf('_');
+        final employee = cut <= 0 ? body : body.substring(0, cut);
+        if (employee == '*' || keepEmployees.contains(employee)) continue;
       }
       await _codingBox.delete(key);
     }
@@ -838,12 +1109,22 @@ class HRService {
       return _covered('attendance', company, emp, month);
     final prefix = _covPrefix(kind, company);
     if (prefix == null) return false;
-    final scope = PermissionsService().hrCoverageScope;
+    final scope = emp == '*'
+        ? PermissionsService().hrCoverageScope
+        : PermissionsService().hrEmployeeCoverageScope;
     for (final k in _codingBox.keys) {
       final key = k.toString();
-      if (key.startsWith(prefix) &&
-          key.endsWith('_$month') &&
-          _codingBox.get(key) == scope) return true;
+      if (key.startsWith(prefix) && key.endsWith('_$month')) {
+        final body = key.substring(prefix.length);
+        final cut = body.lastIndexOf('_');
+        final keyEmp = cut <= 0 ? body : body.substring(0, cut);
+        if (keyEmp != emp && keyEmp != '*') continue;
+        final stored = _codingBox.get(key);
+        if (PermissionsService.scopeMatches(stored, scope)) return true;
+        if (keyEmp == '*' &&
+            PermissionsService.scopeMatches(
+                stored, PermissionsService().hrCoverageScope)) return true;
+      }
     }
     return false;
   }
@@ -859,7 +1140,13 @@ class HRService {
     final key = _listKeyFor(kind, company);
     if (accessChanged) {
       await _codingBox.delete(key);
-      await _clearCoverage(kind, company);
+      // تغيير الصلاحيات ما يمسحش تغطية كل الشهور: بنحذف تغطية
+      // الموظفين اللي خرجوا عن النطاق الجديد بس (وكذلك '*' إذا اتغيّر نطاقه).
+      final viewable = PermissionsService().hrViewableEmployees;
+      await _clearCoverage(kind, company,
+          keepEmployees: viewable == null || viewable.isEmpty
+              ? null
+              : viewable.toSet());
     } else if (kind == 'hr-adjustments') {
       await _clearCoverage(kind,
           company); // re-fetch the window months; rows stay until replaced
@@ -1047,8 +1334,7 @@ class HRService {
     final ok =
         await _reconcile(kind, company, cand, accessChanged: accessChanged);
     if (!ok) throw StateError('${_name(kind)} reconcile incomplete');
-    await prefs.setString(
-        lastSyncKey, DateTime.now().toUtc().toIso8601String());
+    await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
     return true;
   }
 
@@ -1856,10 +2142,7 @@ class HRService {
         await fetchAllVacations(companyCode);
         readScope.check();
         await _commitV2('hr-vacations', companyCode, v2Candidate);
-        await prefs.setString(
-          lastSyncKey,
-          DateTime.now().toUtc().toIso8601String(),
-        );
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
         readScope.check();
         return;
       }
@@ -1867,7 +2150,6 @@ class HRService {
       print("📡 [vacations] INCREMENTAL منذ $lastSyncValue");
 
       try {
-        final syncStartedAt = DateTime.now().toUtc();
         final sinceDt = DateTime.parse(lastSyncValue).toUtc();
         final effectiveSince = sinceDt.toIso8601String();
 
@@ -1887,7 +2169,7 @@ class HRService {
         if (changes.isEmpty) {
           print("⏭️ [vacations] لا يوجد تغييرات");
           readScope.check();
-          await prefs.setString(lastSyncKey, syncStartedAt.toIso8601String());
+          await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
           readScope.check();
           await _commitV2('hr-vacations', companyCode, v2Candidate);
           return;
@@ -1938,7 +2220,7 @@ class HRService {
         }
 
         readScope.check();
-        await prefs.setString(lastSyncKey, syncStartedAt.toIso8601String());
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
         readScope.check();
         await _commitV2('hr-vacations', companyCode, v2Candidate);
         print("✅ [vacations] تم تحديث ${changes.length} تغيير");
@@ -2037,6 +2319,10 @@ class HRService {
         return list.map((e) => HRAdjustmentModel.fromMap(e)).toList();
       } catch (e) {
         print("❌ [adjustments list] $e");
+        if (e is ReadAuthorizationChanged) rethrow;
+        // أوفلاين: نفس بيانات الشهر من الكاش
+        final cached = _localAdjustments(companyCode, month, branchCode);
+        if (cached.isNotEmpty) return cached;
         rethrow;
       }
     });
@@ -2124,9 +2410,34 @@ class HRService {
         return list.map((e) => HRAdjustmentModel.fromMap(e)).toList();
       } catch (e) {
         print("❌ [employee adjustments] $e");
+        if (e is ReadAuthorizationChanged) rethrow;
+        // أوفلاين: نفس بيانات الموظف من الكاش
+        final cached = _localAdjustments(companyCode, month, null)
+            .where((a) => a.employeeCode == employeeCode)
+            .toList();
+        if (cached.isNotEmpty) return cached;
         rethrow;
       }
     });
+  }
+
+  // تسويات شهر من الكاش فقط (بدون شبكة) — للعرض أوفلاين
+  List<HRAdjustmentModel> _localAdjustments(
+      String companyCode, String month, String? branchCode) {
+    final raw = _codingBox.get(_adjustmentsKey(companyCode));
+    if (raw is! List) return const [];
+    final models = raw
+        .whereType<Map>()
+        .map((e) => HRAdjustmentModel.fromMap(Map<String, dynamic>.from(e)))
+        .where((a) => !a.isDeleted)
+        .where((a) => a.month == month)
+        .where((a) => branchCode == null || a.branchCode == branchCode)
+        .toList();
+    final unique = <String, HRAdjustmentModel>{};
+    for (final m in models) {
+      unique['${m.id}_${m.employeeCode}_${m.type}_${m.amount}'] = m;
+    }
+    return unique.values.toList();
   }
 
   // يحفظ تسوية (خصم أو مكافأة أو سلفة)
@@ -2447,10 +2758,7 @@ class HRService {
         await fetchAllAdjustments(companyCode);
         readScope.check();
         await _commitV2('hr-adjustments', companyCode, v2Candidate);
-        await prefs.setString(
-          lastSyncKey,
-          DateTime.now().toUtc().toIso8601String(),
-        );
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
         readScope.check();
         return;
       }
@@ -2458,7 +2766,6 @@ class HRService {
       print("📡 [adjustments] INCREMENTAL منذ $lastSyncValue");
 
       try {
-        final syncStartedAt = DateTime.now().toUtc();
         final sinceDt = DateTime.parse(lastSyncValue).toUtc();
         final effectiveSince = sinceDt.toIso8601String();
 
@@ -2478,7 +2785,7 @@ class HRService {
         if (changes.isEmpty) {
           print("⏭️ [adjustments] لا يوجد تغييرات");
           readScope.check();
-          await prefs.setString(lastSyncKey, syncStartedAt.toIso8601String());
+          await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
           readScope.check();
           await _commitV2('hr-adjustments', companyCode, v2Candidate);
           return;
@@ -2529,7 +2836,7 @@ class HRService {
         }
 
         readScope.check();
-        await prefs.setString(lastSyncKey, syncStartedAt.toIso8601String());
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
         readScope.check();
         await _commitV2('hr-adjustments', companyCode, v2Candidate);
         print("✅ [adjustments] تم تحديث ${changes.length} تغيير");
@@ -2578,7 +2885,20 @@ class HRService {
         }
       }
 
-      // ---------- 2) Server fallback ----------
+      // صف الإعدادات غير موجود في صندوق اتعمل له full sync (المستخدم عنده مزامنة
+      // الإعدادات): السيرفر أصلًا بيرجع القيم الافتراضية، والسوكت بيضيف أي صف
+      // جديد. فمفيش طلب شبكة من الصفحة، بنرجّع الافتراضي من الكاش.
+      // مستخدم بدون مزامنة الإعدادات (مثلاً تقرير الرواتب فقط) صندوقه مش كامل،
+      // فيفضل الفولباك اللي بيخزّن الصف مرة واحدة.
+      if (_codingBox.containsKey(localKey) &&
+          SyncReadAccess.allows('employee_settings')) {
+        return HREmployeeSettingsModel(
+          companyCode: companyCode,
+          employeeCode: employeeCode,
+        );
+      }
+
+      // ---------- 2) Server fallback (قبل أول مزامنة فقط) ----------
       try {
         readScope.check();
         final response = await AuthHttp.get(
@@ -2837,10 +3157,7 @@ class HRService {
         await fetchAllEmployeeSettings(companyCode);
         readScope.check();
         await _commitV2('hr-settings', companyCode, v2Candidate);
-        await prefs.setString(
-          lastSyncKey,
-          DateTime.now().toUtc().toIso8601String(),
-        );
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
         readScope.check();
         return;
       }
@@ -2848,7 +3165,6 @@ class HRService {
       print("📡 [employee-settings] INCREMENTAL منذ $lastSyncValue");
 
       try {
-        final syncStartedAt = DateTime.now().toUtc();
         final sinceDt = DateTime.parse(lastSyncValue).toUtc();
         final effectiveSince = sinceDt.toIso8601String();
 
@@ -2873,7 +3189,7 @@ class HRService {
         if (changes.isEmpty) {
           print("⏭️ [employee-settings] لا يوجد تغييرات");
           readScope.check();
-          await prefs.setString(lastSyncKey, syncStartedAt.toIso8601String());
+          await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
           readScope.check();
           await _commitV2('hr-settings', companyCode, v2Candidate);
           return;
@@ -2918,7 +3234,7 @@ class HRService {
         }
 
         readScope.check();
-        await prefs.setString(lastSyncKey, syncStartedAt.toIso8601String());
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
         readScope.check();
         await _commitV2('hr-settings', companyCode, v2Candidate);
         print("✅ [employee-settings] تم تحديث ${changes.length} تغيير");
@@ -3110,6 +3426,15 @@ class HRService {
         syncAdjustments(),
         syncSettings(),
       ]);
+      readScope.check();
+
+      // شهور النافذة الناقصة: طلب واحد لكل شهر، مرة واحدة، مش لكل موظف.
+      // بس للأنواع اللي مزامنتها نجحت، عشان ما نكررش محاولة نوع فشل.
+      try {
+        await ensureWindowCoverage(companyCode,
+            attendance: results['attendance'] == 'ok',
+            adjustments: results['adjustments'] == 'ok');
+      } catch (_) {}
       readScope.check();
 
       return results;

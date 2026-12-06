@@ -25,15 +25,20 @@ class CompanyService {
   // منشئ خاص يربط مستمع تغيّر دليل الشركات
   CompanyService._() {
     AdminCacheEvents.companies.addListener(() {
+      // حدث تغيّر الدليل: المعروض يبقى من الكاش وإعادة التحقق خلفية.
       _verifiedScope = null;
       _revision++;
     });
     ReadAuthorizationEpoch.changes.addListener(() {
-      if (_verifiedScope?.isCurrent != true) {
-        _verifiedScope = null;
-        _revision++;
-        if (CachePartitions.isBoxOpen(_boxName)) _box.delete(_allKey);
-      }
+      _revision++;
+      if (_verifiedScope?.isCurrent == true) return;
+      final permissions = PermissionsService();
+      // رفض نهائي فقط (isLoaded false = تحقق جارٍ بقبض مؤقت)؛ تغيّر الحساب
+      // أو الشركة يعني قسم تخزين آخر، فالبيانات القديمة غير مفتوحة أصلًا.
+      if (!permissions.isLoaded || permissions.isSuperAdmin) return;
+      _verifiedScope = null;
+      if (CachePartitions.isBoxOpen(_boxName))
+        _box.deleteAll([_allKey, 'verified_$_allKey']);
     });
   }
   ReadAuthorizationSnapshot? _verifiedScope;
@@ -73,9 +78,16 @@ class CompanyService {
   // ============================================================
 
   // يعيد الشركات من التخزين المحلي
+  /// كاش أولًا: صندوق القسم نفسه مربوط بالمستخدم والشركة، والعرض مشروط
+  /// ببقاء صلاحية السوبر أدمن. آخر نسخة محفوظة تفضل معروضة لحد ما
+  /// إعادة التحقق الخلفية ترجع.
   List<Map<String, dynamic>> getCompaniesFromHive() {
-    if (!hasSnapshot) return [];
+    if (!PermissionsService().isLoaded || !PermissionsService().isSuperAdmin)
+      return [];
+    final scope = _verifiedScope;
+    if (scope != null && !scope.sameContext) return [];
     try {
+      if (_box.get('verified_$_allKey') != true) return [];
       final raw = _box.get(_allKey);
       if (raw is List) {
         return raw
@@ -109,6 +121,7 @@ class CompanyService {
       try {
         final response = await AuthHttp.get(
           Uri.parse('$baseUrl/auth/companies/all?admin_job_code=$adminJobCode'),
+          interactive: true,
         );
 
         if (response.statusCode != 200) {
@@ -136,8 +149,9 @@ class CompanyService {
         if (!PermissionsService().isSuperAdmin || revision != _revision)
           throw const ReadAuthorizationChanged();
         _verifiedScope = scope;
-        await _box.put(_allKey, companies);
-        if (!scope.isCurrent || revision != _revision) _verifiedScope = null;
+        await _box.putAll({_allKey: companies, 'verified_$_allKey': true});
+        // لقطة قديمة (عهد متغير) تعني إعادة تحقق لاحقة، لا مسح المعروض.
+        if (!scope.sameContext) _verifiedScope = null;
 
         print('✅ [Companies] تم حفظ ${companies.length} شركة في Hive');
       } catch (e) {
@@ -264,7 +278,7 @@ class CompanyService {
     return CachePartitions.run(() async {
       _verifiedScope = null;
       _revision++;
-      await _box.delete(_allKey);
+      await _box.deleteAll([_allKey, 'verified_$_allKey']);
     });
   }
 }

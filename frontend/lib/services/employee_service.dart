@@ -1,5 +1,6 @@
 // frontend/lib/services/employee_service.dart
 import 'cache_partitions.dart';
+import 'server_clock.dart';
 import 'read_authorization_snapshot.dart';
 
 import 'dart:async';
@@ -18,6 +19,8 @@ import 'offline_write_queue.dart';
 
 // خدمة الموظفين: تجلب بيانات الموظفين وتخزنها محليًا وتزامنها مع الخادم
 class EmployeeService {
+  // آخر توقيت سيرفر من رد latest-cursor (لا نستخدم ساعة الجهاز)
+  String? _lastServerTime;
   // ============================================================
   // API
   // ============================================================
@@ -230,15 +233,13 @@ class EmployeeService {
       // جهاز جديد
       // ----------------------------------------------------------
 
+      final v2Candidate = await _captureV2(companyCode);
       if (lastSyncValue == null || lastSyncValue.isEmpty) {
         print("📥 الموظفين: لا يوجد lastSync → FULL SYNC");
 
         await fetchAllEmployees(companyCode);
         readScope.check();
-        await prefs.setString(
-          lastSyncKey,
-          DateTime.now().toUtc().toIso8601String(),
-        );
+        await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
         readScope.check();
 
         return;
@@ -251,7 +252,6 @@ class EmployeeService {
       print("📡 الموظفين: INCREMENTAL SYNC منذ $lastSyncValue");
 
       try {
-        final v2Candidate = await _captureV2(companyCode);
         // The server feed was re-applied since this device last reconciled: one full reconcile that
         // REPLACES the cached list (rows gone from the server or hidden from this viewer disappear).
         final String? storedEpoch = prefs.getString(v2EpochKey(companyCode));
@@ -259,10 +259,9 @@ class EmployeeService {
             storedEpoch != null &&
             storedEpoch != v2Candidate.epoch) {
           print("📥 الموظفين: feed epoch changed → FULL SYNC");
-          final startedAt = DateTime.now().toUtc();
           await fetchAllEmployees(companyCode);
           readScope.check();
-          await prefs.setString(lastSyncKey, startedAt.toIso8601String());
+          await ServerClock.store((k, v) => prefs.setString(k, v), lastSyncKey, _lastServerTime);
           return;
         }
 
@@ -462,6 +461,8 @@ class EmployeeService {
           .timeout(const Duration(seconds: 5));
       if (r.statusCode != 200) return null;
       final m = jsonDecode(r.body);
+      _lastServerTime =
+          m is Map ? ServerClock.fromPayload(Map<String, dynamic>.from(m)) : null;
       if (m is! Map ||
           m['invalid'] == true ||
           m['next_cursor'] is! String ||

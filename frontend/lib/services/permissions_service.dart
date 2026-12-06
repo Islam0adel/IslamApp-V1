@@ -2870,14 +2870,60 @@ class PermissionsService extends ChangeNotifier {
 
   // يعيد نطاق تغطية الموارد البشرية
   /// قائمة الموظفين المرئيين (null = الكل في الفروع المسموحة)
-  String get hrCoverageScope => jsonEncode([
+  String get hrCoverageScope => jsonEncode(_canonicalScope([
         FirebaseAuth.instance.currentUser?.uid,
         _currentRole,
         _companyPolicyActive,
         _permissions?['الموارد البشرية'],
-        _allowedBranchCodes,
-        _hrViewableEmployees
-      ]);
+        _sortedOrNull(_allowedBranchCodes),
+      ]));
+
+  // نطاق تغطية موظف واحد: نفس النطاق بدون قائمة المرئيين.
+  // تغيير قائمة المرئيين بيتعالج بحذف تغطية الموظف الخارج فقط، مش كل الشهور.
+  String get hrEmployeeCoverageScope => jsonEncode(_canonicalScope([
+        FirebaseAuth.instance.currentUser?.uid,
+        _currentRole,
+        _companyPolicyActive,
+        _permissions?['الموارد البشرية'],
+        _sortedOrNull(_allowedBranchCodes),
+      ]));
+
+  // ملاحظة: قائمة المرئيين (_hrViewableEmployees) مش جزء من بصمة التغطية،
+  // لأنها بتتحمّل من Hive وبتتحدّث بعدين، فأي اختلاف فيها كان بيلغي كل علامات
+  // '*' لكل الشهور عند كل تشغيل. ظهور صفوف الموظفين نفسه محكوم بـcanViewEmployee
+  // و_ordinaryTarget، مش بعلامة التغطية.
+  // بصمة النطاق لازم تكون ثابتة بين التشغيلات: الصلاحيات بتتحمّل من مصادر
+  // مختلفة (Hive، ملف الصلاحيات المخزّن، الافتراضي، السيرفر) وترتيب المفاتيح
+  // مش مضمون، فبنرتّب المفاتيح والقوائم (مجموعات) قبل الـjsonEncode. نفس
+  // المحتوى = نفس البصمة، ومفيش توسيع في الصلاحيات.
+  static List<String>? _sortedOrNull(Iterable<dynamic>? values) {
+    if (values == null) return null;
+    final list = values.map((e) => e.toString()).toList()..sort();
+    return list;
+  }
+
+  /// يقارن بصمة نطاق مخزّنة (نص JSON) بالبصمة الحالية بعد ترتيب المفاتيح
+  /// والقوائم، فبصمة قديمة اتكتبت بترتيب مختلف تفضل مطابقة.
+  static bool scopeMatches(dynamic stored, String current) {
+    if (stored is! String) return false;
+    if (stored == current) return true;
+    try {
+      return jsonEncode(_canonicalScope(jsonDecode(stored))) == current;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static dynamic _canonicalScope(dynamic value) {
+    if (value is Map) {
+      final keys = value.keys.map((k) => k.toString()).toList()..sort();
+      return {for (final k in keys) k: _canonicalScope(value[k])};
+    }
+    if (value is Iterable) {
+      return value.map(_canonicalScope).toList();
+    }
+    return value;
+  }
 
   // يعيد الموظفين الذين يحق للمستخدم عرضهم
   List<String>? get hrViewableEmployees => _hrViewableEmployees;

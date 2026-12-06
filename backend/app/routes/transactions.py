@@ -1,6 +1,8 @@
 # backend/app/routes/transactions.py
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
+from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 
@@ -833,6 +835,12 @@ async def get_transactions_from_serial(
 
 
 # مسار حذف معاملة
+# نية الحذف: العميل بيسمّي نسخة السجل اللي شافها قبل الحذف
+class TransactionDeleteIntent(BaseModel):
+    operation_id: Optional[str] = None
+    base_updated_at: Optional[str] = None
+
+
 @router.delete(
     "/delete/{company_code}/{branch_code}/{serial}"
 )
@@ -842,6 +850,7 @@ async def delete_transaction(
     branch_code: str,
     serial: int,
     db: AsyncSession = Depends(get_db),
+    intent: Optional[TransactionDeleteIntent] = Body(default=None),
 ):
     _profile = _require_any(request, ["الحذف"])
 
@@ -889,6 +898,20 @@ async def delete_transaction(
                     f"branch_{branch_code}_{serial}"
                 ),
             }
+
+        # نسخة أصل إلزامية على الحذف للعميل الجديد: لو الإذن اتعدل بعد ما
+        # المستخدم شافه، الحذف يترفض بـ409 بدل ما يمسح تعديل حد تاني.
+        if intent is not None and intent.operation_id:
+            if not intent.base_updated_at:
+                raise HTTPException(409, "أعد تحميل الإذن قبل الحذف لتأكيد نسخته الحالية")
+            def _stamp(value):
+                parsed = value if isinstance(value, datetime.datetime) else datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+                return parsed.replace(tzinfo=datetime.timezone.utc) if parsed.tzinfo is None else parsed.astimezone(datetime.timezone.utc)
+            try:
+                if _stamp(intent.base_updated_at) != _stamp(tx.updated_at):
+                    raise HTTPException(409, "تم تعديل هذا الإذن من مستخدم آخر. أعد تحميله ثم أعد الحذف")
+            except (ValueError, TypeError, AttributeError):
+                raise HTTPException(400, "تاريخ النسخة المراد حذفها غير صالح")
 
         # ------------------------------------------------------
         # Soft Delete

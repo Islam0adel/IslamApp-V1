@@ -48,12 +48,52 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
       (_scope?.isCurrent ?? false) &&
       PermissionsService().isSuperAdmin;
 
+  static const String _cacheBox = 'policy_review_box';
+
+  // يقرأ آخر مراجعة محفوظة لهذا القسم (نفس المستخدم والشركة)
+  Map<String, dynamic>? _cachedReview() {
+    try {
+      if (!CachePartitions.isBoxOpen(_cacheBox)) return null;
+      final raw = CachePartitions.box(_cacheBox).get(_cacheKey);
+      if (raw is! Map) return null;
+      return Map<String, dynamic>.from(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // يحفظ المراجعة المتحققة للعرض الفوري في الفتحة القادمة
+  Future<void> _storeReview(Map<String, dynamic> value) async {
+    try {
+      if (!CachePartitions.isBoxOpen(_cacheBox)) return;
+      await CachePartitions.box(_cacheBox).put(_cacheKey, value);
+    } catch (_) {}
+  }
+
+  // يعيد مفتاح المراجعة لهذه الشركة داخل القسم الحالي
+  String get _cacheKey => 'review_${widget.companyCode}';
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
     super.initState();
     ReadAuthorizationEpoch.changes.addListener(_authorityChanged);
     PermissionsService().addListener(_authorityChanged);
+    // كاش أولًا: اعرض آخر نسخة محفوظة للقراءة فقط، والتحقق في الخلفية.
+    if (PermissionsService().isSuperAdmin) {
+      final cached = _cachedReview();
+      if (cached != null) {
+        final configuration = cached['draft'] ??
+            cached['active'] ??
+            {
+              'company_permissions': <String, dynamic>{},
+              'admin_profiles': <String, dynamic>{}
+            };
+        _review = cached;
+        _configuration = Map<String, dynamic>.from(
+            jsonDecode(jsonEncode(configuration)) as Map);
+      }
+    }
     _load();
   }
 
@@ -131,8 +171,9 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
         if (!PermissionsService().isSuperAdmin)
           throw StateError('هذه المراجعة خاصة بصاحب البرنامج');
         final scope = await ReadAuthorizationSnapshot.capture();
-        final value =
-            await _decode(await AuthHttp.get(Uri.parse('$_base/review')));
+        final value = await _decode(await AuthHttp.get(
+            Uri.parse('$_base/review'),
+            interactive: true));
         scope.check();
         if (!mounted) return;
         final configuration = value['draft'] ??
@@ -141,17 +182,28 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
               'company_permissions': <String, dynamic>{},
               'admin_profiles': <String, dynamic>{}
             };
+        final keepEdits = _dirty;
         setState(() {
           _scope = scope;
           _review = value;
-          _configuration = _object(jsonDecode(jsonEncode(configuration)));
-          _dirty = false;
+          // تعديلات المستخدم غير المحفوظة لا تُستبدل بتحديث خلفي؛ الحفظ نفسه
+          // بيرفض بـ409 لو النسخة اتغيرت.
+          if (!keepEdits) {
+            _configuration = _object(jsonDecode(jsonEncode(configuration)));
+            _dirty = false;
+          }
         });
+        if (scope.isCurrent) await _storeReview(value);
       } catch (error) {
         if (mounted)
           setState(() {
-            _review = null;
-            _error = error.toString();
+            if (_review == null) {
+              _review = null;
+              _error = error.toString();
+            } else {
+              // المعروض آخر نسخة محفوظة، والتحقق الخلفي فشل.
+              _error = 'تعذر تحديث المراجعة الآن. المعروض آخر نسخة محفوظة: $error';
+            }
           });
       } finally {
         if (mounted) setState(() => _busy = false);

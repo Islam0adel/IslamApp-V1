@@ -1,4 +1,6 @@
 // frontend/lib/views/dashboard/stock_balance_page.dart
+import 'dart:async';
+
 import '../../services/cache_partitions.dart';
 
 import 'package:flutter/material.dart';
@@ -40,6 +42,10 @@ class _StockBalancePageState extends State<StockBalancePage> {
   bool _isLoading = false;
   bool _hasData = false;
 
+  // تحديث لحظي من صندوق الجرد المحلي (بدون أي طلب شبكة)
+  final List<StreamSubscription> _boxSubs = [];
+  Timer? _watchDebounce;
+
   List<Map<String, String>> _stores = [];
 
   // يهيّئ حالة الشاشة عند إنشائها
@@ -49,7 +55,37 @@ class _StockBalancePageState extends State<StockBalancePage> {
 
     _selectedBranchCode = widget.selectedBranchCode;
 
+    // أي تغيير في صناديق الجرد والحركات (من WebSocket أو مزامنة خلفية) يعيد الحساب من المحلي
+    for (final name in const [
+      'inventory_box',
+      'sales_box',
+      'sales_returns_box',
+      'stock_transfers_box',
+      'commercial_stock_events_box',
+    ]) {
+      _boxSubs.add(CachePartitions.box(name).watch().listen((_) {
+        _watchDebounce?.cancel();
+        _watchDebounce = Timer(const Duration(milliseconds: 300), () {
+          if (!mounted) return;
+          if (_isLoading) return;
+          // لا إعادة تحميل فوق حوار أو شاشة مفتوحة
+          if (ModalRoute.of(context)?.isCurrent != true) return;
+          _calculateBalances(refreshEvents: false);
+        });
+      }));
+    }
+
     _loadDropdowns();
+  }
+
+  // يحرّر الموارد المستخدمة عند إغلاق الشاشة
+  @override
+  void dispose() {
+    _watchDebounce?.cancel();
+    for (final sub in _boxSubs) {
+      sub.cancel();
+    }
+    super.dispose();
   }
 
   // ============================================================
@@ -163,7 +199,7 @@ class _StockBalancePageState extends State<StockBalancePage> {
   // ============================================================
 
   // يحسب أرصدة المخزون
-  Future<void> _calculateBalances() async {
+  Future<void> _calculateBalances({bool refreshEvents = false}) async {
     return CachePartitions.run(() async {
       if (_selectedBranchCode == null || _selectedStoreCode == null) {
         if (!mounted) return;
@@ -189,6 +225,7 @@ class _StockBalancePageState extends State<StockBalancePage> {
           branchCode: _selectedBranchCode!,
           storeCode: _selectedStoreCode!,
           toDate: _selectedDate,
+          refreshEvents: refreshEvents,
         );
 
         if (!mounted) return;
@@ -937,7 +974,8 @@ class _StockBalancePageState extends State<StockBalancePage> {
               Icons.refresh,
               color: AppTheme.textMainFor(context),
             ),
-            onPressed: _calculateBalances,
+            // التحديث اليدوي فقط هو اللي بيروح للسيرفر
+            onPressed: () => _calculateBalances(refreshEvents: true),
             tooltip: 'تحديث',
           ),
         ],

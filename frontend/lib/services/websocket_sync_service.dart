@@ -51,6 +51,10 @@ class WebSocketSyncService {
 
   WebSocketChannel? _channel;
 
+  // منتظرو رد pong على فحص الحياة، ووقت آخر رسالة واردة
+  final _pongWaiters = <Completer<void>>[];
+  DateTime? lastInboundAt;
+
   String? _companyCode;
   String? _baseUrl;
 
@@ -260,6 +264,41 @@ class WebSocketSyncService {
   }
 
   // ============================================================
+  // 1.b فحص حياة السوكت
+  // ============================================================
+
+  // يفحص أن السوكت عايش فعلًا: متصل + القناة مفتوحة + رد pong في الوقت
+  /// العلم المحلي قد يبقى مفتوحًا بعد نوم الجهاز أو تغيّر الشبكة، فالفحص
+  /// يرسل ping وينتظر pong؛ غياب الرد يعني سوكت ميت.
+  Future<bool> verifyAlive(
+      {Duration timeout = const Duration(seconds: 4)}) async {
+    final channel = _channel;
+    if (!isConnected || channel == null || channel.closeCode != null)
+      return false;
+    final waiter = Completer<void>();
+    _pongWaiters.add(waiter);
+    try {
+      channel.sink.add('ping');
+      await waiter.future.timeout(timeout);
+      return true;
+    } on TimeoutException {
+      return false;
+    } catch (_) {
+      return false;
+    } finally {
+      _pongWaiters.remove(waiter);
+    }
+  }
+
+  // يقطع الاتصال الحالي ويتصل من جديد فورًا (استكمال من آخر نقطة محفوظة)
+  Future<void> reconnectNow() async {
+    final company = _companyCode;
+    if (company == null || company.isEmpty) return;
+    disconnect();
+    await connect(company);
+  }
+
+  // ============================================================
   // 2. إعادة الاتصال
   // ============================================================
 
@@ -414,6 +453,15 @@ class WebSocketSyncService {
       final Map<String, dynamic> data = Map<String, dynamic>.from(decoded);
 
       final String type = data['type']?.toString() ?? '';
+      lastInboundAt = DateTime.now();
+
+      // رد فحص الحياة: السوكت عايش فعلًا مش بس العلم المحلي مفتوح.
+      if (type == 'pong') {
+        for (final waiter in List<Completer<void>>.from(_pongWaiters)) {
+          if (!waiter.isCompleted) waiter.complete();
+        }
+        return;
+      }
 
       // تأكيد نجاح المصادقة قبل اعتبار WebSocket متصلًا.
       if (type == 'auth_success') {

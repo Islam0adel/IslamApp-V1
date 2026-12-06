@@ -1,4 +1,6 @@
 // frontend/lib/views/dashboard/supplier_history_page.dart
+import 'dart:async';
+
 import '../../services/cache_partitions.dart';
 
 import '../widgets/glass_dropdown.dart';
@@ -89,6 +91,10 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
   SupplierTransactionModel? _selectedTransaction;
   bool _showDetails = false;
 
+  // تحديث لحظي من صندوق الموردين المحلي (بدون أي طلب شبكة)
+  StreamSubscription? _supplierSub;
+  Timer? _watchDebounce;
+
   // إجماليات الفترة
   double _totalPurchases = 0.0;
   double _totalSettlements = 0.0;
@@ -108,6 +114,17 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
     super.initState();
     _selectedSupplierCode = 'all';
     _filterStore = 'all';
+    // أي تغيير في صندوق الموردين (من WebSocket أو مزامنة خلفية) يعيد التحميل من المحلي
+    _supplierSub = CachePartitions.box('supplier_box').watch().listen((_) {
+      _watchDebounce?.cancel();
+      _watchDebounce = Timer(const Duration(milliseconds: 300), () {
+        if (!mounted) return;
+        if (_isLoading || _isInitializing || _showDetails) return;
+        // لا إعادة تحميل فوق حوار أو شاشة مفتوحة
+        if (ModalRoute.of(context)?.isCurrent != true) return;
+        _loadData();
+      });
+    });
     _widenForFocus();
     _initialize();
   }
@@ -2359,6 +2376,8 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _watchDebounce?.cancel();
+    _supplierSub?.cancel();
     _focusCtl.dispose();
     super.dispose();
   }
