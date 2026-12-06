@@ -38,7 +38,8 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
     super.initState();
     PermissionsService().addListener(_scopeChanged);
     AdminCacheEvents.companies.addListener(_directoryChanged);
-    _refresh();
+    // كاش أولًا: اعرض المحفوظ فورًا وأعد التحقق في الخلفية.
+    _loadFromHive();
   }
 
   // يستجيب لتغيّر دليل الشركات

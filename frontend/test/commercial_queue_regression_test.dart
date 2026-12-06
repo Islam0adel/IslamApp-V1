@@ -577,19 +577,42 @@ void main() {
             (r) async => http.Response(jsonEncode([sale('fresh')]), 200)));
   });
 
-  test('B20 first sync watermark starts before its request, not after response',
+  test('B20 first sync never records the device clock as its watermark',
       () async {
     SharedPreferences.setMockInitialValues({});
-    DateTime? requestAt;
     await http.runWithClient(() async {
       await CommercialService().syncChangesFromServer('sales', 'C1');
       final prefs = await SharedPreferences.getInstance();
-      final recorded = DateTime.parse(prefs.getString('last_sync_sales_C1')!);
-      expect(recorded.isAfter(requestAt!), false);
+      // الرد مفيهوش أي توقيت سيرفر، فمافيش كتابة: ساعة الجهاز ممنوعة كنقطة استكمال.
+      expect(prefs.getString('last_sync_sales_C1'), isNull);
+    }, () => MockClient((r) async => http.Response('[]', 200)));
+  });
+
+  test('B20b the watermark comes from the server clock when the feed returns it',
+      () async {
+    SharedPreferences.setMockInitialValues(
+        {'last_sync_sales_C1': '2026-01-01T00:00:00.000Z'});
+    await http.runWithClient(() async {
+      await CommercialService().syncChangesFromServer('sales', 'C1');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('last_sync_sales_C1'),
+          '2026-12-06T09:00:00.000Z');
     },
         () => MockClient((r) async {
-              requestAt = DateTime.now().toUtc();
-              await Future<void>.delayed(const Duration(milliseconds: 20));
+              if (r.url.queryParameters.containsKey('cursor')) {
+                return http.Response(
+                    jsonEncode({
+                      'invalid': false,
+                      'items': <dynamic>[],
+                      'next_cursor': '10:1',
+                      'has_more': false,
+                      'scope': 'all',
+                      'access': 'full',
+                      'epoch': 'e1',
+                      'server_time': '2026-12-06T09:00:00+00:00',
+                    }),
+                    200);
+              }
               return http.Response('[]', 200);
             }));
   });

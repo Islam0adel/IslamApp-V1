@@ -182,7 +182,8 @@ class _HRDashboardPageState extends State<HRDashboardPage> {
         return;
       }
       setState(() {
-        _isLoading = true;
+        // سبينر بس لو مفيش أرقام معروضة أصلًا: القراءة محلية فبتخلص فورًا.
+        _isLoading = !_employeesLoaded && !_attendanceLoaded;
         _employeesLoaded = false;
         _attendanceLoaded = false;
       });

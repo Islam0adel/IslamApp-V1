@@ -118,7 +118,23 @@ class _BranchSalariesPageState extends State<BranchSalariesPage> {
     return CachePartitions.run(() async {
       if (_companyCode.isEmpty) return;
 
-      setState(() => _isLoading = true);
+      // عرض فوري من الكاش (مهما كان عمره) بدون سبينر وبدون طلب شبكة،
+      // وبعدها الحساب المحلي/التحديث بيحدّث الشاشة.
+      final cached = await _reportService.peekBranchTotals(
+        companyCode: _companyCode,
+        month: _selectedMonth,
+        branchCode: _selectedBranch,
+      );
+      if (!mounted) return;
+      if (cached != null) {
+        setState(() {
+          _data = cached;
+          _isLoading = false;
+          _hasLoaded = true;
+        });
+      } else {
+        setState(() => _isLoading = true);
+      }
 
       try {
         final data = await _reportService.getBranchSalariesTotals(

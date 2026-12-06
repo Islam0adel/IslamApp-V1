@@ -60,8 +60,9 @@ void main() {
       expect(companies.getCompaniesFromHive().single['code'], 'C1');
       expect(calls, 1);
       AdminCacheEvents.companyDirectory();
+      // كاش أولًا: الحدث يجعل اللقطة قديمة ويعيد التحقق، لكن المعروض يبقى.
       expect(companies.hasSnapshot, false);
-      expect(companies.getCompaniesFromHive(), isEmpty);
+      expect(companies.getCompaniesFromHive().single['code'], 'C1');
       await companies.fetchAllCompanies();
       expect(calls, 2);
       PermissionsService().debugSetPermissionsForTest({}, role: 'employee', branches: ['B1']);
@@ -86,17 +87,37 @@ void main() {
     }, () => MockClient((r) async {calls++; return reply([]);}));
   });
   test(
-      'epoch-only revocation purges the actual account cache without a later permissions notification',
+      'epoch-only change keeps the rows displayed and forces a background re-read',
+      () async {
+    var calls = 0;
+    await http.runWithClient(() async {
+      await service.fetchAllUsers(companyCode: 'C1');
+      final box = Hive.box('users_box');
+      expect(box.isNotEmpty, true);
+      ReadAuthorizationEpoch.invalidate();
+      // كاش أولًا: العهد المتغير لا يمسح المعروض، لكن اللقطة بقت قديمة
+      // فالفتحة التالية تعيد القراءة في الخلفية.
+      expect(service.getUsersFromHive(companyCode: 'C1').single['name'],
+          'private');
+      expect(service.hasUsersSnapshot(companyCode: 'C1'), false);
+      expect(box.isEmpty, true == false);
+      await service.ensureUsers(companyCode: 'C1');
+      expect(calls, 2);
+    }, () => MockClient((request) async {
+          calls++;
+          return reply(rows('private'));
+        }));
+  });
+  test('definitive access denial purges the account cache immediately',
       () async {
     await http.runWithClient(() => service.fetchAllUsers(companyCode: 'C1'),
         () => MockClient((request) async => reply(rows('private'))));
     final box = Hive.box('users_box');
     expect(box.isNotEmpty, true);
-    final removed = box
-        .watch()
-        .firstWhere((event) => event.deleted)
-        .timeout(const Duration(seconds: 2));
-    ReadAuthorizationEpoch.invalidate();
+    final removed =
+        box.watch().firstWhere((event) => event.deleted).timeout(
+            const Duration(seconds: 2));
+    PermissionsService().setRole('employee');
     expect(service.getUsersFromHive(companyCode: 'C1'), isEmpty);
     await removed;
     expect(box.isEmpty, true);
@@ -130,8 +151,10 @@ void main() {
       identity.currentUid = 'uid-B';
       expect(cached(), isEmpty);
       identity.currentUid = 'uid-A';
+      // كاش أولًا: عهد متغير لا يخفي المعروض؛ القِدَم يجعل إعادة القراءة لازمة.
       ReadAuthorizationEpoch.invalidate();
-      expect(cached(), isEmpty);
+      expect(cached().single['name'], 'fresh');
+      expect(service.hasUsersSnapshot(companyCode: 'C1'), false);
     });
     for (final changed in ['owner', 'company', 'revoke-regrant']) {
       test('$kind late response cannot cross $changed', () async {

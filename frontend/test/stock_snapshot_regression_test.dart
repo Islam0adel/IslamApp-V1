@@ -91,7 +91,9 @@ void main() {
             companyCode: 'C1',
             branchCode: 'B1',
             storeCode: 'S1',
-            toDate: DateTime(2026, 11, 22));
+            toDate: DateTime(2026, 11, 22),
+            // تحديث يدوي صراحة (الافتراضي بقى من الكاش بدون طلب شبكة)
+            refreshEvents: true);
         final quantity = result.single['quantity'];
         // One edited record contributes 3 exactly once.
         expect(quantity, kind == 'sales' ? 7.0 : 13.0);
@@ -161,7 +163,10 @@ void main() {
           companyCode: 'C1',
           branchCode: 'B1',
           storeCode: store,
-          toDate: day ?? DateTime(2026, 11, 22));
+          toDate: day ?? DateTime(2026, 11, 22),
+          // العقد الجديد: الافتراضي قراءة من الكاش بدون شبكة. هنا بنطلب التحديث
+          // اليدوي صراحة لأن الاختبار بيحاكي لقطة السيرفر قبل الحساب.
+          refreshEvents: true);
       return rows.isEmpty ? 0 : (rows.single['quantity'] as num).toDouble();
     },
         () => MockClient((r) async => http.Response(

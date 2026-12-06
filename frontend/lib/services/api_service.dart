@@ -241,14 +241,15 @@ class ApiService {
 
   // يجلب مستخدمي الشركة
   /// جلب مستخدمي الشركة (حسب صلاحية الأدمن)
-  Future<List<dynamic>> getCompanyUsers({String? companyCode}) async {
+  Future<List<dynamic>> getCompanyUsers(
+      {String? companyCode, bool interactive = false}) async {
     final uri = Uri.parse('$baseUrl/auth/company-users').replace(
       queryParameters: {
         if (companyCode != null && companyCode.isNotEmpty)
           'company_code': companyCode,
       },
     );
-    final response = await AuthHttp.get(uri);
+    final response = await AuthHttp.get(uri, interactive: interactive);
     if (response.statusCode == 200) {
       final decoded = jsonDecode(response.body);
       if (decoded is List) return decoded;
@@ -428,10 +429,11 @@ class ApiService {
   /// جلب طلبات الانضمام (للأدمن)
   Future<List<dynamic>> getRegistrationRequests({
     String status = 'pending',
+    bool interactive = false,
   }) async {
     final uri = Uri.parse('$baseUrl/auth/admin/registration-requests')
         .replace(queryParameters: {'status': status});
-    final response = await AuthHttp.get(uri);
+    final response = await AuthHttp.get(uri, interactive: interactive);
     if (response.statusCode == 200) {
       final decoded = jsonDecode(response.body);
       if (decoded is List) return decoded;

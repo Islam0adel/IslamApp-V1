@@ -1,5 +1,6 @@
 // frontend/lib/services/daily_service.dart
 import 'cache_partitions.dart';
+import 'server_clock.dart';
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'journal_save_client.dart';
@@ -388,7 +389,6 @@ class DailyService {
         // أي تغيير يحصل بعده سيظهر في المرة القادمة.
         // --------------------------------------------------------
 
-        final DateTime syncStartedAt = DateTime.now().toUtc();
 
         // --------------------------------------------------------
         // آخر وقت مزامنة
@@ -417,6 +417,8 @@ class DailyService {
         final String? v2Cursor = prefs.getString(v2Key);
         String? v2Next;
         String? v2Bootstrap;
+        // ساعة السيرفر من رد الفيد: نقطة الاستكمال تتعتمد عليها لا ساعة الجهاز.
+        String? serverTime;
         final List<dynamic> changes = <dynamic>[];
 
         final Stopwatch swFetch = Stopwatch()..start();
@@ -447,11 +449,14 @@ class DailyService {
                 fetchLatest: () => _fetchLatestCursor(companyCode),
                 fullSync: () => syncAllTransactions(companyCode),
               );
-              await prefs.setString(
-                  lastSyncKey, DateTime.now().toUtc().toIso8601String());
+              await ServerClock.store(
+                  (k, v) => prefs.setString(k, v),
+                  lastSyncKey,
+                  ServerClock.fromPayload(body));
               return;
             }
             changes.addAll(body['items'] as List);
+            serverTime = (body['server_time'] as String?) ?? serverTime;
             cur = body['next_cursor'].toString();
             if (body['has_more'] != true) break;
             if (++guard > 500) throw Exception('v2 paging guard');
@@ -569,10 +574,8 @@ class DailyService {
         // تحديث lastSync فقط بعد نجاح العملية كاملة
         // --------------------------------------------------------
 
-        await prefs.setString(
-          lastSyncKey,
-          syncStartedAt.toIso8601String(),
-        );
+        await ServerClock.store(
+            (k, v) => prefs.setString(k, v), lastSyncKey, serverTime);
 
         if (v2Next != null) {
           await prefs.setString(v2Key, v2Next);
@@ -724,6 +727,57 @@ class DailyService {
 
   static const journalPendingBoxName = 'journal_pending_box';
   late final JournalQueueAdapter _journalAdapter = JournalQueueAdapter(this);
+
+  // يرجّع نسخة الإذن المحفوظة على الجهاز (بعد تحديثها من السيرفر)
+  Future<Map<String, dynamic>?> cachedJournalRecord(
+      String companyCode, String branch, int serial) async {
+    final box = _transactionBox;
+    for (final key in box.keys.toList()) {
+      final raw = box.get(key);
+      if (raw is! List) continue;
+      for (final item in raw.whereType<Map>()) {
+        if (item['company_code']?.toString() != companyCode) continue;
+        if (branch.isNotEmpty &&
+            item['branch_code']?.toString() != branch) continue;
+        if (int.tryParse(item['serial']?.toString() ?? '') != serial) continue;
+        return Map<String, dynamic>.from(item);
+      }
+    }
+    return null;
+  }
+
+  // يعيد عملية إذن مرفوضة للطابور بعد دمجها على النسخة الجديدة
+  Future<void> rebasePendingSave(
+      String key, Map<String, dynamic> merged) async {
+    final queue = await _journalQueueBox();
+    final raw = queue.get(key);
+    if (raw is! Map) return;
+    final op = Map<String, dynamic>.from(raw);
+    op['data'] = merged;
+    op['blocked_conflict'] = false;
+    op['last_error'] = '';
+    op['attempted'] = false;
+    op['revision'] = JournalSaveIntent.newId();
+    await queue.put(key, op);
+  }
+
+  // يعيد عملية حذف إذن مرفوضة للطابور بالنسخة الجديدة
+  Future<void> rebasePendingDelete(String key, String base) async {
+    final queue = await _journalQueueBox();
+    final raw = queue.get(key);
+    if (raw is! Map) return;
+    final op = Map<String, dynamic>.from(raw);
+    final data = op['data'] is Map
+        ? Map<String, dynamic>.from(op['data'] as Map)
+        : <String, dynamic>{};
+    if (base.isNotEmpty) data['base_updated_at'] = base;
+    op['data'] = data;
+    op['blocked_conflict'] = false;
+    op['last_error'] = '';
+    op['attempted'] = false;
+    op['revision'] = JournalSaveIntent.newId();
+    await queue.put(key, op);
+  }
 
   Future<Box> _journalQueueBox() async =>
       CachePartitions.isBoxOpen(journalPendingBoxName)
@@ -1717,9 +1771,17 @@ class JournalQueueAdapter extends QueueSectionAdapter {
           serial = int.tryParse(st['serial']?.toString() ?? '') ?? 0;
         }
         if (serial <= 0) return const QueueUploadResult.ok();
-        final r = await AuthHttp.delete(Uri.parse(
-                '$_base/delete/${Uri.encodeComponent(company)}/${Uri.encodeComponent(branch)}/$serial'))
-            .timeout(const Duration(seconds: 15));
+        final deleteBase = data['base_updated_at']?.toString();
+        final r = await AuthHttp.delete(
+            Uri.parse(
+                '$_base/delete/${Uri.encodeComponent(company)}/${Uri.encodeComponent(branch)}/$serial'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              if (deleteBase != null && deleteBase.isNotEmpty) ...{
+                'operation_id': data['operation_id']?.toString(),
+                'base_updated_at': deleteBase,
+              }
+            })).timeout(const Duration(seconds: 15));
         if (r.statusCode == 200 || r.statusCode == 404) {
           return const QueueUploadResult.ok();
         }

@@ -12,6 +12,8 @@ class FeedNotApplied(RuntimeError):
     handler answers the "disabled" fallback instead of HTTP 500."""
 
 
+from datetime import datetime, timezone
+
 from sqlalchemy import text, bindparam, String
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -44,7 +46,8 @@ async def fetch(db, company, allowed, cursor, limit, serialize):
     rows = res.mappings().all()
     wm, xm = int(rows[0]["wm"]), int(rows[0]["xm"])
     if ctx >= xm:
-        return {"invalid": True, "items": [], "next_cursor": cursor, "has_more": False}
+        return {"invalid": True, "items": [], "next_cursor": cursor, "has_more": False,
+                "server_time": datetime.now(timezone.utc).isoformat()}
     rows = [r for r in rows if r["id"] is not None]
     more = len(rows) > limit
     rows = rows[:limit]
@@ -57,7 +60,9 @@ async def fetch(db, company, allowed, cursor, limit, serialize):
                 items.append({"id": r["id"], "company_code": company, "branch_code": b,
                               "serial": r["serial"], "action": "delete", "tombstone": True})
     nxt = f"{int(rows[-1]['tx'])}:{rows[-1]['id']}" if more else f"{wm - 1}:{MAX_ID}"
-    return {"invalid": False, "items": items, "next_cursor": nxt, "has_more": more}
+    # server_time: ساعة السيرفر لنقطة الاستكمال، لا ساعة الجهاز.
+    return {"invalid": False, "items": items, "next_cursor": nxt, "has_more": more,
+            "server_time": datetime.now(timezone.utc).isoformat()}
 
 
 # يرجّع مؤشر البداية الحالي لفيد التغييرات

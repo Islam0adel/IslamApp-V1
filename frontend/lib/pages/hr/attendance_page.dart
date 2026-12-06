@@ -49,6 +49,10 @@ class _AttendancePageState extends State<AttendancePage> {
   bool _isLoading = true;
   bool _isSaving = false;
 
+  // تحديث لحظي من صندوق الحضور المحلي (بدون أي طلب شبكة)
+  StreamSubscription? _hrBoxSub;
+  Timer? _watchDebounce;
+
   List<EmployeeModel> _employees = [];
   EmployeeModel? _selectedEmployee;
   DateTime _selectedMonth = DateTime.now();
@@ -145,6 +149,38 @@ class _AttendancePageState extends State<AttendancePage> {
   void initState() {
     super.initState();
     _loadEmployees();
+
+    // أي تغيير في صندوق coding_box (فيه الحضور) يعيد تحميل الشهر من المحلي
+    _hrBoxSub = CachePartitions.box('coding_box').watch().listen((_) {
+      _watchDebounce?.cancel();
+      _watchDebounce = Timer(const Duration(milliseconds: 300), () {
+        if (!mounted) return;
+        if (_isLoading || _isSaving || _hasUnsavedChanges) return;
+        // لا إعادة تحميل فوق حوار أو شاشة مفتوحة
+        if (ModalRoute.of(context)?.isCurrent != true) return;
+        final employee = _selectedEmployee;
+        if (employee == null) return;
+        final monthStr = _monthStr(_selectedMonth);
+        // شرط "مفيش طلب شبكة": الشهر والإعدادات والإجازات والتسويات كلها محلية
+        if (!_hrService.isAttendanceMonthCovered(
+            companyCode: _companyCode,
+            employeeCode: employee.code,
+            month: monthStr)) return;
+        if (!_hrService.isEmployeeDataLocal(
+            companyCode: _companyCode,
+            employeeCode: employee.code,
+            adjustmentsMonth: monthStr)) return;
+        _loadMonthData(showLoader: false);
+      });
+    });
+  }
+
+  // يحرّر الموارد المستخدمة عند إغلاق الشاشة
+  @override
+  void dispose() {
+    _watchDebounce?.cancel();
+    _hrBoxSub?.cancel();
+    super.dispose();
   }
 
   // ============================================================
@@ -280,7 +316,14 @@ class _AttendancePageState extends State<AttendancePage> {
   Future<void> _loadMonthData({bool showLoader = true}) async {
     return CachePartitions.run(() async {
       if (_selectedEmployee == null) return;
-      if (showLoader) setState(() => _isLoading = true);
+      // سبينر بس لو الشهر مش مغطى محليًا. الشهر جوه نطاق المزامنة بيفتح فورًا
+      // من الكاش بدون سبينر وبدون أي طلب.
+      final monthForLoader = _monthStr(_selectedMonth);
+      final coveredLocally = _hrService.isAttendanceMonthCovered(
+          companyCode: _companyCode,
+          employeeCode: _selectedEmployee!.code,
+          month: monthForLoader);
+      if (showLoader && !coveredLocally) setState(() => _isLoading = true);
 
       try {
         final monthStr = _monthStr(_selectedMonth);

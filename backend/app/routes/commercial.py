@@ -6,9 +6,10 @@ These records intentionally do not create entries in the legacy daily journal.
 """
 from datetime import datetime
 from datetime import timezone
-from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from typing import Any, Optional
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from sqlalchemy import select, func
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth_middleware import allowed_branches_for_profile
@@ -149,6 +150,11 @@ async def save_kind(kind: str, request: Request, db: AsyncSession):
     if is_edit:
         old_branches = [existing.from_branch_code, existing.to_branch_code] if kind == "transfers" else [getattr(existing, branch_field)]
         _check_branches(profile, old_branches)
+    # نسخة أصل إلزامية على أي تعديل: بعد ما الصلاحية والتفرّع يتأكدوا، التعديل
+    # الحقيقي لازم يسمّي النسخة اللي المستخدم شافها، وإلا 409.
+    if is_edit and not data.base_updated_at:
+        raise HTTPException(status_code=409,
+            detail="أعد تحميل الحركة قبل التعديل لتأكيد نسختها الحالية")
     if kind == "transfers":
         _check_branches(profile, [data.from_branch_code, data.to_branch_code])
         if data.from_branch_code == data.to_branch_code and data.from_store_code == data.to_store_code:
@@ -444,16 +450,25 @@ async def changes_kind(kind: str, company_code: str, request: Request, since: st
     return [_serialize(record, "delete" if record.is_deleted else "update") for record in result.scalars().all()]
 
 
+# نية الحذف: عميل جديد بيسمّي نسخة السجل اللي شافها قبل الحذف
+class CommercialDeleteIntent(BaseModel):
+    operation_id: Optional[str] = None
+    base_updated_at: Optional[str] = None
+
+
 # مسار حذف سجل تجاري
 @router.post("/{kind}/delete/{company_code}/{record_id}")
-async def delete_record(kind: str, company_code: str, record_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+async def delete_record(kind: str, company_code: str, record_id: str, request: Request,
+                        db: AsyncSession = Depends(get_db),
+                        data: Optional[CommercialDeleteIntent] = Body(default=None)):
     if kind not in _ROUTE_KINDS:
         raise HTTPException(status_code=404, detail="نوع حركة غير معروف")
-    return await delete_kind(kind, company_code, record_id, request, db)
+    return await delete_kind(kind, company_code, record_id, request, db, data)
 
 
 # المنطق المشترك لحذف سجل تجاري
-async def delete_kind(kind: str, company_code: str, record_id: str, request: Request, db: AsyncSession):
+async def delete_kind(kind: str, company_code: str, record_id: str, request: Request, db: AsyncSession,
+                      intent: Optional[CommercialDeleteIntent] = None):
     if kind not in CONFIG:
         raise HTTPException(status_code=404, detail="نوع حركة غير معروف")
     model, _, _, event_type, branch_field = CONFIG[kind]
@@ -468,6 +483,18 @@ async def delete_kind(kind: str, company_code: str, record_id: str, request: Req
             raise HTTPException(status_code=400, detail="احذف المرتجعات المرتبطة بالفاتورة أولًا قبل حذفها")
     branches = [record.from_branch_code, record.to_branch_code] if kind == "transfers" else [getattr(record, branch_field)]
     _check_branches(profile, branches)
+    # نسخة أصل إلزامية على الحذف للعميل الجديد: لو السجل اتعدل بعد ما المستخدم
+    # شافه، الحذف بيترفض بـ409 بدل ما يمسح تعديل حد تاني.
+    if intent is not None and intent.operation_id:
+        if not intent.base_updated_at:
+            raise HTTPException(status_code=409,
+                detail="أعد تحميل الحركة قبل الحذف لتأكيد نسختها الحالية")
+        try:
+            if _timestamp(intent.base_updated_at) != _timestamp(record.updated_at):
+                raise HTTPException(status_code=409,
+                    detail="تم تعديل هذا السجل من مستخدم آخر. أعد تحميله ثم أعد الحذف")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="تاريخ النسخة المراد حذفها غير صالح")
     record.is_deleted = True
     record.updated_at = datetime.utcnow()
     await db.commit()

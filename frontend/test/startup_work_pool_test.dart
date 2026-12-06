@@ -53,4 +53,22 @@ void main() {
     await Future<void>.delayed(Duration.zero);expect(settled,false);
     admin.complete();expect(await run,isA<StateError>());
   });
+
+  test('the pool stays single FIFO: interactive work keeps its queue order', () async {
+    final pool = WorkPool(1);
+    final gate = Completer<void>();
+    final order = <String>[];
+    final running = pool.run(() async {
+      order.add('running');
+      await gate.future;
+    });
+    final b = pool.run(() async { order.add('background-1'); });
+    final c = pool.run(() async { order.add('background-2'); });
+    final d = pool.run(() async { order.add('interactive'); }, interactive: true);
+    gate.complete();
+    await Future.wait([running, b, c, d]);
+    // قرار المستخدم: مفيش فصل تفاعلي/مزامنة — الطلب التفاعلي بياخد دوره في الطابور
+    expect(order, ['running', 'background-1', 'background-2', 'interactive']);
+    expect(pool.active, 0);
+  });
 }

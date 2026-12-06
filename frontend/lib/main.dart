@@ -39,6 +39,7 @@ import 'services/inventory_service.dart';
 import 'services/coding_service.dart';
 import 'services/supplier_settlement_service.dart';
 import 'services/commercial_service.dart';
+import 'services/stock_balance_service.dart';
 import 'services/queue_drain_order.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:universal_html/html.dart' as html;
@@ -546,6 +547,16 @@ Future<bool> _runDataSync(String companyCode) async {
                 ),
               ]);
             })()),
+        // حركات المخزون المشتقة: مرة واحدة في الخلفية مع مزامنة الفتح، مش من الصفحة.
+        // بس للمستخدم اللي صناديقه الحية مش مكتملة (بدون معاينة المبيعات/المرتجعات/
+        // التحويلات). غير كده الحساب من الصناديق الحية اللي السوكت بيحدّثها.
+        modules.run(() => (() => syncOneCustom(
+            name: 'حركات المخزون',
+            runner: () async {
+              if (StockBalanceService.liveBoxesCoverStock() ||
+                  !PermissionsService().canShowStock) return;
+              await CommercialService().refreshStockEvents(companyCode);
+            }))()),
       ];
       await awaitWithCompanion(administration, () async {
         await Future.wait(tasks);
@@ -1114,6 +1125,15 @@ class _IslamAppState extends State<IslamApp> with WidgetsBindingObserver {
       final String? companyCode = prefs.getString('company_code');
 
       if (!hasPasskey || companyCode == null || companyCode.isEmpty) {
+        return;
+      }
+
+      // فحص حياة السوكت: العلم المحلي قد يبقى مفتوحًا بعد نوم أو تغيّر شبكة.
+      if (_syncService.isConnected &&
+          _syncService.currentCompanyCode == companyCode &&
+          !await _syncService.verifyAlive()) {
+        print("🔌 السوكت مش حي عند العودة؛ إعادة اتصال فورية");
+        await _syncService.reconnectNow();
         return;
       }
 

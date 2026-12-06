@@ -53,7 +53,8 @@ class _CompanyUsersPageState extends State<CompanyUsersPage> {
     AdminCacheEvents.users.addListener(_directoryChanged);
     AdminCacheEvents.companies.addListener(_companiesChanged);
     _loadActorEmail();
-    _loadInitialData(forceRefresh: true);
+    // كاش أولًا: اعرض المحفوظ فورًا وأعد التحقق في الخلفية.
+    _loadInitialData();
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة

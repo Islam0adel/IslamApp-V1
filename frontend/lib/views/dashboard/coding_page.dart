@@ -1,4 +1,6 @@
 // frontend/lib/views/dashboard/coding_page.dart
+import 'dart:async';
+
 import '../../services/cache_partitions.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
@@ -35,6 +37,10 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   bool _isLoading = false;
   bool _saveInFlight = false;
   bool _isEditMode = false;
+
+  // تحديث لحظي من صندوق التكويد المحلي (بدون أي طلب شبكة)
+  StreamSubscription? _codingSub;
+  Timer? _watchDebounce;
 
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _codeController = TextEditingController();
@@ -93,6 +99,18 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     _loadNextCode();
     _draft.load().then((_) {
       if (mounted) setState(() {});
+    });
+
+    // أي تغيير في صندوق التكويد (من WebSocket أو مزامنة خلفية) يحدّث الكود التالي من المحلي
+    _codingSub = CachePartitions.box('coding_box').watch().listen((_) {
+      _watchDebounce?.cancel();
+      _watchDebounce = Timer(const Duration(milliseconds: 300), () {
+        if (!mounted) return;
+        if (_isLoading || _saveInFlight || _isEditMode) return;
+        // لا إعادة تحميل فوق حوار أو شاشة مفتوحة
+        if (ModalRoute.of(context)?.isCurrent != true) return;
+        _loadNextCode();
+      });
     });
   }
 
@@ -974,6 +992,8 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _watchDebounce?.cancel();
+    _codingSub?.cancel();
     _draft.flushNow();
     _draft.dispose();
     _nameController.dispose();

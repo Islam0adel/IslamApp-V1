@@ -14,7 +14,8 @@ class AuthHttp {
   static final _requests = WorkPool(5);
 
   // يجدول تنفيذ العمل بعد التحقق من المستخدم الحالي
-  static Future<T> _scheduled<T>(Future<T> Function() work) async {
+  static Future<T> _scheduled<T>(Future<T> Function() work,
+      {bool interactive = false}) async {
     final user = FirebaseAuth.instance.currentUser;
     final epoch = ReadAuthorizationEpoch.value;
     final generation = CachePartitions.generation;
@@ -28,7 +29,7 @@ class AuthHttp {
       }
       CachePartitions.checkBoundWork();
       return work();
-    });
+    }, interactive: interactive);
   }
 
   // يبني ترويسات الطلب ومنها رمز المصادقة
@@ -54,49 +55,75 @@ class AuthHttp {
   }
 
   // ينفذ طلب HTTP بالطريقة والعنوان المحددين
+  /// السقف الزمني الافتراضي: 15 ثانية للطلبات التفاعلية و60 ثانية لغيرها
+  /// (التقارير والمزامنة). الطلبات التي تضبط سقفها بنفسها لا يتغير سقفها.
   static Future<http.Response> _request(String method, Uri url,
-      {Map<String, String>? headers, Object? body, Encoding? encoding}) async {
+      {Map<String, String>? headers,
+      Object? body,
+      Encoding? encoding,
+      bool interactive = false}) async {
     return _scheduled(() async {
       CachePartitions.checkBoundWork();
       final authorized = await _headers(headers);
-      final http.Response response;
-      switch (method) {
-        case 'GET':
-          response = await http.get(url, headers: authorized);
-          break;
-        case 'POST':
-          response = await http.post(url,
-              headers: authorized, body: body, encoding: encoding);
-          break;
-        case 'PUT':
-          response = await http.put(url,
-              headers: authorized, body: body, encoding: encoding);
-          break;
-        default:
-          response = await http.delete(url,
-              headers: authorized, body: body, encoding: encoding);
+      Future<http.Response> send() {
+        switch (method) {
+          case 'GET':
+            return http.get(url, headers: authorized);
+          case 'POST':
+            return http.post(url,
+                headers: authorized, body: body, encoding: encoding);
+          case 'PUT':
+            return http.put(url,
+                headers: authorized, body: body, encoding: encoding);
+          default:
+            return http.delete(url,
+                headers: authorized, body: body, encoding: encoding);
+        }
       }
+
+      final response = await send().timeout(
+          interactive
+              ? const Duration(seconds: 15)
+              : const Duration(seconds: 60),
+          onTimeout: () =>
+              throw 'تعذّر الوصول للخادم. تأكد من النتيجة قبل إعادة المحاولة.');
       if (method == 'GET') CachePartitions.checkBoundWork();
       return response;
-    });
+    }, interactive: interactive);
   }
 
   // ينفذ طلب GET
-  static Future<http.Response> get(Uri url, {Map<String, String>? headers}) =>
-      _request('GET', url, headers: headers);
+  static Future<http.Response> get(Uri url,
+          {Map<String, String>? headers, bool interactive = false}) =>
+      _request('GET', url, headers: headers, interactive: interactive);
 
   // ينفذ طلب POST
   static Future<http.Response> post(Uri url,
-          {Map<String, String>? headers, Object? body, Encoding? encoding}) =>
-      _request('POST', url, headers: headers, body: body, encoding: encoding);
+          {Map<String, String>? headers,
+          Object? body,
+          Encoding? encoding,
+          bool interactive = false}) =>
+      _request('POST', url,
+          headers: headers, body: body, encoding: encoding,
+          interactive: interactive);
 
   // ينفذ طلب PUT
   static Future<http.Response> put(Uri url,
-          {Map<String, String>? headers, Object? body, Encoding? encoding}) =>
-      _request('PUT', url, headers: headers, body: body, encoding: encoding);
+          {Map<String, String>? headers,
+          Object? body,
+          Encoding? encoding,
+          bool interactive = false}) =>
+      _request('PUT', url,
+          headers: headers, body: body, encoding: encoding,
+          interactive: interactive);
 
   // ينفذ طلب DELETE
   static Future<http.Response> delete(Uri url,
-          {Map<String, String>? headers, Object? body, Encoding? encoding}) =>
-      _request('DELETE', url, headers: headers, body: body, encoding: encoding);
+          {Map<String, String>? headers,
+          Object? body,
+          Encoding? encoding,
+          bool interactive = false}) =>
+      _request('DELETE', url,
+          headers: headers, body: body, encoding: encoding,
+          interactive: interactive);
 }

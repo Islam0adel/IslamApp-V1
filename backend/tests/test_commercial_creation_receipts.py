@@ -120,6 +120,15 @@ def test_edit_holder_can_make_real_edit_but_original_creation_receipt_stays_immu
             data=payload()
             async with factory() as db: await commercial.save_kind('sales',request(data),db)
             changed=copy.deepcopy(data); changed['customer_name']='Edited'
+            # العقد الجديد: التعديل الحقيقي من غير نسخة أصل يترفض بـ409
+            async with factory() as db:
+                with pytest.raises(HTTPException) as missing:
+                    await commercial.save_kind('sales',request(copy.deepcopy(changed),permissions={'المبيعات':{'تعديل':True}}),db)
+                assert missing.value.status_code==409
+            # وبنسخة الأصل الصحيحة التعديل يمشي
+            async with factory() as db:
+                record=await db.get(models.SaleRecord,'doc1')
+                changed['base_updated_at']=record.updated_at.isoformat()
             async with factory() as db:
                 result=await commercial.save_kind('sales',request(changed,permissions={'المبيعات':{'تعديل':True}}),db)
                 assert result['action']=='update'

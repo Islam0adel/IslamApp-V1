@@ -4,6 +4,7 @@
 from app.core.blocking_io import run_blocking
 import asyncio
 import json
+from datetime import datetime, timezone
 from fastapi import (
     APIRouter,
     WebSocket,
@@ -281,7 +282,13 @@ async def websocket_endpoint(
         while True:
             # استقبال أي رسالة من العميل للمحافظة على الاتصال.
             message = await websocket.receive_text()
-            if message == 'verify_profile':
+            if message == 'ping':
+                # فحص حياة السوكت من العميل عند العودة للمقدمة.
+                await websocket.send_json({
+                    "type": "pong",
+                    "server_time": datetime.now(timezone.utc).isoformat(),
+                })
+            elif message == 'verify_profile':
                 await refresh_socket_profile(websocket, str(company_code), email, uid)
 
     except WebSocketDisconnect:

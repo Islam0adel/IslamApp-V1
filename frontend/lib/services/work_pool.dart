@@ -3,6 +3,8 @@ import 'dart:async';
 
 // مجمع أعمال محدود يعمل بالدور
 /// FIFO bounded execution. The queued closure keeps its originating Zone.
+/// قرار المستخدم: مفيش فصل تفاعلي/مزامنة — الطابور واحد بالدور زي الأصل.
+/// [interactive] بيتسخدم بس لاختيار السقف الزمني في auth_http، مش للأولوية.
 class WorkPool {
   // ينشئ المجمع بالحد الأقصى للتنفيذ المتزامن
   WorkPool(this.limit) {
@@ -13,7 +15,8 @@ class WorkPool {
   final _waiting = <Completer<void>>[];
 
   // ينفذ عملًا ضمن حدود المجمع
-  Future<T> run<T>(Future<T> Function() work) async {
+  /// [interactive] لا يعطي أولوية في الطابور (قرار المستخدم): الطابور واحد بالدور.
+  Future<T> run<T>(Future<T> Function() work, {bool interactive = false}) async {
     if (active >= limit) {
       final ready = Completer<void>();
       _waiting.add(ready);

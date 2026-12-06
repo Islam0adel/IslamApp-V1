@@ -233,15 +233,21 @@ class HRReportService {
     required String employeeCode,
     required String month,
     required bool includePending,
+    Map<String, Map<String, dynamic>>? employeesIndex,
+    Map<String, Map<String, HRAttendanceModel>>? attendanceIndex,
+    Map<String, List<HRAdjustmentModel>>? adjustmentsIndex,
+    List<HRVacationModel>? vacationsPool,
   }) async {
     return CachePartitions.run(() async {
       final readScope = await ReadAuthorizationSnapshot.capture();
       if (!_readReport(companyCode, employeeCode, '')) return null;
       // -------- بيانات الموظف --------
-      final employeeData = await _getEmployeeData(
-        companyCode: companyCode,
-        employeeCode: employeeCode,
-      );
+      final employeeData = employeesIndex != null
+          ? employeesIndex[employeeCode]
+          : await _getEmployeeData(
+              companyCode: companyCode,
+              employeeCode: employeeCode,
+            );
       readScope.check();
       if (employeeData == null) {
         throw Exception('الموظف غير موجود محليًا أو على السيرفر');
@@ -261,35 +267,45 @@ class HRReportService {
       readScope.check();
 
       // -------- الحضور (مع أو بدون pending) --------
-      final attendanceMap = includePending
-          ? await _getAttendanceWithPending(
+      final attendanceMap = attendanceIndex != null && !includePending
+          ? (attendanceIndex[employeeCode] ??
+              const <String, HRAttendanceModel>{})
+          : includePending
+              ? await _getAttendanceWithPending(
+                  companyCode: companyCode,
+                  employeeCode: employeeCode,
+                  month: month,
+                )
+              : await _hrService.getEmployeeMonthAttendance(
+                  companyCode: companyCode,
+                  employeeCode: employeeCode,
+                  month: month,
+                );
+      readScope.check();
+
+      // -------- الإجازات --------
+      final vacations = vacationsPool != null
+          ? vacationsPool
+              .where((v) => v.appliesTo(
+                  targetBranch: branchCode, targetEmployee: employeeCode))
+              .toList()
+          : await _hrService.getVacations(
               companyCode: companyCode,
+              fromDate: '$month-01',
+              toDate: '$month-31',
+              branchCode: branchCode,
               employeeCode: employeeCode,
-              month: month,
-            )
-          : await _hrService.getEmployeeMonthAttendance(
+            );
+      readScope.check();
+
+      // -------- التسويات --------
+      final adjustments = adjustmentsIndex != null
+          ? (adjustmentsIndex[employeeCode] ?? const <HRAdjustmentModel>[])
+          : await _hrService.getEmployeeAdjustments(
               companyCode: companyCode,
               employeeCode: employeeCode,
               month: month,
             );
-      readScope.check();
-
-      // -------- الإجازات --------
-      final vacations = await _hrService.getVacations(
-        companyCode: companyCode,
-        fromDate: '$month-01',
-        toDate: '$month-31',
-        branchCode: branchCode,
-        employeeCode: employeeCode,
-      );
-      readScope.check();
-
-      // -------- التسويات --------
-      final adjustments = await _hrService.getEmployeeAdjustments(
-        companyCode: companyCode,
-        employeeCode: employeeCode,
-        month: month,
-      );
       readScope.check();
 
       // -------- الحساب --------
@@ -405,6 +421,52 @@ class HRReportService {
 
       map.remove('_cached_at');
       return HRSalaryReportModel.fromMap(map);
+    });
+  }
+
+  /// يقرأ تقرير الراتب المخزّن فورًا (بدون حساب وبدون شبكة) — للعرض الفوري.
+  Future<HRSalaryReportModel?> peekCachedReport({
+    required String companyCode,
+    required String employeeCode,
+    required String month,
+  }) =>
+      _getCached(companyCode, employeeCode, month);
+
+  
+  static dynamic _typedValue(dynamic value) {
+    if (value is Map) {
+      return <String, dynamic>{
+        for (final entry in value.entries)
+          entry.key.toString(): _typedValue(entry.value)
+      };
+    }
+    if (value is List) return value.map(_typedValue).toList();
+    return value;
+  }
+
+  /// يقرأ إجماليات الفرع المخزّنة فورًا مهما كان عمرها — للعرض الفوري،
+  /// والحساب بيتم بعدها في الخلفية ويحدّث الشاشة.
+  Future<Map<String, dynamic>?> peekBranchTotals({
+    required String companyCode,
+    required String month,
+    String? branchCode,
+  }) async {
+    return CachePartitions.run(() async {
+      if (!_readBranchReport(companyCode, branchCode)) return null;
+      final cacheKey =
+          'branch_salaries_${companyCode}__${month}__${branchCode ?? "all"}';
+      final cached = _codingBox.get(cacheKey);
+      if (cached is! Map) return null;
+      final map = _typedValue(cached) as Map<String, dynamic>;
+      if (map['company_code'] != companyCode) return null;
+      final employees = map['employees'];
+      if (employees is! List ||
+          employees.whereType<Map>().length != employees.length ||
+          employees.any((row) => !_ordinaryTarget(
+              (row['employee_code'] ?? '').toString(),
+              (row['branch_code'] ?? '').toString()))) return null;
+      map.remove('_cached_at');
+      return _keepBranchAmounts ? map : SalaryVisibility.branch(map);
     });
   }
 
@@ -696,7 +758,7 @@ class HRReportService {
       if (!forceRefresh) {
         final cached = _codingBox.get(cacheKey);
         if (cached is Map) {
-          final map = Map<String, dynamic>.from(cached);
+          final map = _typedValue(cached) as Map<String, dynamic>;
           final cachedAt = DateTime.tryParse(
             map['_cached_at']?.toString() ?? '',
           );
@@ -840,6 +902,14 @@ class HRReportService {
       double totalNet = 0.0;
       int count = 0;
 
+      // فهارس الشهر: تُبنى مرة واحدة بدل إعادة مسح كل الصفوف لكل موظف.
+      final employeesIndex = _hrService.employeesIndex(companyCode);
+      final attendanceIndex = _hrService.attendanceIndexForMonth(
+          companyCode, month);
+      final adjustmentsIndex = _hrService.adjustmentsIndexForMonth(
+          companyCode, month);
+      final vacationsPool = _hrService.vacationsForMonth(companyCode, month);
+
       for (final emp in employees) {
         readScope.check();
         try {
@@ -848,6 +918,10 @@ class HRReportService {
             employeeCode: emp['code'].toString(),
             month: month,
             includePending: false,
+            employeesIndex: employeesIndex,
+            attendanceIndex: attendanceIndex,
+            adjustmentsIndex: adjustmentsIndex,
+            vacationsPool: vacationsPool,
           );
           readScope.check();
           if (report == null) continue;

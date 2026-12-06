@@ -176,11 +176,27 @@ class _HRReportPageState extends State<HRReportPage> {
         return;
       }
 
-      setState(() {
-        _isGenerating = true;
-        _report = null;
-        _wasFromServer = false;
-      });
+      // العرض الفوري من الكاش: لو فيه تقرير مخزّن نعرضه على طول بدون سبينر،
+      // والحساب/التحديث بيتم بعدها. مفيش أي طلب شبكة في المسار ده.
+      final cached = await _reportService.peekCachedReport(
+        companyCode: _companyCode,
+        employeeCode: _selectedEmployee!.code,
+        month: _selectedMonth,
+      );
+      if (!mounted) return;
+      if (cached != null) {
+        setState(() {
+          _report = cached;
+          _isGenerating = false;
+          _wasFromServer = false;
+        });
+      } else {
+        setState(() {
+          _isGenerating = true;
+          _report = null;
+          _wasFromServer = false;
+        });
+      }
 
       try {
         final report = await _reportService.getSalaryReport(

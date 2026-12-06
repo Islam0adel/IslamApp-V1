@@ -20,6 +20,8 @@ import '../../services/daily_service.dart';
 import 'daily_page.dart';
 import 'sync_page.dart';
 import '../../services/inventory_service.dart';
+import '../../services/conflict_rebase.dart';
+import 'conflict_diff_dialog.dart';
 import '../../services/offline_write_queue.dart';
 import '../../services/supplier_service.dart';
 import '../../services/supplier_settlement_service.dart';
@@ -228,6 +230,100 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
   void _reload() {
     final items = RejectedOperationsPage.collect(widget.companyCode);
     if (mounted) setState(() => _items = items);
+  }
+
+  // هل الرفض سببه تعارض نسخة (السجل اتعدل عند حد تاني)؟
+  bool _isConflict(RejectedOperation item) {
+    if (item.op['blocked_conflict'] == true) return true;
+    final reason = item.reason;
+    return reason.contains('409') || reason.contains('أعد تحميل');
+  }
+
+  // يجيب أحدث نسخة من السيرفر، يدمج شغل المستخدم، ويرجّع العملية للطابور
+  Future<void> _refreshAndRetry(RejectedOperation item) async {
+    setState(() => _busy = true);
+    String? failure;
+    try {
+      await requireOfflineWritePermission();
+      var result = await ConflictRebase.retry(
+          section: item.section,
+          companyCode: widget.companyCode,
+          key: item.key,
+          op: item.op);
+      if (result.outcome == RebaseOutcome.needsConfirmation) {
+        if (!mounted) return;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('السجل اتعدّل عند حد تاني'),
+            content: const Text(
+                'السجل ده اتعدّل عند مستخدم تاني بعد ما شفته.\n\n'
+                'تحب تحذفه برضه؟ الحذف هيمشي على النسخة الجديدة، '
+                'والتعديل اللي عمله المستخدم التاني هيتلغى مع الحذف.'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('سيب الحذف')),
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('احذفه برضه')),
+            ],
+          ),
+        );
+        if (confirmed != true) {
+          if (mounted) setState(() => _busy = false);
+          return;
+        }
+        result = await ConflictRebase.retry(
+            section: item.section,
+            companyCode: widget.companyCode,
+            key: item.key,
+            op: item.op,
+            confirmDelete: true);
+      }
+      if (result.outcome == RebaseOutcome.needsResolution) {
+        if (!mounted) return;
+        final choices = await showConflictDiffDialog(context, result.fields);
+        if (choices == null) {
+          if (mounted) setState(() => _busy = false);
+          return;
+        }
+        result = await ConflictRebase.retry(
+            section: item.section,
+            companyCode: widget.companyCode,
+            key: item.key,
+            op: item.op,
+            choices: choices);
+      }
+      switch (result.outcome) {
+        case RebaseOutcome.requeued:
+          break;
+        case RebaseOutcome.needsConfirmation:
+        case RebaseOutcome.needsResolution:
+          break;
+        case RebaseOutcome.serverMissing:
+          if (!mounted) return;
+          final drop = await showServerMissingDialog(context, result.fields);
+          if (drop == true) {
+            if (mounted) setState(() => _busy = false);
+            await _discard(item);
+            return;
+          }
+          break;
+        case RebaseOutcome.unsupported:
+          failure = 'القسم ده لسه مش بيدعم إعادة المحاولة بالنسخة الجديدة.';
+          break;
+      }
+    } catch (e) {
+      failure = e.toString();
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (failure != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(failure)));
+    }
+    _reload();
   }
 
   // يعيد محاولة العملية المرفوضة كما هي بعد مراجعة السبب
@@ -558,9 +654,16 @@ class _RejectedOperationsPageState extends State<RejectedOperationsPage> {
                                           Theme.of(context).colorScheme.error)),
                               Align(
                                 alignment: AlignmentDirectional.centerEnd,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
+                                // Wrap بدل Row: نفس الشكل لما الأزرار تسع، وينزل سطر لو زرار
+                                // «تحديث وإعادة المحاولة» زاد العرض بدل ما يطلع overflow.
+                                child: Wrap(
+                                  alignment: WrapAlignment.end,
                                   children: [
+                                    if (_isConflict(item))
+                                      ConflictRetryButton(
+                                          busy: _busy,
+                                          onPressed: () =>
+                                              _refreshAndRetry(item)),
                                     TextButton.icon(
                                       onPressed: _busy
                                           ? null

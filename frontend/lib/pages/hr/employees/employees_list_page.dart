@@ -1,4 +1,6 @@
 // frontend/lib/pages/hr/employees/employees_list_page.dart
+import 'dart:async';
+
 import '../../../services/cache_partitions.dart';
 
 import 'package:flutter/material.dart';
@@ -44,6 +46,10 @@ class _EmployeesListPageState extends State<EmployeesListPage> {
   String _companyCode = '';
   bool _isLoading = true;
 
+  // تحديث لحظي من صندوق الموظفين المحلي (بدون أي طلب شبكة)
+  StreamSubscription? _employeesSub;
+  Timer? _watchDebounce;
+
   List<EmployeeModel> _allEmployees = [];
   List<EmployeeModel> _filteredEmployees = [];
 
@@ -66,11 +72,25 @@ class _EmployeesListPageState extends State<EmployeesListPage> {
   void initState() {
     super.initState();
     _loadData();
+
+    // أي تغيير في صندوق الموظفين (coding_box) يعيد التحميل من المحلي
+    _employeesSub = CachePartitions.box('coding_box').watch().listen((_) {
+      _watchDebounce?.cancel();
+      _watchDebounce = Timer(const Duration(milliseconds: 300), () {
+        if (!mounted) return;
+        if (_isLoading) return;
+        // لا إعادة تحميل فوق حوار أو شاشة مفتوحة
+        if (ModalRoute.of(context)?.isCurrent != true) return;
+        _loadData();
+      });
+    });
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _watchDebounce?.cancel();
+    _employeesSub?.cancel();
     _searchController.dispose();
     super.dispose();
   }

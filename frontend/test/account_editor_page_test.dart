@@ -110,7 +110,11 @@ void main() {
           expect(
               controllers.every((controller) => controller.text.isEmpty), true);
           expect(saved, isNull);
-          expect(Hive.box('users_box').isEmpty, true);
+          // المرحلة 1 (كاش أولًا، قرار المستخدم): تغيّر الإصدار/العهد أو فتح
+          // مسار جديد من غير فقد صلاحية ولا تغيّر سياق ما بيمسحش قائمة
+          // المستخدمين (بتفضل معروضة والتحقق في الخلفية). المسح الفوري باقي
+          // عند فقد الصلاحية (action == role). الحوار والحقول بتتقفل في الحالات كلها.
+          expect(Hive.box('users_box').isEmpty, action == 'role', reason: 'action=$action');
           if (action == 'new-route')
             expect(find.text('New route stays'), findsOneWidget);
           expect(tester.takeException(), isNull);

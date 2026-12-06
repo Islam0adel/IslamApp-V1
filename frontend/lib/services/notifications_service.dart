@@ -704,8 +704,11 @@ class NotificationsService {
   bool _settingsLoaded = false;
 
   // يضمن تحميل الإعدادات
+  /// كاش أولًا: المحفوظ على الجهاز يكفي للعرض، والسيرفر يُحدّث عند حدث تغيير
+  /// الإعدادات أو التحديث اليدوي أو إعادة الاتصال، لا كطلب إجباري عند الفتح.
   Future<void> ensureSettings() async {
-    if (_settingsLoad != null) await _settingsLoad;
+    if (!_settingsLoaded && _hasStoredSettings) _settingsLoaded = true;
+    if (_settingsLoad != null && !_settingsLoaded) await _settingsLoad;
     if (!_settingsLoaded) await loadSettingsFromServer();
   }
 
@@ -1016,16 +1019,20 @@ class NotificationsService {
   // يعيد ضبط الإعدادات ويحمّلها
   Future<void> _resetAndLoadSettings() async {
     return CachePartitions.run(() async {
-      for (final key in _sectionNames.keys) {
-        await _settings.delete('enabled_$key');
-      }
-      for (final key in const ['add', 'edit', 'delete']) {
-        await _settings.delete('event_$key');
-      }
-      await _settings.put('retention_days', 90);
+      // كاش أولًا: لا نمسح إعدادات الجهاز قبل الطلب. الصندوق مربوط بالمستخدم
+      // والشركة، فالمحفوظ يخص نفس الحساب؛ والتحديث من السيرفر يجري في الخلفية.
+      if (_hasStoredSettings) _settingsLoaded = true;
       await loadSettingsFromServer();
     });
   }
+
+  // يحدد هل يوجد إعدادات محفوظة على الجهاز
+  bool get _hasStoredSettings => _settings.keys.any((key) {
+        final name = key.toString();
+        return name.startsWith('enabled_') ||
+            name.startsWith('event_') ||
+            name == 'retention_days';
+      });
 
   // ============================================================
   // ⭐ App Badge (الشارة الحمراء على أيقونة التطبيق)
