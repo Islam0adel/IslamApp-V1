@@ -2,7 +2,7 @@
 import 'cache_partitions.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'local_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // عهد تفويض القراءة: يبطل القراءات ولا يمس العمليات المؤكدة
@@ -45,8 +45,10 @@ class ReadAuthorizationSnapshot {
   // يعيد معرّف المستخدم الحالي
   static String? _currentUid() {
     try {
-      final user = FirebaseAuth.instance.currentUser;
-      return user == null ? null : jsonEncode([user.uid, user.email]);
+      // نفس المصدر اللي بيستخدمه عزل الكاش: Firebase أو الجلسة المحلية
+      final uid = LocalSession.sessionUidSync();
+      if (uid == null || uid.isEmpty) return null;
+      return jsonEncode([uid, LocalSession.sessionEmailSync()]);
     } catch (_) {
       return null;
     }

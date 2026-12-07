@@ -7,8 +7,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/constants.dart';
 import 'auth_http.dart';
+import 'local_session.dart';
 import 'passkey_platform.dart';
 import 'passkey_platform_types.dart';
+
+// خطأ دخول بمفتاح: الرسالة للمستخدم + هل السيرفر رفض المفتاح (مش مشكلة شبكة)
+class PasskeyAuthException implements Exception {
+  final String message;
+  final bool rejected;
+
+  const PasskeyAuthException(this.message, {this.rejected = false});
+
+  @override
+  String toString() => message;
+}
 
 // مفتاح دخول مسجل كما يرجعه الباك إند
 class PasskeyInfo {
@@ -179,6 +191,11 @@ class PasskeyService {
           deviceLabel: info.deviceLabel,
         ));
       }
+      // ⭐ يسجّل وقت آخر تحقق سيرفر مع المفتاح الجديد (مدة الفتح الأوفلاين)
+      await LocalSession.captureFromCurrentLogin(
+        uid: FirebaseAuth.instance.currentUser?.uid ?? '',
+        credentialId: attestation.credentialIdB64,
+      );
       return info;
     }
     if (verifyResp.statusCode == 409) {
@@ -186,7 +203,6 @@ class PasskeyService {
     }
     throw _detail(verifyResp, 'تعذر تسجيل المفتاح');
   }
-
   // ============ الدخول بمفتاح مسجل ============
 
   // يبدأ جلسة دخول بمفتاح: يجلب التحدي من الباك إند (بدون تسجيل دخول)
@@ -196,10 +212,13 @@ class PasskeyService {
       headers: _jsonHeaders,
     );
     if (optionsResp.statusCode == 429) {
-      throw 'محاولات كثيرة، حاول بعد دقائق';
+      throw const PasskeyAuthException('محاولات كثيرة، حاول بعد دقائق');
     }
     if (optionsResp.statusCode != 200) {
-      throw _detail(optionsResp, 'تعذر بدء الدخول بالمفتاح');
+      throw PasskeyAuthException(_detail(optionsResp, 'تعذر بدء الدخول بالمفتاح'),
+          rejected: optionsResp.statusCode == 400 ||
+              optionsResp.statusCode == 401 ||
+              optionsResp.statusCode == 403);
     }
     return jsonDecode(optionsResp.body) as Map<String, dynamic>;
   }
@@ -230,10 +249,13 @@ class PasskeyService {
       }),
     );
     if (verifyResp.statusCode == 429) {
-      throw 'محاولات كثيرة، حاول بعد دقائق';
+      throw const PasskeyAuthException('محاولات كثيرة، حاول بعد دقائق');
     }
     if (verifyResp.statusCode != 200) {
-      throw _detail(verifyResp, 'تعذر الدخول بالمفتاح');
+      throw PasskeyAuthException(_detail(verifyResp, 'تعذر الدخول بالمفتاح'),
+          rejected: verifyResp.statusCode == 400 ||
+              verifyResp.statusCode == 401 ||
+              verifyResp.statusCode == 403);
     }
     final body = jsonDecode(verifyResp.body) as Map<String, dynamic>;
     final token = body['custom_token']?.toString() ?? '';
@@ -247,6 +269,11 @@ class PasskeyService {
     // ⭐ يربط المفتاح المستخدم في الدخول محليًا (يفتح البوابة أوفلاين بعد كده)
     await bindLocalKeyFromServer(credentialIdB64: assertion.credentialIdB64);
     await resetLocalFailures();
+    // ⭐ يسجّل آخر جلسة ناجحة (وقت آخر تحقق سيرفر) للفتح الأوفلاين بعد خروج
+    await LocalSession.captureFromCurrentLogin(
+      uid: FirebaseAuth.instance.currentUser?.uid ?? '',
+      credentialId: assertion.credentialIdB64,
+    );
 
     // نفس جلب الملف المستخدم في الدخول بكلمة المرور
     final profileResp = await AuthHttp.post(
@@ -389,7 +416,12 @@ class PasskeyService {
         for (final item in items)
           if (item is Map) item['credential_id']?.toString() ?? ''
       };
-      return ids.contains(rec.credentialIdB64);
+      final stillThere = ids.contains(rec.credentialIdB64);
+      if (stillThere) {
+        // ⭐ تحقق سيرفر ناجح: يجدد مدة الفتح الأوفلاين (30 يوم)
+        await LocalSession.markServerVerifiedNow();
+      }
+      return stillThere;
     } catch (_) {
       // أوفلاين أو تعذر الوصول → نكمل بالتحقق المحلي
       return true;

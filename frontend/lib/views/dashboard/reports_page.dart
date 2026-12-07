@@ -21,6 +21,17 @@ import '../../services/commercial_service.dart';
 import '../widgets/page_refresh_button.dart';
 
 // صفحة التقارير
+/// إجمالي الأصول المملوكة للشركة كما يظهر في القسم: مجموع البنود المعروضة
+/// فقط (الجرد الفعلي بسعر الجملة + الخزينة + أرصدة العملاء).
+/// خزائن المبيعات مش داخلة في الإجمالي — حركتها مسجلة في اليوميات أصلًا،
+/// وضمّها هنا كان بيحسبها مرتين.
+double computeAssetsOwnedTotal({
+  required double inventoryValue,
+  required double cash,
+  required double customers,
+}) =>
+    inventoryValue + cash + customers;
+
 class ReportsPage extends StatefulWidget {
   final String companyCode;
   final String? selectedBranchCode;
@@ -44,7 +55,6 @@ class _ReportsPageState extends State<ReportsPage> {
   int _selectedReportType = 1;
   Map<String, dynamic> _extendedSummary = {};
   List<Map<String, dynamic>> _extendedSupplierBalances = [];
-  double _extendedInventoryValue = 0.0;
 
   Map<String, double> _incomeDetails = {};
   Map<String, double> _expenseDetails = {};
@@ -58,7 +68,8 @@ class _ReportsPageState extends State<ReportsPage> {
     super.initState();
     _selectedReportType = widget.initialReportType;
     _setDefaultReportType();
-    _calculateExtendedReport();
+    // حساب التقرير الموسع يتم فقط عند فتحه، لا مع كل تقرير
+    if (_selectedReportType == 3) _calculateExtendedReport();
   }
 
   // يضبط نوع التقرير الافتراضي
@@ -73,12 +84,10 @@ class _ReportsPageState extends State<ReportsPage> {
       _selectedReportType = 2;
       return;
     }
-    // التقرير الموسع مبني على قيمة المخزون بالجملة وأرصدة
-    // الموردين (بيانات تكلفة): بلا حق التكلفة لا يُعرض إطلاقاً.
+    // التقرير الموسع يُفتح بصلاحيته وحدها. صفوف التكلفة داخله تبقى
+    // محمية بصلاحية أسعار التكلفة (تختفي بدل أن تظهر).
     if (widget.initialReportType == 3 &&
-        PermissionsService().canViewExtendedReport &&
-        PermissionsService().canViewReportsPeriod &&
-        PermissionsService().canViewCostPrices) {
+        PermissionsService().canViewExtendedReport) {
       _selectedReportType = 3;
       return;
     }
@@ -627,10 +636,15 @@ class _ReportsPageState extends State<ReportsPage> {
               ..._pdfKeyValueTable(
                 title: 'الإجمالي المالي',
                 items: {
-                  'الإيراد': _extendedSummary['إجمالي الإيراد'] as double,
-                  'المصروفات': _extendedSummary['المصروفات'] as double,
+                  'الإيراد': _sum('إجمالي الإيراد'),
+                  'المصروفات': _sum('المصروفات'),
                   'الرصيد المتبقي':
-                      _extendedSummary['الرصيد المتبقي'] as double,
+                      _sum('الرصيد المتبقي'),
+                  if (!_showCostFigures &&
+                      _extendedSummary
+                          .containsKey('أرصدة العملاء غير المحصلة'))
+                    'أرصدة العملاء غير المحصلة':
+                        _sum('أرصدة العملاء غير المحصلة'),
                   'إجمالي المصروفات (بدون بضاعة)': _expensesWithoutGoods,
                   'إجمالي المصروفات (بدون بضاعة وأرباح)':
                       _expensesWithoutGoodsAndProfit,
@@ -640,19 +654,22 @@ class _ReportsPageState extends State<ReportsPage> {
                 showTotal: false,
               ),
 
-              // ===== 4. الأصول المملوكة للشركة =====
-              ..._pdfKeyValueTable(
+              // ===== 4. الأصول المملوكة للشركة (أرقام تكلفة) =====
+              if (_showCostFigures)
+                ..._pdfKeyValueTable(
                 title: 'الأصول المملوكة للشركة',
                 items: {
                   'الجرد الفعلي بسعر الجملة':
-                      _extendedSummary['الجرد الفعلي بسعر الجملة'] as double,
-                  'رصيد الخزينة': _extendedSummary['الرصيد المتبقي'] as double,
-                  'أرصدة العملاء غير المحصلة':
-                      _extendedSummary['أرصدة العملاء غير المحصلة'] as double,
+                      _sum('الجرد الفعلي بسعر الجملة'),
+                  'رصيد الخزينة': _sum('الرصيد المتبقي'),
+                  if (_extendedSummary
+                      .containsKey('أرصدة العملاء غير المحصلة'))
+                    'أرصدة العملاء غير المحصلة':
+                        _sum('أرصدة العملاء غير المحصلة'),
                 },
                 font: font,
                 titleColor: PdfColors.teal700,
-                total: _extendedSummary['إجمالي ملك الشركة'] as double,
+                total: _sum('إجمالي ملك الشركة'),
               ),
 
               // ===== 5. مديونيات الموردين =====
@@ -752,8 +769,9 @@ class _ReportsPageState extends State<ReportsPage> {
                 pw.SizedBox(height: 10),
               ],
 
-              // ===== 6. الملخص النهائي =====
-              pw.Container(
+              // ===== 6. الملخص النهائي (أرقام تكلفة) =====
+              if (_showCostFigures)
+                pw.Container(
                 padding: const pw.EdgeInsets.all(12),
                 decoration: pw.BoxDecoration(
                   color: PdfColors.blue50,
@@ -764,41 +782,41 @@ class _ReportsPageState extends State<ReportsPage> {
                   children: [
                     _pdfSummaryRow(
                         'إجمالي المدين / ملك الشركة:',
-                        _extendedSummary['إجمالي ملك الشركة'] as double,
+                        _sum('إجمالي ملك الشركة'),
                         PdfColors.cyan,
                         font),
                     pw.Divider(color: PdfColors.grey300),
                     _pdfSummaryRow(
                         'إجمالي الدائن / على الشركة:',
-                        _extendedSummary['إجمالي ما على الشركة'] as double,
+                        _sum('إجمالي ما على الشركة'),
                         PdfColors.red,
                         font),
                     pw.Divider(color: PdfColors.grey300),
                     _pdfSummaryRow(
                         'صافي الجرد الحالي:',
-                        _extendedSummary['صافي الجرد الحالي'] as double,
+                        _sum('صافي الجرد الحالي'),
                         PdfColors.amber,
                         font,
                         isBold: true),
                     _pdfSummaryRow(
                         'صافي الجرد السابق:',
-                        _extendedSummary['صافي الجرد السابق'] as double,
+                        _sum('صافي الجرد السابق'),
                         PdfColors.grey700,
                         font),
                     _pdfSummaryRow(
                         'الفرق / صافي الأرباح:',
-                        _extendedSummary['الفرق / صافي الأرباح'] as double,
+                        _sum('الفرق / صافي الأرباح'),
                         PdfColors.green,
                         font,
                         isBold: true),
                     _pdfSummaryRow(
                         'المتبقي بعد توزيع الأرباح:',
-                        _extendedSummary['المتبقي بعد توزيع الأرباح'] as double,
+                        _sum('المتبقي بعد توزيع الأرباح'),
                         PdfColors.blue,
                         font),
                     _pdfSummaryRow(
                         'نسبة الربح:',
-                        _extendedSummary['نسبة الربح'] as double,
+                        _sum('نسبة الربح'),
                         PdfColors.deepPurple,
                         font,
                         isBold: true,
@@ -1042,6 +1060,8 @@ class _ReportsPageState extends State<ReportsPage> {
   Widget build(BuildContext context) {
     bool canSales = PermissionsService().canViewReportsSales;
     bool canPeriod = PermissionsService().canViewReportsPeriod;
+    // التقرير الموسع يكفي وحده لعرض الصفحة (صفوف التكلفة تُحمى داخله)
+    bool canExtended = PermissionsService().canViewExtendedReport;
 
     if (_selectedReportType == 1 && !canSales) {
       if (canPeriod) {
@@ -1128,7 +1148,7 @@ class _ReportsPageState extends State<ReportsPage> {
                 const SizedBox(height: 20),
                 Expanded(
                   child: GlassCard(
-                    child: (!canSales && !canPeriod)
+                    child: (!canSales && !canPeriod && !canExtended)
                         ? Center(
                             child: Text(
                               'لا توجد تقارير متاحة لك',
@@ -1621,9 +1641,7 @@ class _ReportsPageState extends State<ReportsPage> {
     if (PermissionsService().canViewReportsPeriod) {
       buttons.add(_reportButton(2, 'تقرير الفترة'));
     }
-    if (PermissionsService().canViewExtendedReport &&
-        PermissionsService().canViewReportsPeriod &&
-        PermissionsService().canViewCostPrices) {
+    if (PermissionsService().canViewExtendedReport) {
       buttons.add(_reportButton(3, 'صافي الجرد الحالي'));
     }
     if (buttons.isEmpty) {
@@ -1817,7 +1835,7 @@ class _ReportsPageState extends State<ReportsPage> {
         children: [
           _buildSummarySection("اجمالي الايراد", safeIncomes, totalIncome,
               AppTheme.successStrongFor(context),
-              showTotal: false),
+              showTotal: true),
           const SizedBox(height: 15),
           _buildSummarySection("المصروفات", expenseCategories, totalExpenses,
               AppTheme.dangerFor(context),
@@ -1856,20 +1874,6 @@ class _ReportsPageState extends State<ReportsPage> {
   // يحسب التقرير الموسع
   Future<void> _calculateExtendedReport() async {
     return CachePartitions.run(() async {
-      // دفاع مضاعف: أرقام هذا التقرير مشتقة من بيانات التكلفة —
-      // بلا الحق لا حساب ولا قيم صفرية توحي بأرقام حقيقية.
-      if (!PermissionsService().canViewCostPrices) {
-        if (!mounted) return;
-        setState(() {
-          _extendedSummary = {
-            'غير متاح':
-                'هذا التقرير يعتمد على بيانات التكلفة ولا يظهر لصلاحيتك',
-          };
-          _extendedSupplierBalances = [];
-          _extendedInventoryValue = 0.0;
-        });
-        return;
-      }
       final box = CachePartitions.box('daily_transactions_box');
       final from = DateTime(_fromDate.year, _fromDate.month, _fromDate.day);
       final to = DateTime(_toDate.year, _toDate.month, _toDate.day);
@@ -1915,88 +1919,73 @@ class _ReportsPageState extends State<ReportsPage> {
       final currentCash = income - expenses;
       final previousCash = previousIncome - previousExpenses;
       _extendedSupplierBalances = await _getExtendedSupplierBalances(to);
-      _extendedInventoryValue = await _getTotalInventoryWholesale(to);
-      final previousSupplierBalances = await _getExtendedSupplierBalances(
-          from.subtract(const Duration(days: 1)));
       final supplierTotal = _extendedSupplierBalances.fold<double>(
           0, (s, e) => s + (e['الرصيد'] as double));
-      final previousSupplierTotal = previousSupplierBalances.fold<double>(
-          0, (s, e) => s + (e['الرصيد'] as double));
-      double customerTotal = 0.0;
-      double previousCustomerTotal = 0.0;
-      double salesTreasuryTotal = 0.0;
-      double previousSalesTreasuryTotal = 0.0;
-      if (PermissionsService().canViewCustomerBalances) {
-        try {
-          final service = CommercialService();
-          final branch = widget.selectedBranchCode;
-          final currentCustomers = await service.customerBalances(
-            widget.companyCode,
-            branchCode: branch,
-            toDate: DateFormat('yyyy-MM-dd').format(to),
-          );
-          final previousCustomers = await service.customerBalances(
-            widget.companyCode,
-            branchCode: branch,
-            toDate: DateFormat('yyyy-MM-dd')
-                .format(from.subtract(const Duration(days: 1))),
-          );
-          customerTotal = currentCustomers.fold<double>(
-              0, (sum, e) => sum + (e['balance'] as num).toDouble());
-          previousCustomerTotal = previousCustomers.fold<double>(
-              0, (sum, e) => sum + (e['balance'] as num).toDouble());
-        } catch (e) {
-          debugPrint('تعذر تحميل رصيد العملاء للتقرير: $e');
-        }
-      }
-      if (PermissionsService().canViewSalesTreasuries) {
-        try {
-          final service = CommercialService();
-          final branch = widget.selectedBranchCode;
-          final currentBalances = await service.treasuryBalances(
-            widget.companyCode,
-            branchCode: branch,
-            toDate: DateFormat('yyyy-MM-dd').format(to),
-          );
-          final previousBalances = await service.treasuryBalances(
-            widget.companyCode,
-            branchCode: branch,
-            toDate: DateFormat('yyyy-MM-dd')
-                .format(from.subtract(const Duration(days: 1))),
-          );
-          salesTreasuryTotal =
-              currentBalances.values.fold<double>(0, (a, b) => a + b);
-          previousSalesTreasuryTotal =
-              previousBalances.values.fold<double>(0, (a, b) => a + b);
-        } catch (e) {
-          debugPrint('تعذر تحميل أرصدة خزائن المبيعات للتقرير: $e');
-        }
-      }
-      final totalDebit = _extendedInventoryValue +
-          currentCash +
-          customerTotal +
-          salesTreasuryTotal;
-      final totalCredit = supplierTotal;
-      final currentNet = totalDebit - totalCredit;
-      final previousInventoryValue = await _getTotalInventoryWholesale(
-          from.subtract(const Duration(days: 1)));
-      final previousNet = previousInventoryValue +
-          previousCash +
-          previousCustomerTotal +
-          previousSalesTreasuryTotal -
-          previousSupplierTotal;
-      final netProfit = currentNet - previousNet;
       final profitDistributed =
           expenseByCategory['ارباح'] ?? expenseByCategory['أرباح'] ?? 0.0;
-      final remainingAfterProfit = netProfit - profitDistributed;
-
       final expensesWithoutGoods = expenses - goods;
       final expensesWithoutGoodsAndProfit =
           expensesWithoutGoods - profitDistributed;
 
-      final profitRatio = income == 0
-          ? 0.0
-          : ((netProfit + expensesWithoutGoodsAndProfit) / income) * 100;
+      // أرقام التكلفة (الجرد بسعر الجملة وما يتفرع عنه) تُحسب فقط لمن
+      // يملك صلاحية أسعار التكلفة؛ بدونها تختفي صفوفها وتبقى بقية الأرقام.
+      final canSeeCost = PermissionsService().canViewCostPrices;
+      double inventoryValue = 0.0;
+      double customerTotal = 0.0;
+      double assetsOwnedTotal = 0.0;
+      double currentNet = 0.0;
+      double previousNet = 0.0;
+      double netProfit = 0.0;
+      double remainingAfterProfit = 0.0;
+      double profitRatio = 0.0;
+      // أرصدة العملاء سطر مستقل في "الإجمالي المالي": تُقرأ بصلاحيتها
+      // وحدها (canViewCustomerBalances) بغض النظر عن صلاحية التكلفة،
+      // وبدون الصلاحية يختفي السطر خالص بدل ما يظهر 0.00.
+      final canViewCustomers = PermissionsService().canViewCustomerBalances;
+      if (canViewCustomers) {
+        try {
+          customerTotal = await _customerBalanceTotal(to);
+        } catch (e) {
+          debugPrint('تعذر تحميل رصيد العملاء للتقرير: $e');
+        }
+      }
+      if (canSeeCost) {
+        inventoryValue = await _getTotalInventoryWholesale(to);
+        final previousSupplierBalances = await _getExtendedSupplierBalances(
+            from.subtract(const Duration(days: 1)));
+        final previousSupplierTotal = previousSupplierBalances.fold<double>(
+            0, (s, e) => s + (e['الرصيد'] as double));
+        double previousCustomerTotal = 0.0;
+        if (canViewCustomers) {
+          try {
+            previousCustomerTotal = await _customerBalanceTotal(
+                from.subtract(const Duration(days: 1)));
+          } catch (e) {
+            debugPrint('تعذر تحميل رصيد العملاء للتقرير: $e');
+          }
+        }
+        // إجمالي الأصول المملوكة للشركة = البنود المعروضة في القسم فقط
+        // (الجرد الفعلي بسعر الجملة + الخزينة + أرصدة العملاء).
+        // خزائن المبيعات مش داخلة هنا — حركتها مسجلة في اليوميات أصلًا،
+        // وضمّها كان بيحسبها مرتين.
+        assetsOwnedTotal = computeAssetsOwnedTotal(
+          inventoryValue: inventoryValue,
+          cash: currentCash,
+          customers: customerTotal,
+        );
+        currentNet = assetsOwnedTotal - supplierTotal;
+        final previousInventoryValue = await _getTotalInventoryWholesale(
+            from.subtract(const Duration(days: 1)));
+        previousNet = previousInventoryValue +
+            previousCash +
+            previousCustomerTotal -
+            previousSupplierTotal;
+        netProfit = currentNet - previousNet;
+        remainingAfterProfit = netProfit - profitDistributed;
+        profitRatio = income == 0
+            ? 0.0
+            : ((netProfit + expensesWithoutGoodsAndProfit) / income) * 100;
+      }
 
       if (!mounted) return;
       setState(() {
@@ -2013,19 +2002,31 @@ class _ReportsPageState extends State<ReportsPage> {
           'إجمالي الإيراد': income,
           'المصروفات': expenses,
           'الرصيد المتبقي': currentCash,
-          'الجرد الفعلي بسعر الجملة': _extendedInventoryValue,
-          'أرصدة العملاء غير المحصلة': customerTotal,
-          'أرصدة خزائن المبيعات': salesTreasuryTotal,
-          'إجمالي ملك الشركة': totalDebit,
-          'إجمالي ما على الشركة': totalCredit,
-          'صافي الجرد الحالي': currentNet,
-          'صافي الجرد السابق': previousNet,
-          'الفرق / صافي الأرباح': netProfit,
-          'المتبقي بعد توزيع الأرباح': remainingAfterProfit,
-          'نسبة الربح': profitRatio,
+          if (canViewCustomers) 'أرصدة العملاء غير المحصلة': customerTotal,
+          if (canSeeCost) ...{
+            'الجرد الفعلي بسعر الجملة': inventoryValue,
+            'إجمالي ملك الشركة': assetsOwnedTotal,
+            'إجمالي ما على الشركة': supplierTotal,
+            'صافي الجرد الحالي': currentNet,
+            'صافي الجرد السابق': previousNet,
+            'الفرق / صافي الأرباح': netProfit,
+            'المتبقي بعد توزيع الأرباح': remainingAfterProfit,
+            'نسبة الربح': profitRatio,
+          },
         };
       });
     });
+  }
+
+  // يعيد إجمالي أرصدة العملاء حتى تاريخ معين
+  Future<double> _customerBalanceTotal(DateTime to) async {
+    final customers = await CommercialService().customerBalances(
+      widget.companyCode,
+      branchCode: widget.selectedBranchCode,
+      toDate: DateFormat('yyyy-MM-dd').format(to),
+    );
+    return customers.fold<double>(
+        0, (sum, e) => sum + (e['balance'] as num).toDouble());
   }
 
   // يعيد أرصدة الموردين للتقرير الموسع
@@ -2042,6 +2043,10 @@ class _ReportsPageState extends State<ReportsPage> {
         }
       }
       final result = <Map<String, dynamic>>[];
+      if (!CachePartitions.isBoxOpen('supplier_box') ||
+          !CachePartitions.isBoxOpen('supplier_settlement_box')) {
+        return result;
+      }
       final purchases = CachePartitions.box('supplier_box');
       final settlements = CachePartitions.box('supplier_settlement_box');
       final totals = <String, double>{};
@@ -2134,14 +2139,49 @@ class _ReportsPageState extends State<ReportsPage> {
   }
 
   // يبني التقرير الموسع
+  // أرقام التكلفة تُعرض فقط لمن يملك صلاحية أسعار التكلفة؛ بدونها
+  // تختفي صفوف التكلفة وتبقى بقية أرقام التقرير كما هي.
+  bool get _showCostFigures => PermissionsService().canViewCostPrices;
+
+  // قيمة رقمية من ملخص التقرير الموسع (صفر لو المفتاح غير متاح)
+  double _sum(String key) {
+    final value = _extendedSummary[key];
+    return value is num ? value.toDouble() : 0.0;
+  }
+
+  // ملاحظة صغيرة توضح سبب غياب صفوف التكلفة
+  Widget _costHiddenNote() => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+            color: GlassStyle.fill05For(context),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: GlassStyle.line24For(context))),
+        child: Text(
+          'صفوف التكلفة (الجرد بسعر الجملة وصافي الأرباح) لا تظهر لصلاحيتك. المعروض: الإيراد والمصروفات والرصيد ومديونيات الموردين.',
+          style: TextStyle(
+              color: AppTheme.textSoftFor(context),
+              fontFamily: 'Cairo',
+              fontSize: 12),
+        ),
+      );
+
   Widget _buildExtendedReport() {
     if (_extendedSummary.isEmpty)
       return Center(
           child:
               CircularProgressIndicator(color: AppTheme.textMainFor(context)));
 
+    final showCost = _showCostFigures;
+    // سطر أرصدة العملاء: في الإجمالي المالي لما صفوف التكلفة مخفية،
+    // وجوه قسم الأصول لما تكون ظاهرة (عشان ميتكررش)
+    final showCustomersRow =
+        _extendedSummary.containsKey('أرصدة العملاء غير المحصلة');
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (!showCost) ...[
+          _costHiddenNote(),
+          const SizedBox(height: 10),
+        ],
         _buildDetailSection('تفاصيل الإيرادات (الواردات)', _incomeDetails,
             AppTheme.successStrongFor(context)),
         const SizedBox(height: 10),
@@ -2151,75 +2191,70 @@ class _ReportsPageState extends State<ReportsPage> {
         _buildSummarySection(
           'الإجمالي المالي',
           {
-            'الإيراد': _extendedSummary['إجمالي الإيراد'] as double,
-            'المصروفات': _extendedSummary['المصروفات'] as double,
-            'الرصيد المتبقي': _extendedSummary['الرصيد المتبقي'] as double,
+            'الإيراد': _sum('إجمالي الإيراد'),
+            'المصروفات': _sum('المصروفات'),
+            'الرصيد المتبقي': _sum('الرصيد المتبقي'),
+            if (!showCost && showCustomersRow)
+              'أرصدة العملاء غير المحصلة':
+                  _sum('أرصدة العملاء غير المحصلة'),
             'إجمالي المصروفات (بدون بضاعة)': _expensesWithoutGoods,
             'إجمالي المصروفات (بدون بضاعة وأرباح)':
                 _expensesWithoutGoodsAndProfit,
           },
-          _extendedSummary['إجمالي الإيراد'] as double,
+          _sum('إجمالي الإيراد'),
           AppTheme.successStrongFor(context),
           showTotal: false,
         ),
         const SizedBox(height: 10),
-        _buildSummarySection(
-            'الأصول المملوكة للشركة',
-            {
-              'الجرد الفعلي بسعر الجملة':
-                  _extendedSummary['الجرد الفعلي بسعر الجملة'] as double,
-              'رصيد الخزينة': _extendedSummary['الرصيد المتبقي'] as double,
-              'أرصدة العملاء غير المحصلة':
-                  _extendedSummary['أرصدة العملاء غير المحصلة'] as double,
-              'الإجمالي': _extendedSummary['إجمالي ملك الشركة'] as double,
-            },
-            _extendedSummary['إجمالي ملك الشركة'] as double,
-            AppTheme.accentFor(context),
-            showTotal: false),
-        const SizedBox(height: 10),
+        if (showCost) ...[
+          _buildSummarySection(
+              'الأصول المملوكة للشركة',
+              {
+                'الجرد الفعلي بسعر الجملة': _sum('الجرد الفعلي بسعر الجملة'),
+                'رصيد الخزينة': _sum('الرصيد المتبقي'),
+                if (showCustomersRow)
+                  'أرصدة العملاء غير المحصلة':
+                      _sum('أرصدة العملاء غير المحصلة'),
+                'الإجمالي': _sum('إجمالي ملك الشركة'),
+              },
+              _sum('إجمالي ملك الشركة'),
+              AppTheme.accentFor(context),
+              showTotal: false),
+          const SizedBox(height: 10),
+        ],
         _buildSupplierBalanceSection(),
-        const SizedBox(height: 10),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: GlassStyle.fill05For(context),
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(color: GlassStyle.line24For(context)),
+        if (showCost) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: GlassStyle.fill05For(context),
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: GlassStyle.line24For(context)),
+            ),
+            child: Column(children: [
+              _summaryRow('إجمالي المدين / ملك الشركة:',
+                  _sum('إجمالي ملك الشركة'), AppTheme.accentFor(context)),
+              Divider(color: GlassStyle.line24For(context)),
+              _summaryRow('إجمالي الدائن / على الشركة:',
+                  _sum('إجمالي ما على الشركة'), AppTheme.dangerFor(context)),
+              Divider(color: GlassStyle.line24For(context)),
+              _summaryRow('صافي الجرد الحالي:', _sum('صافي الجرد الحالي'),
+                  AppTheme.warningFor(context),
+                  isBold: true),
+              _summaryRow('صافي الجرد السابق:', _sum('صافي الجرد السابق'),
+                  AppTheme.textSoftFor(context)),
+              _summaryRow('الفرق / صافي الأرباح:',
+                  _sum('الفرق / صافي الأرباح'), AppTheme.successFor(context),
+                  isBold: true),
+              _summaryRow('المتبقي بعد توزيع الأرباح:',
+                  _sum('المتبقي بعد توزيع الأرباح'), AppTheme.accentFor(context)),
+              _summaryRow('نسبة الربح:', _sum('نسبة الربح'),
+                  AppTheme.warningFor(context),
+                  isBold: true, suffix: '%'),
+            ]),
           ),
-          child: Column(children: [
-            _summaryRow(
-                'إجمالي المدين / ملك الشركة:',
-                _extendedSummary['إجمالي ملك الشركة'] as double,
-                AppTheme.accentFor(context)),
-            Divider(color: GlassStyle.line24For(context)),
-            _summaryRow(
-                'إجمالي الدائن / على الشركة:',
-                _extendedSummary['إجمالي ما على الشركة'] as double,
-                AppTheme.dangerFor(context)),
-            Divider(color: GlassStyle.line24For(context)),
-            _summaryRow(
-                'صافي الجرد الحالي:',
-                _extendedSummary['صافي الجرد الحالي'] as double,
-                AppTheme.warningFor(context),
-                isBold: true),
-            _summaryRow(
-                'صافي الجرد السابق:',
-                _extendedSummary['صافي الجرد السابق'] as double,
-                AppTheme.textSoftFor(context)),
-            _summaryRow(
-                'الفرق / صافي الأرباح:',
-                _extendedSummary['الفرق / صافي الأرباح'] as double,
-                AppTheme.successFor(context),
-                isBold: true),
-            _summaryRow(
-                'المتبقي بعد توزيع الأرباح:',
-                _extendedSummary['المتبقي بعد توزيع الأرباح'] as double,
-                AppTheme.accentFor(context)),
-            _summaryRow('نسبة الربح:', _extendedSummary['نسبة الربح'] as double,
-                AppTheme.warningFor(context),
-                isBold: true, suffix: '%'),
-          ]),
-        ),
+        ],
       ]),
     );
   }

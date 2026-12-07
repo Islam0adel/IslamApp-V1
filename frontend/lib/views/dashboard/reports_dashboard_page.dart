@@ -34,14 +34,9 @@ class ReportsDashboardPage extends StatelessWidget {
       'permission': (PermissionsService p) => p.canViewAdvancedReport2
     },
     {
-      'id': 3,
-      'name': 'الربحية الصافية لكل فرع',
-      'permission': (PermissionsService p) => p.canViewAdvancedReport3
-    },
-    {
       'id': 15,
       'name': 'صافي ربح الفترة',
-      'permission': (PermissionsService p) => p.canViewAdvancedReport13
+      'permission': (PermissionsService p) => p.canViewAdvancedReport15
     },
     {
       'id': 4,
@@ -98,7 +93,7 @@ class ReportsDashboardPage extends StatelessWidget {
   // تقارير تعتمد أرقامها على بيانات التكلفة (الجملة/أرصدة
   // الموردين/قيمة المخزون): بلا حق التكلفة لا تُعرض إطلاقاً —
   // إظهارها بقيم صفرية كان سيوحي بأرقام حقيقية خاطئة.
-  static const Set<int> _costDerivedReportIds = {6, 8, 9, 10, 12, 15};
+  static const Set<int> _costDerivedReportIds = {6, 7, 8, 9, 10, 12, 15};
 
   // يفتح التقرير المحدد
   void _open(BuildContext context, int id, {bool allowed = true}) {
@@ -206,13 +201,13 @@ class ReportsDashboardPage extends StatelessWidget {
           () => _open(context, 2, allowed: canPeriod)));
     }
     if (perms.pageVisible('التقرير المالي الموسع / صافي الجرد الحالي',
-        fallback: canPeriod && canExtended)) {
+        fallback: canExtended)) {
       cards.add(_card(
         context,
         'التقرير المالي الموسع / صافي الجرد الحالي',
         Icons.account_balance_wallet,
         AppTheme.warningFor(context),
-        () => _open(context, 3, allowed: canPeriod && canExtended),
+        () => _open(context, 3, allowed: canExtended),
       ));
     }
 

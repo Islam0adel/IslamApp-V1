@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/navigator_key.dart';
 import '../../services/passkey_platform_types.dart';
 import '../../services/passkey_service.dart';
+import '../../services/local_session.dart';
 
 // ============================================================
 // بوابة البصمة: تظهر فوق التطبيق في كل فتحة وقبل أي بيانات
@@ -63,7 +64,10 @@ class _PasskeyLockOverlayState extends State<PasskeyLockOverlay>
             .timeout(const Duration(seconds: 2));
       } catch (_) {}
     }
-    return user?.uid ?? '';
+    final uid = user?.uid ?? '';
+    if (uid.isNotEmpty) return uid;
+    // ⭐ جلسة محلية (فتح أوفلاين بالبصمة): الهوية من الجلسة المحلية
+    return LocalSession.activeUid ?? '';
   }
 
   // هل البوابة تنطبق: مفتاح محلي + جلسة لنفس صاحب المفتاح
@@ -78,6 +82,8 @@ class _PasskeyLockOverlayState extends State<PasskeyLockOverlay>
 
   // أول تشغيل: نقفل لو فيه مفتاح محلي وجلسة
   Future<void> _init() async {
+    // ⭐ فتحنا البصمة للتو في نفس الفتحة (فتح أوفلاين) — مش نسأل مرتين
+    if (LocalSession.consumeFreshUnlock()) return;
     final rec = await _applicableKey();
     if (!mounted || rec == null) return;
     setState(() {

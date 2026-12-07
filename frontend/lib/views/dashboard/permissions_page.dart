@@ -97,10 +97,18 @@ class _PermissionsPageState extends State<PermissionsPage> {
   int _contextRequestId = 0;
   ReadAuthorizationSnapshot? _pageContext;
 
+  // نتيجة بوابة الوصول لصفحة الصلاحيات (تُقيّم مرة عند الفتح)
+  bool _accessDenied = false;
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
     super.initState();
+    // بوابة الوصول: تُقيّم عند فتح الصفحة (مفتاح صلاحيات عامة/صفحة
+    // الصلاحيات(الاعدادات) + دور إدارة الصلاحيات معاً)، فلا تقفل
+    // الصفحة على نفسها أثناء الحفظ وإعادة التحميل.
+    final gate = PermissionsService();
+    _accessDenied = !gate.canManagePermissions || !gate.canAccessPermissionsPage;
     PermissionsService().addListener(_actorScopeChanged);
     WebSocketSyncService.userDirectoryChanges.addListener(_directoryHint);
     _loadCompanyCode();
@@ -720,8 +728,42 @@ class _PermissionsPageState extends State<PermissionsPage> {
       });
 
   // يبني واجهة العنصر ويعيد شجرة العناصر
+  // شاشة منع الوصول لصفحة الصلاحيات
+  Widget _buildNoAccessScreen(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.lock_outline_rounded,
+                    size: 48, color: AppTheme.dangerFor(context)),
+                const SizedBox(height: 12),
+                Text(
+                  'ليس لديك صلاحية الوصول لصفحة الصلاحيات',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: AppTheme.textMainFor(context),
+                      fontFamily: 'Cairo',
+                      fontSize: 15),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_accessDenied) {
+      return _buildNoAccessScreen(context);
+    }
+
     // final isDark =
     //     Theme.of(context).brightness ==
     //         Brightness.dark;
