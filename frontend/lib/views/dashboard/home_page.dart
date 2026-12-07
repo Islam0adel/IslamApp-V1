@@ -4,6 +4,7 @@ import '../../services/cache_partitions.dart';
 import '../../services/staged_inbox.dart';
 import '../../services/form_draft_store.dart';
 import 'treasury_transfers_page.dart';
+import 'treasury_transfer_page.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
@@ -1332,10 +1333,15 @@ class _HomePageState extends State<HomePage>
                       !(PermissionsService().canAddTreasuryTransfer ||
                               PermissionsService().canViewTreasuryTransfers)
                           ? const VisibilityPageShell(title: 'تحويلات الخزائن')
-                          : TreasuryTransfersPage(
-                              companyCode: widget.companyCode,
-                              branchCode: _selectedBranchCode,
-                              userName: widget.userName)))));
+                          : PermissionsService().canAddTreasuryTransfer
+                              ? TreasuryTransferPage(
+                                  companyCode: widget.companyCode,
+                                  selectedBranchCode: _selectedBranchCode,
+                                  userName: widget.userName)
+                              : TreasuryTransfersPage(
+                                  companyCode: widget.companyCode,
+                                  branchCode: _selectedBranchCode,
+                                  userName: widget.userName)))));
     }
 
     if (_permissionsLoaded && PermissionsService().canShowCoding) {

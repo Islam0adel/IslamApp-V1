@@ -40,7 +40,6 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
   static const _titles = <int, String>{
     1: 'بيان التدفق النقدي',
     2: 'تحليل هيكل المصروفات',
-    3: 'الربحية الصافية لكل فرع',
     4: 'تحليل حجم الفاتورة (Basket Size)',
     5: 'تحليل الخزائن النقدية',
     6: 'الأصناف بطيئة الحركة (Dead Stock)',
@@ -122,6 +121,63 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
     return '${NumberFormat('#,##0.00', 'en_US').format(value.toDouble())}%';
   }
 
+  // أعمدة بطبيعتها أعداد صحيحة (شهور، عدد فواتير، أصناف، أيام) تتعرض من غير
+  // كسور: 12 مش 12.00. مش بنلمس _formatNumber نفسها عشان باقي التقارير ما تتأثرش.
+  // مطابقة على المفتاح الكامل (مش على جزء منه) عشان أي مفتاح فيه "كمية"
+  // أو "مباع" يفضل بكسور: الكميات ممكن تكون بالوزن.
+  static const Set<String> _integerColumnKeys = {
+    'عدد الفواتير',
+    'أصناف بها فرق',
+    'أيام من آخر حركة',
+    'عدد الأصناف',
+    'عدد الأصناف البطيئة',
+    'عدد المخازن',
+    'مخازن بها فروق',
+    'عدد الموردين',
+  };
+
+  // أعمدة/شرائح قيمتها نسبة مئوية بس اسمها مش فيه "نسبة": تتنسق بعلامة %.
+  static const Set<String> _percentKeys = {
+    'أثر الخصم',
+    'الهامش المستهدف',
+    'متوسط الخصم',
+  };
+
+  // تصنيفات الوارد اللي بتتحسب مبيعات في تقرير صافي ربح الفترة.
+  // التصنيفات الافتراضية اللي السيرفر بيزرعها (backend/app/routes/coding.py
+  // DEFAULT_TYPES) فيها تصنيفين وارد بس: "ايراد" و"فيزا"؛ "مبيعات" مضافة
+  // كاسم شائع لنفس المعنى. أي تصنيف وارد تاني بيتعامل كإيراد مش مبيعات،
+  // واسم التصنيف اللي اتحسب فعلاً بيظهر في شريحة "تصنيفات المبيعات".
+  static const Set<String> _salesCategories = {
+    'ايراد',
+    'فيزا',
+    'مبيعات',
+  };
+
+  bool _isSalesCategory(String category) {
+    String normalize(String v) => v
+        .replaceAll('أ', 'ا')
+        .replaceAll('إ', 'ا')
+        .replaceAll('آ', 'ا')
+        .replaceAll('ى', 'ي')
+        .trim();
+    final target = normalize(category);
+    if (target.isEmpty) return false;
+    return _salesCategories.map(normalize).contains(target);
+  }
+
+  String _formatCell(String key, num value) {
+    if (key.contains('شهر') || _integerColumnKeys.contains(key)) {
+      return NumberFormat('#,##0', 'en_US').format(value.toDouble());
+    }
+    if (key.contains('نسبة') ||
+        key.contains('%') ||
+        _percentKeys.contains(key)) {
+      return _formatPercent(value);
+    }
+    return _formatNumber(value);
+  }
+
   // ============================================================
   // دوال جلب البيانات (نفسها ولكن تستخدم _fromDate, _toDate)
   // ============================================================
@@ -158,6 +214,91 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
       result.add(Map<String, dynamic>.from(raw));
     }
     return result;
+  }
+
+  // يعيد فواتير المبيعات المحلية داخل الفترة (فاتورة = صف واحد)
+  List<Map<String, dynamic>> _salesInvoices() {
+    final box = CachePartitions.box('sales_box');
+    final from = DateTime(_fromDate.year, _fromDate.month, _fromDate.day);
+    final to = DateTime(_toDate.year, _toDate.month, _toDate.day);
+    final result = <Map<String, dynamic>>[];
+    for (final rawList in box.values) {
+      if (rawList is! List) continue;
+      for (final raw in rawList.whereType<Map>()) {
+        if (raw['is_deleted'] == true) continue;
+        if (raw['company_code']?.toString() != widget.companyCode) continue;
+        if (!_branchOk(raw['branch_code'])) continue;
+        final d = DateTime.tryParse(raw['date']?.toString() ?? '');
+        if (d == null || d.isBefore(from) || d.isAfter(to)) continue;
+        result.add(Map<String, dynamic>.from(raw));
+      }
+    }
+    return result;
+  }
+
+  // آخر تاريخ لكل نوع حركة لكل كود — البحث في البوكس كله، مش فترة التقرير
+  Map<String, Map<String, DateTime>> _lastMovements() {
+    final result = <String, Map<String, DateTime>>{};
+    void mark(String code, String kind, DateTime date) {
+      if (code.isEmpty) return;
+      final row = result.putIfAbsent(code, () => <String, DateTime>{});
+      final current = row[kind];
+      if (current == null || date.isAfter(current)) row[kind] = date;
+    }
+
+    void scan(String boxName, String kind, {bool transfers = false}) {
+      final box = CachePartitions.box(boxName);
+      for (final rawList in box.values) {
+        if (rawList is! List) continue;
+        for (final raw in rawList.whereType<Map>()) {
+          if (raw['is_deleted'] == true) continue;
+          if (raw['company_code']?.toString() != widget.companyCode) continue;
+          if (transfers) {
+            if (!_branchOk(raw['from_branch_code']) &&
+                !_branchOk(raw['to_branch_code'])) continue;
+          } else if (!_branchOk(raw['branch_code'])) {
+            continue;
+          }
+          final date = DateTime.tryParse(raw['date']?.toString() ?? '');
+          if (date == null || date.isAfter(_toDate)) continue;
+          final items = raw['items'];
+          if (items is! List) continue;
+          for (final item in items.whereType<Map>()) {
+            mark(item['code']?.toString() ?? '', kind, date);
+          }
+        }
+      }
+    }
+
+    scan('sales_box', 'sale');
+    scan('sales_returns_box', 'return');
+    scan('supplier_box', 'purchase');
+    scan('stock_transfers_box', 'transfer', transfers: true);
+    return result;
+  }
+
+  // آخر مستند جرد لكل مخزن (بدون ما مخزن يمسح مخزن)
+  Map<String, Map<String, dynamic>> _latestInventoryPerStore() {
+    final box = CachePartitions.box('inventory_box');
+    final byStore = <String, Map<String, dynamic>>{};
+    final dates = <String, DateTime>{};
+    for (final rawList in box.values) {
+      if (rawList is! List) continue;
+      for (final raw in rawList.whereType<Map>()) {
+        if (raw['is_deleted'] == true) continue;
+        if (raw['company_code']?.toString() != widget.companyCode) continue;
+        if (!_branchOk(raw['branch_code'])) continue;
+        final d = DateTime.tryParse(raw['date']?.toString() ?? '');
+        if (d == null || d.isAfter(_toDate)) continue;
+        final store = raw['store_code']?.toString() ?? '';
+        final current = dates[store];
+        if (current == null || d.isAfter(current)) {
+          dates[store] = d;
+          byStore[store] = Map<String, dynamic>.from(raw);
+        }
+      }
+    }
+    return byStore;
   }
 
   // يعيد مشتريات الموردين المحلية
@@ -326,40 +467,117 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
   }
 
   // يعيد صفوف الموردين المحلية
+  // صفوف تقرير أداء الموردين:
+  // - إجمالي المشتريات وعدد الفواتير والخصم والمرتجعات: فترة التقرير بس.
+  // - الرصيد المستحق: تراكمي (مشتريات − تسديدات) من أول النظام لتاريخ النهاية.
+  // - التقييم: 40% نسبة السداد + 25% حداثة آخر شراء + 20% متوسط الخصم
+  //   + 15% نسبة المرتجعات، وكل بند متطبع على 100.
   List<Map<String, dynamic>> _supplierRows() {
-    final box = CachePartitions.box('supplier_box');
-    final sums = <String, double>{};
-    for (final rawList in box.values) {
+    final from = DateTime(_fromDate.year, _fromDate.month, _fromDate.day);
+    final to = DateTime(_toDate.year, _toDate.month, _toDate.day);
+    final names = <String>{};
+    final balance = <String, double>{};
+    final purchases = <String, double>{};
+    final returns = <String, double>{};
+    final discounts = <String, double>{};
+    final invoiceCount = <String, int>{};
+    final lastPurchase = <String, DateTime>{};
+    final settled = <String, double>{};
+
+    for (final rawList in CachePartitions.box('supplier_box').values) {
       if (rawList is! List) continue;
-      for (final raw in rawList) {
-        if (raw is! Map || raw['is_deleted'] == true) continue;
-        if (raw['company_code']?.toString() != widget.companyCode ||
-            !_branchOk(raw['branch_code'])) continue;
+      for (final raw in rawList.whereType<Map>()) {
+        if (raw['is_deleted'] == true) continue;
+        if (raw['company_code']?.toString() != widget.companyCode) continue;
+        if (!_branchOk(raw['branch_code'])) continue;
         final d = DateTime.tryParse(raw['date']?.toString() ?? '');
-        if (d == null || d.isAfter(_toDate)) continue;
+        if (d == null || d.isAfter(to)) continue;
         final name = raw['supplier_name']?.toString() ?? 'غير محدد';
-        sums[name] = (sums[name] ?? 0) + _num(raw['total_amount']);
+        final total = _num(raw['total_amount']);
+        final isReturn =
+            raw['payment_method']?.toString() == 'مرتجع' || total < 0;
+        names.add(name);
+        balance[name] = (balance[name] ?? 0) + total;
+        if (d.isBefore(from)) continue;
+        if (isReturn) {
+          returns[name] = (returns[name] ?? 0) + total.abs();
+          continue;
+        }
+        purchases[name] = (purchases[name] ?? 0) + total;
+        invoiceCount[name] = (invoiceCount[name] ?? 0) + 1;
+        final items = raw['items'];
+        if (items is List) {
+          for (final item in items.whereType<Map>()) {
+            discounts[name] =
+                (discounts[name] ?? 0) + _num(item['discountAmount']);
+          }
+        }
+        final current = lastPurchase[name];
+        if (current == null || d.isAfter(current)) lastPurchase[name] = d;
       }
     }
-    final settlementBox = CachePartitions.box('supplier_settlement_box');
-    for (final rawList in settlementBox.values) {
+
+    for (final rawList in CachePartitions.box('supplier_settlement_box').values) {
       if (rawList is! List) continue;
-      for (final raw in rawList) {
-        if (raw is! Map || raw['is_deleted'] == true) continue;
-        if (raw['company_code']?.toString() != widget.companyCode ||
-            !_branchOk(raw['branch_code'])) continue;
+      for (final raw in rawList.whereType<Map>()) {
+        if (raw['is_deleted'] == true) continue;
+        if (raw['company_code']?.toString() != widget.companyCode) continue;
+        if (!_branchOk(raw['branch_code'])) continue;
         final d = DateTime.tryParse(raw['date']?.toString() ?? '');
-        if (d == null || d.isAfter(_toDate)) continue;
+        if (d == null || d.isAfter(to)) continue;
         final name = raw['supplier_name']?.toString() ?? 'غير محدد';
-        sums[name] = (sums[name] ?? 0) - _num(raw['amount']);
+        final amount = _num(raw['amount']);
+        names.add(name);
+        balance[name] = (balance[name] ?? 0) - amount;
+        if (d.isBefore(from)) continue;
+        settled[name] = (settled[name] ?? 0) + amount;
       }
     }
-    return sums.entries
-        .map<Map<String, dynamic>>(
-          (e) => {'المورد': e.key, 'الرصيد': e.value},
-        )
-        .toList()
-      ..sort((a, b) => _num(b['الرصيد']).compareTo(_num(a['الرصيد'])));
+
+    final result = <Map<String, dynamic>>[];
+    for (final name in names) {
+      final purchased = purchases[name] ?? 0.0;
+      final paid = settled[name] ?? 0.0;
+      final discount = discounts[name] ?? 0.0;
+      final returned = returns[name] ?? 0.0;
+      final last = lastPurchase[name];
+      final paymentPercent = purchased == 0 ? 0.0 : (paid / purchased) * 100;
+      final discountPercent = purchased == 0 ? 0.0 : (discount / purchased) * 100;
+      final returnsPercent =
+          (purchased + returned) == 0 ? 0.0 : (returned / (purchased + returned)) * 100;
+      String score;
+      if (purchased == 0) {
+        score = 'لا يوجد تعامل';
+      } else {
+        final paymentScore = paymentPercent.clamp(0.0, 100.0);
+        final daysSince = to.difference(last!).inDays;
+        final recencyScore = daysSince <= 30
+            ? 100.0
+            : (100 - (daysSince - 30) / 335 * 100).clamp(0.0, 100.0);
+        final discountScore = (discountPercent / 10 * 100).clamp(0.0, 100.0);
+        final returnsScore = (100 - returnsPercent / 20 * 100).clamp(0.0, 100.0);
+        final total = 0.40 * paymentScore +
+            0.25 * recencyScore +
+            0.20 * discountScore +
+            0.15 * returnsScore;
+        score = total.round().toString();
+      }
+      result.add({
+        'المورد': name,
+        'إجمالي المشتريات': purchased,
+        'الرصيد المستحق': balance[name] ?? 0.0,
+        'عدد الفواتير': invoiceCount[name] ?? 0,
+        'آخر شراء':
+            last == null ? 'لا يوجد' : DateFormat('yyyy-MM-dd').format(last),
+        'نسبة السداد': paymentPercent,
+        'متوسط الخصم': discountPercent,
+        'نسبة المرتجعات': returnsPercent,
+        'التقييم': score,
+      });
+    }
+    result.sort((a, b) =>
+        _num(b['الرصيد المستحق']).compareTo(_num(a['الرصيد المستحق'])));
+    return result;
   }
 
   // ============================================================
@@ -369,7 +587,7 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
   // تقارير تعتمد أرقامها على بيانات التكلفة: لا تُحسب إطلاقاً
   // لمن لا يملك الحق — القيم المحلية مخفية عنه، وأي حساب عليها
   // كان سيُنتج أصفاراً توحي بأرقام حقيقية خاطئة.
-  static const Set<int> _costDerivedReportIds = {6, 8, 9, 10, 12, 15};
+  static const Set<int> _costDerivedReportIds = {6, 7, 8, 9, 10, 12, 15};
 
   // يبني بيانات التقرير المحدد
   Future<void> _buildReport() async {
@@ -454,39 +672,33 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
           };
           break;
 
-        case 3:
-          final branches = <String, double>{};
-          for (final t in tx) {
-            final b = t['branch_code']?.toString() ?? 'غير محدد';
-            final sign = t['type'] == 'وارد' ? 1 : -1;
-            branches[b] = (branches[b] ?? 0) + sign * _num(t['amount']);
-          }
-          rows.addAll(branches.entries.map<Map<String, dynamic>>(
-              (e) => {'الفرع': e.key, 'صافي الربح/الخسارة': e.value}));
-          summary = {
-            'إجمالي صافي الفروع': branches.values.fold(0.0, (s, v) => s + v)
-          };
-          break;
-
         case 4:
+          // الأساس: فواتير المبيعات (total بعد الخصم)، فاتورة = صف واحد.
+          // اليوميات دفتر إجمالي مش فواتير، فمش بتتقرأ هنا.
           final byDay = <String, double>{};
           final counts = <String, int>{};
-          for (final t in tx.where((e) => e['type'] == 'وارد')) {
-            final d = t['date'].toString().substring(0, 10);
-            byDay[d] = (byDay[d] ?? 0) + _num(t['amount']);
+          for (final invoice in _salesInvoices()) {
+            final d = invoice['date']?.toString() ?? '';
+            if (d.isEmpty) continue;
+            byDay[d] = (byDay[d] ?? 0) + _num(invoice['total']);
             counts[d] = (counts[d] ?? 0) + 1;
           }
-          rows.addAll(byDay.keys.map((d) => {
+          // الصفوف مرتبة بالتاريخ تصاعدي (المفاتيح بصيغة yyyy-MM-dd)
+          final days = byDay.keys.toList()..sort();
+          rows.addAll(days.map((d) => {
                 'التاريخ': d,
-                'عدد الأذون': counts[d] ?? 0,
+                'عدد الفواتير': counts[d] ?? 0,
                 'إجمالي المبيعات': byDay[d] ?? 0,
-                'متوسط الإذن': (byDay[d] ?? 0) / ((counts[d] ?? 1)),
+                'متوسط الفاتورة': (byDay[d] ?? 0) / ((counts[d] ?? 1)),
               }));
+          // متوسط الفترة = إجمالي الفترة ÷ إجمالي عدد الفواتير
+          final periodSales = rows.fold<double>(
+              0.0, (s, r) => s + _num(r['إجمالي المبيعات']));
+          final invoiceCount =
+              rows.fold<int>(0, (s, r) => s + _num(r['عدد الفواتير']).toInt());
           summary = {
-            'متوسط قيمة الإذن': rows.isEmpty
-                ? 0
-                : rows.fold<double>(0.0, (s, r) => s + _num(r['متوسط الإذن'])) /
-                    rows.length,
+            'متوسط قيمة الفاتورة':
+                invoiceCount == 0 ? 0 : periodSales / invoiceCount,
           };
           break;
 
@@ -513,53 +725,214 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
           break;
 
         case 6:
-          final items = _inventoryItems();
+          // آخر حركة = أقصى تاريخ (بيع، مرتجع، شراء، تحويل مخزني) لكل كود،
+          // والبحث في البوكس كله مش في فترة التقرير.
+          // البطيء = مفيش بيع خلال آخر 60 يوم قبل نهاية الفترة.
+          final movements = _lastMovements();
           final coding = _codingItems();
-          final names = {
-            for (final i in coding)
-              i['code']?.toString() ?? '': i['name']?.toString() ?? ''
-          };
-          final purchases = _purchases();
-          final moved = <String, DateTime>{};
-          for (final p in purchases) {
-            final d = DateTime.tryParse(p['date']?.toString() ?? '');
-            final its = p['items'];
-            if (d != null && its is List)
-              for (final x in its.whereType<Map>()) {
-                final c = x['code']?.toString() ?? '';
-                if (c.isNotEmpty && (moved[c] == null || d.isAfter(moved[c]!)))
-                  moved[c] = d;
-              }
+          final names = <String, String>{};
+          final costs = <String, double>{};
+          for (final item in coding) {
+            final code = item['code']?.toString() ?? '';
+            if (code.isEmpty) continue;
+            names[code] = item['name']?.toString() ?? code;
+            costs[code] = _num(item['wholesale_price'] ?? item['wholesalePrice']);
           }
-          for (final i in items) {
-            final c = i['code']?.toString() ?? '';
-            final d = moved[c];
-            if (d == null || _toDate.difference(d).inDays >= 90) {
-              rows.add({
-                'الكود': c,
-                'الصنف': names[c] ?? i['name'] ?? 'غير معروف',
-                'آخر حركة':
-                    d == null ? 'لا توجد' : DateFormat('yyyy-MM-dd').format(d),
-                'الكمية': _num(i['quantity']),
-                'قيمة الجملة': _num(i['quantity']) *
-                    _num(i['wholesalePrice'] ?? i['wholesale_price']),
-              });
+          // كمية الجرد: مجموع آخر مستند لكل مخزن
+          final quantities = <String, double>{};
+          for (final doc in _latestInventoryPerStore().values) {
+            final items = doc['items'];
+            if (items is! List) continue;
+            for (final item in items.whereType<Map>()) {
+              final code = item['code']?.toString() ?? '';
+              if (code.isEmpty) continue;
+              quantities[code] = (quantities[code] ?? 0) + _num(item['quantity']);
+              names.putIfAbsent(code, () => item['name']?.toString() ?? code);
+              costs.putIfAbsent(
+                  code,
+                  () => _num(item['wholesalePrice'] ?? item['wholesale_price']));
             }
           }
+          // الكمية المباعة في آخر 180 يوم قبل نهاية الفترة (عمود معلوماتي).
+          // شرط البطيء تحت لسه 60 يوم ومستقل عن العمود ده.
+          final windowStart = _toDate.subtract(const Duration(days: 180));
+          final soldWindow = <String, double>{};
+          final salesBox = CachePartitions.box('sales_box');
+          for (final rawList in salesBox.values) {
+            if (rawList is! List) continue;
+            for (final raw in rawList.whereType<Map>()) {
+              if (raw['is_deleted'] == true) continue;
+              if (raw['company_code']?.toString() != widget.companyCode) {
+                continue;
+              }
+              if (!_branchOk(raw['branch_code'])) continue;
+              final d = DateTime.tryParse(raw['date']?.toString() ?? '');
+              if (d == null || d.isBefore(windowStart) || d.isAfter(_toDate)) {
+                continue;
+              }
+              final items = raw['items'];
+              if (items is! List) continue;
+              for (final item in items.whereType<Map>()) {
+                final code = item['code']?.toString() ?? '';
+                if (code.isEmpty) continue;
+                soldWindow[code] =
+                    (soldWindow[code] ?? 0) + _num(item['quantity']);
+              }
+            }
+          }
+          String fmt(DateTime? date) =>
+              date == null ? 'لا يوجد' : DateFormat('yyyy-MM-dd').format(date);
+          for (final code in quantities.keys) {
+            final byKind = movements[code] ?? const <String, DateTime>{};
+            final lastSale = byKind['sale'];
+            if (lastSale != null &&
+                _toDate.difference(lastSale).inDays < 60) {
+              continue; // اتباع خلال آخر 60 يوم → مش بطيء
+            }
+            final dates = [
+              byKind['sale'],
+              byKind['return'],
+              byKind['purchase'],
+              byKind['transfer'],
+            ].whereType<DateTime>().toList()
+              ..sort();
+            final lastMovement = dates.isEmpty ? null : dates.last;
+            final quantity = quantities[code] ?? 0;
+            rows.add({
+              'الكود': code,
+              'الصنف': names[code] ?? code,
+              'آخر بيع': fmt(lastSale),
+              'آخر شراء': fmt(byKind['purchase']),
+              'آخر حركة': fmt(lastMovement),
+              'الكمية': quantity,
+              'القيمة': quantity * (costs[code] ?? 0),
+              'أيام من آخر حركة':
+                  lastMovement == null ? 0 : _toDate.difference(lastMovement).inDays,
+              'مباع آخر 180 يوم': soldWindow[code] ?? 0,
+            });
+          }
+          rows.sort((a, b) => _num(b['أيام من آخر حركة'])
+              .compareTo(_num(a['أيام من آخر حركة'])));
           summary = {
+            'عدد الأصناف البطيئة': rows.length,
             'قيمة المخزون البطيء':
-                rows.fold<double>(0.0, (s, r) => s + _num(r['قيمة الجملة']))
+                rows.fold<double>(0.0, (s, r) => s + _num(r['القيمة'])),
           };
           break;
 
         case 7:
-          rows.add({
-            'الحالة':
-                'تحتاج بيانات المبيعات التفصيلية للأصناف لحساب النظري مقابل الفعلي بدقة',
-            'البيانات المتاحة':
-                'آخر جرد فعلي محفوظ موجود ويمكن عرضه من شاشة رصيد المخزون'
-          });
-          summary = {'الحالة': 'غير مكتمل بدون حركات بيع مرتبطة بكود الصنف'};
+          // دقة الجرد: الرصيد النظري من الحركات (مشتريات/مبيعات/مرتجعات/
+          // تحويلات فوق آخر جرد) مقابل آخر جرد فعلي — لكل مخزن، وبصف إجمالي.
+          final storeNames = <String, String>{};
+          final rawStores = CachePartitions.box('coding_box')
+              .get('${widget.companyCode}_stores');
+          if (rawStores is List) {
+            for (final store in rawStores.whereType<Map>()) {
+              final code = store['code']?.toString() ?? '';
+              if (code.isNotEmpty) {
+                storeNames[code] = store['name']?.toString() ?? code;
+              }
+            }
+          }
+          var totalTheoretical = 0.0;
+          var totalActual = 0.0;
+          var totalDiffValue = 0.0;
+          var storesWithDiff = 0;
+          for (final entry in _latestInventoryPerStore().entries) {
+            final storeCode = entry.key;
+            final doc = entry.value;
+            final branchCode = doc['branch_code']?.toString() ?? '';
+            final actualByCode = <String, double>{};
+            final costByCode = <String, double>{};
+            final items = doc['items'];
+            if (items is List) {
+              for (final item in items.whereType<Map>()) {
+                final code = item['code']?.toString() ?? '';
+                if (code.isEmpty) continue;
+                actualByCode[code] =
+                    (actualByCode[code] ?? 0) + _num(item['quantity']);
+                final cost = _num(item['wholesalePrice'] ?? item['wholesale_price']);
+                if (cost > 0) costByCode[code] = cost;
+              }
+            }
+            final theoreticalByCode = <String, double>{};
+            if (branchCode.isNotEmpty && storeCode.isNotEmpty) {
+              try {
+                final balances = await StockBalanceService.calculateBalances(
+                  companyCode: widget.companyCode,
+                  branchCode: branchCode,
+                  storeCode: storeCode,
+                  toDate: _toDate,
+                );
+                for (final row in balances) {
+                  final code = row['code']?.toString() ?? '';
+                  if (code.isEmpty) continue;
+                  theoreticalByCode[code] = _num(row['quantity']);
+                  // نفس سعر الجملة اللي الخدمة حسبت به قيمة المخزون
+                  final cost = _num(row['wholesalePrice']);
+                  if (cost > 0) costByCode[code] = cost;
+                }
+              } catch (e) {
+                // مخزن واحد فشل حسابه مايوقفش التقرير كله
+                debugPrint('تعذر حساب الرصيد النظري للمخزن $storeCode: $e');
+              }
+            }
+            final codes = <String>{
+              ...theoreticalByCode.keys,
+              ...actualByCode.keys
+            };
+            var theoretical = 0.0;
+            var actual = 0.0;
+            var diffValue = 0.0;
+            var diffItems = 0;
+            for (final code in codes) {
+              final t = theoreticalByCode[code] ?? 0;
+              final a = actualByCode[code] ?? 0;
+              theoretical += t;
+              actual += a;
+              if ((a - t).abs() > 0.0001) {
+                diffItems++;
+                diffValue += (a - t) * (costByCode[code] ?? 0);
+              }
+            }
+            final diff = actual - theoretical;
+            totalTheoretical += theoretical;
+            totalActual += actual;
+            totalDiffValue += diffValue;
+            if (diffItems > 0) storesWithDiff++;
+            rows.add({
+              'المخزن': storeNames[storeCode] ?? storeCode,
+              'آخر جرد': doc['date']?.toString() ?? '',
+              'الكمية النظرية': theoretical,
+              'الكمية الفعلية': actual,
+              'الفرق': diff,
+              'نسبة الفرق': theoretical == 0 ? 0.0 : (diff / theoretical) * 100,
+              'قيمة الفرق': diffValue,
+              'أصناف بها فرق': diffItems,
+            });
+          }
+          if (rows.isNotEmpty) {
+            final totalDiff = totalActual - totalTheoretical;
+            rows.add({
+              'المخزن': 'الإجمالي',
+              'آخر جرد': '',
+              'الكمية النظرية': totalTheoretical,
+              'الكمية الفعلية': totalActual,
+              'الفرق': totalDiff,
+              'نسبة الفرق': totalTheoretical == 0
+                  ? 0.0
+                  : (totalDiff / totalTheoretical) * 100,
+              'قيمة الفرق': totalDiffValue,
+              'أصناف بها فرق': rows.fold<int>(
+                  0, (s, r) => s + _num(r['أصناف بها فرق']).toInt()),
+            });
+          }
+          summary = {
+            'عدد المخازن': rows.isEmpty ? 0 : rows.length - 1,
+            'مخازن بها فروق': storesWithDiff,
+            'إجمالي الفرق': totalActual - totalTheoretical,
+            'قيمة الفرق': totalDiffValue,
+          };
           break;
 
         case 8:
@@ -600,11 +973,20 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
         case 9:
           rows.addAll(_supplierRows().map((e) => {
                 'المورد': e['المورد'],
-                'حجم التعامل/الرصيد': e['الرصيد'],
-                'التقييم':
-                    'يُستكمل تلقائياً مع إضافة بيانات مواعيد التسليم والخصومات'
+                'إجمالي المشتريات': e['إجمالي المشتريات'],
+                'الرصيد المستحق': e['الرصيد المستحق'],
+                'عدد الفواتير': e['عدد الفواتير'],
+                'آخر شراء': e['آخر شراء'],
+                'نسبة السداد': e['نسبة السداد'],
+                'متوسط الخصم': e['متوسط الخصم'],
+                'نسبة المرتجعات': e['نسبة المرتجعات'],
+                'التقييم': e['التقييم'],
               }));
-          summary = {'عدد الموردين': rows.length};
+          summary = {
+            'عدد الموردين': rows.length,
+            'طريقة التقييم':
+                'سداد 40% + حداثة آخر شراء 25% + خصم 20% + مرتجعات 15%',
+          };
           break;
 
         case 10:
@@ -673,13 +1055,77 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
           break;
 
         case 13:
-          rows.add({
-            'الحالة':
-                'تحليل التجميع يحتاج حركات مبيعات تحتوي على أصناف كل إذن.',
-            'المتاح':
-                'يمكن تشغيل التحليل تلقائياً بعد ربط أصناف المبيعات بكود الصنف.'
-          });
-          summary = {'الحالة': 'بانتظار بيانات Basket تفصيلية'};
+          // الأساس: فواتير المبيعات — سطر الصنف داخل الفاتورة هو الوحدة
+          final invoices = _salesInvoices();
+          final itemNames = <String, String>{};
+          final itemInvoices = <String, int>{};
+          final itemQty = <String, double>{};
+          final itemValue = <String, double>{};
+          final pairCounts = <String, int>{};
+          var totalLines = 0;
+          var invoiceTotal = 0.0;
+          for (final invoice in invoices) {
+            invoiceTotal += _num(invoice['total']);
+            final rawItems = invoice['items'];
+            if (rawItems is! List) continue;
+            final codes = <String>{};
+            final perCode = <String, List<double>>{};
+            for (final rawItem in rawItems.whereType<Map>()) {
+              final code = rawItem['code']?.toString() ?? '';
+              if (code.isEmpty) continue;
+              totalLines++;
+              codes.add(code);
+              itemNames[code] ??= rawItem['name']?.toString() ?? code;
+              final acc = perCode.putIfAbsent(code, () => <double>[0.0, 0.0]);
+              acc[0] += _num(rawItem['quantity']);
+              acc[1] += _num(rawItem['total']);
+            }
+            for (final entry in perCode.entries) {
+              itemInvoices[entry.key] = (itemInvoices[entry.key] ?? 0) + 1;
+              itemQty[entry.key] = (itemQty[entry.key] ?? 0) + entry.value[0];
+              itemValue[entry.key] = (itemValue[entry.key] ?? 0) + entry.value[1];
+            }
+            // كل زوج أصناف ظهر مع بعض في نفس الفاتورة
+            final list = codes.toList()..sort();
+            for (var i = 0; i < list.length; i++) {
+              for (var j = i + 1; j < list.length; j++) {
+                final key = '${list[i]}|${list[j]}';
+                pairCounts[key] = (pairCounts[key] ?? 0) + 1;
+              }
+            }
+          }
+          final topCodes = itemInvoices.keys.toList()
+            ..sort((a, b) =>
+                (itemInvoices[b] ?? 0).compareTo(itemInvoices[a] ?? 0));
+          rows.addAll(topCodes.take(20).map((code) => {
+                'الكود': code,
+                'الصنف': itemNames[code] ?? code,
+                'عدد الفواتير': itemInvoices[code] ?? 0,
+                'الكمية': itemQty[code] ?? 0,
+                'القيمة': itemValue[code] ?? 0,
+              }));
+          final topPairs = pairCounts.keys.toList()
+            ..sort(
+                (a, b) => (pairCounts[b] ?? 0).compareTo(pairCounts[a] ?? 0));
+          final pairs = <String, dynamic>{};
+          var pairIndex = 0;
+          for (final key in topPairs.take(5)) {
+            pairIndex++;
+            final parts = key.split('|');
+            final left = '${parts[0]} ${itemNames[parts[0]] ?? ''}'.trim();
+            final right = '${parts[1]} ${itemNames[parts[1]] ?? ''}'.trim();
+            pairs['أعلى زوج $pairIndex'] =
+                '$left + $right (${pairCounts[key]})';
+          }
+          summary = {
+            'عدد الفواتير': invoices.length,
+            'عدد الأصناف': itemNames.length,
+            'متوسط عدد الأصناف في الفاتورة':
+                invoices.isEmpty ? 0 : totalLines / invoices.length,
+            'متوسط قيمة الفاتورة':
+                invoices.isEmpty ? 0 : invoiceTotal / invoices.length,
+            ...pairs,
+          };
           break;
 
         // ========== التقرير الجديد: تحليل المصروفات بالنسبة للمبيعات ==========
@@ -738,11 +1184,16 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
           double periodIncome = 0.0;
           double periodExpenses = 0.0;
 
+          final salesCategories = <String>{};
           for (final t in tx) {
             final amt = _num(t['amount']);
             if (t['type'] == 'وارد') {
-              totalSales += amt;
               periodIncome += amt;
+              final category = t['category']?.toString().trim() ?? '';
+              if (_isSalesCategory(category)) {
+                totalSales += amt;
+                if (category.isNotEmpty) salesCategories.add(category);
+              }
             } else if (t['type'] == 'صادر') {
               periodExpenses += amt;
               final c = t['category']?.toString() ?? '';
@@ -810,38 +1261,39 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
               totalSales == 0 ? 0.0 : (totalProfit / totalSales) * 100;
 
           // =========================================================
-          // 9) بناء الصفوف (5 صفوف موحدة بـ 3 أعمدة)
+          // 9) بناء الصفوف: النسبة لكل بند = قيمة البند ÷ إجمالي المبيعات
           // =========================================================
+          double percentOfSales(double value) =>
+              totalSales == 0 ? 0.0 : (value / totalSales) * 100;
           rows.add({
             'البند': 'إجمالي مبيعات الفترة',
             'القيمة': totalSales,
-            'النسبة': '',
+            'النسبة': totalSales == 0 ? 0.0 : 100.0,
           });
           rows.add({
             'البند': 'إجمالي أرباح (تصنيف أرباح)',
             'القيمة': totalProfits,
-            'النسبة': '',
+            'النسبة': percentOfSales(totalProfits),
           });
           rows.add({
             'البند': 'إجمالي زيادة الجرد',
             'القيمة': inventoryIncrease,
-            'النسبة': '',
+            'النسبة': percentOfSales(inventoryIncrease),
           });
           rows.add({
             'البند': 'إجمالي الأرباح',
             'القيمة': totalProfit,
-            'النسبة': '',
-          });
-          rows.add({
-            'البند': 'نسبة الأرباح من المبيعات',
-            'القيمة': 0.0,
-            'النسبة': profitPercentOfSales,
+            'النسبة': percentOfSales(totalProfit),
           });
 
+          final salesCategoryList = salesCategories.toList()..sort();
           summary = {
             'إجمالي المبيعات': totalSales,
             'إجمالي الأرباح': totalProfit,
             'نسبة الأرباح من المبيعات': profitPercentOfSales,
+            'تصنيفات المبيعات': salesCategoryList.isEmpty
+                ? 'لا يوجد'
+                : salesCategoryList.join('، '),
           };
           break;
       }
@@ -976,13 +1428,7 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
           final key = entry.key;
           final value = entry.value;
           if (value is num) {
-            if (key.contains('نسبة')) {
-              newRow[key] =
-                  '${NumberFormat('#,##0.00', 'en_US').format(value.toDouble())}%';
-            } else {
-              newRow[key] =
-                  NumberFormat('#,##0.00', 'en_US').format(value.toDouble());
-            }
+            newRow[key] = _formatCell(key, value);
           } else {
             newRow[key] = value;
           }
@@ -995,13 +1441,7 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
         final key = entry.key;
         final value = entry.value;
         if (value is num) {
-          if (key.contains('نسبة') || key.contains('%')) {
-            formattedSummary[key] =
-                '${NumberFormat('#,##0.00', 'en_US').format(value.toDouble())}%';
-          } else {
-            formattedSummary[key] =
-                NumberFormat('#,##0.00', 'en_US').format(value.toDouble());
-          }
+          formattedSummary[key] = _formatCell(key, value);
         } else {
           formattedSummary[key] = value;
         }
@@ -1035,12 +1475,7 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
           final key = entry.key;
           final value = entry.value;
           if (value is num) {
-            if (key.contains('نسبة')) {
-              newRow[key] =
-                  '${NumberFormat('#,##0.00', 'en_US').format(value)}%';
-            } else {
-              newRow[key] = NumberFormat('#,##0.00', 'en_US').format(value);
-            }
+            newRow[key] = _formatCell(key, value);
           } else {
             newRow[key] = value;
           }
@@ -1054,13 +1489,7 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
         final key = entry.key;
         final value = entry.value;
         if (value is num) {
-          if (key.contains('نسبة') || key.contains('%')) {
-            formattedSummary[key] =
-                '${NumberFormat('#,##0.00', 'en_US').format(value)}%';
-          } else {
-            formattedSummary[key] =
-                NumberFormat('#,##0.00', 'en_US').format(value);
-          }
+          formattedSummary[key] = _formatCell(key, value);
         } else {
           formattedSummary[key] = value;
         }
@@ -1244,14 +1673,8 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
                                                   final value = entry.value;
                                                   String displayText;
                                                   if (value is num) {
-                                                    // إذا كان المفتاح يحتوي على 'نسبة' نضيف %
-                                                    if (key.contains('نسبة')) {
-                                                      displayText =
-                                                          _formatPercent(value);
-                                                    } else {
-                                                      displayText =
-                                                          _formatNumber(value);
-                                                    }
+                                                    displayText =
+                                                        _formatCell(key, value);
                                                   } else {
                                                     displayText =
                                                         value.toString();
@@ -1289,12 +1712,7 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
                                 final value = e.value;
                                 String displayText;
                                 if (value is num) {
-                                  if (key.contains('نسبة') ||
-                                      key.contains('%')) {
-                                    displayText = _formatPercent(value);
-                                  } else {
-                                    displayText = _formatNumber(value);
-                                  }
+                                  displayText = _formatCell(key, value);
                                 } else {
                                   displayText = value.toString();
                                 }

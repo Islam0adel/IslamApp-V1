@@ -3,10 +3,28 @@ import '../../services/cache_partitions.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import '../../core/theme.dart';
 import '../../services/permissions_service.dart';
 import '../../services/treasury_transfer_service.dart';
 import 'treasury_transfer_page.dart';
+
+// يفلتر سجلات التحويل بمدى تاريخ شامل الطرفين (المخزّن yyyy-MM-dd)
+List<Map<String, dynamic>> filterTransfersByDateRange(
+    List<Map<String, dynamic>> rows, DateTime? from, DateTime? to) {
+  if (from == null && to == null) return rows;
+  final fromDay =
+      from == null ? null : DateTime(from.year, from.month, from.day);
+  final toDay = to == null ? null : DateTime(to.year, to.month, to.day);
+  return rows.where((row) {
+    final parsed = DateTime.tryParse(row['date']?.toString() ?? '');
+    if (parsed == null) return false;
+    final day = DateTime(parsed.year, parsed.month, parsed.day);
+    if (fromDay != null && day.isBefore(fromDay)) return false;
+    if (toDay != null && day.isAfter(toDay)) return false;
+    return true;
+  }).toList();
+}
 
 // صفحة معاينة التحويلات بين الخزائن
 class TreasuryTransfersPage extends StatefulWidget {
@@ -27,6 +45,43 @@ class _TreasuryTransfersPageState extends State<TreasuryTransfersPage> {
   StreamSubscription<BoxEvent>? _subscription;
   bool _busy = false;
   String? _error;
+  // فلتر تاريخ الحركة (من / إلى) — بدون فلتر افتراضيًا
+  DateTime? _fromDate;
+  DateTime? _toDate;
+
+  // يفتح كالندر فلتر التاريخ (من/إلى)
+  Future<void> _pickFilterDate({required bool isFrom}) async {
+    return CachePartitions.run(() async {
+      final now = DateTime.now();
+      final initial = (isFrom ? _fromDate : _toDate) ?? now;
+      final picked = await showDatePicker(
+        context: context,
+        initialDate: initial,
+        firstDate: DateTime(2020),
+        lastDate: DateTime(2100),
+        helpText: isFrom ? 'من تاريخ' : 'إلى تاريخ',
+      );
+      if (picked == null || !mounted) return;
+      setState(() {
+        if (isFrom) {
+          _fromDate = picked;
+        } else {
+          _toDate = picked;
+        }
+      });
+    });
+  }
+
+  // زر فلتر تاريخ
+  Widget _dateFilterButton(String label, DateTime? value, VoidCallback onTap) {
+    return OutlinedButton.icon(
+      onPressed: onTap,
+      icon: const Icon(Icons.calendar_month_rounded, size: 18),
+      label: Text(value == null
+          ? label
+          : '$label ${DateFormat('yyyy-MM-dd').format(value)}'),
+    );
+  }
 
   // يهيّئ حالة الشاشة عند إنشائها
   @override
@@ -136,8 +191,10 @@ class _TreasuryTransfersPageState extends State<TreasuryTransfersPage> {
       animation: PermissionsService(),
       builder: (context, _) {
         final p = PermissionsService();
-        final records = _service.localRecords(widget.companyCode,
+        final allRecords = _service.localRecords(widget.companyCode,
             branchCode: widget.branchCode);
+        final records =
+            filterTransfersByDateRange(allRecords, _fromDate, _toDate);
         return Directionality(
             textDirection: TextDirection.rtl,
             child: Scaffold(
@@ -177,6 +234,30 @@ class _TreasuryTransfersPageState extends State<TreasuryTransfersPage> {
                     padding: EdgeInsets.all(12),
                     child: Text(
                         'التحويل يغيّر رصيد الخزينتين، ولا يدخل في إجمالي الوارد والصادر. قسم مستقل عن اليومية وخزائن المبيعات.')),
+                Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _dateFilterButton('من', _fromDate,
+                            () => _pickFilterDate(isFrom: true)),
+                        _dateFilterButton('إلى', _toDate,
+                            () => _pickFilterDate(isFrom: false)),
+                        if (_fromDate != null || _toDate != null)
+                          TextButton.icon(
+                              onPressed: _busy
+                                  ? null
+                                  : () => setState(() {
+                                        _fromDate = null;
+                                        _toDate = null;
+                                      }),
+                              icon: const Icon(Icons.filter_alt_off_rounded,
+                                  size: 18),
+                              label: const Text('مسح الفلتر')),
+                      ],
+                    )),
                 if (_busy) const LinearProgressIndicator(),
                 if (_error != null)
                   Padding(
@@ -191,9 +272,10 @@ class _TreasuryTransfersPageState extends State<TreasuryTransfersPage> {
                                 ? 'يمكنك إضافة تحويل جديد من زر +. معاينة السجل تحتاج صلاحية مستقلة.'
                                 : 'ليس لديك صلاحية معاينة تحويلات الخزائن.'))
                         : records.isEmpty
-                            ? const Center(
-                                child: Text(
-                                    'لا توجد تحويلات جديدة محفوظة لهذا الفرع.'))
+                            ? Center(
+                                child: Text(allRecords.isEmpty
+                                    ? 'لا توجد تحويلات جديدة محفوظة لهذا الفرع.'
+                                    : 'لا توجد تحويلات في الفترة المحددة.'))
                             : RefreshIndicator(
                                 onRefresh: _refresh,
                                 child: ListView.builder(

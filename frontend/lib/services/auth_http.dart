@@ -1,6 +1,7 @@
 // frontend/lib/services/auth_http.dart
 import 'work_pool.dart';
 import 'cache_partitions.dart';
+import 'local_session.dart';
 import 'read_authorization_snapshot.dart';
 import 'dart:convert';
 
@@ -62,6 +63,8 @@ class AuthHttp {
       Object? body,
       Encoding? encoding,
       bool interactive = false}) async {
+    // ⭐ مفيش أي طلب سيرفر بجلسة محلية غير مؤكدة (فتح أوفلاين)
+    LocalSession.requireServerAccess(url);
     return _scheduled(() async {
       CachePartitions.checkBoundWork();
       final authorized = await _headers(headers);

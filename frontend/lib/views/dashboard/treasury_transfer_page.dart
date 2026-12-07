@@ -9,7 +9,12 @@ import '../../views/widgets/glass_card.dart';
 import '../../services/treasury_transfer_service.dart';
 import '../../services/permissions_service.dart';
 import '../../services/form_draft_store.dart';
+import 'treasury_transfers_page.dart';
 // import '../../models/coding_model.dart';
+
+// صيغة التاريخ المخزنة في حركة التحويل (yyyy-MM-dd)
+String transferDateValue(DateTime date) =>
+    DateFormat('yyyy-MM-dd').format(date);
 
 // صفحة تحويل بين الخزائن
 class TreasuryTransferPage extends StatefulWidget {
@@ -64,6 +69,8 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
   String _fromTreasury = "الرئيسية";
   String _toTreasury = "الرئيسية";
   bool _isLoading = false;
+  // تاريخ الحركة (كالندر) — افتراضيًا تاريخ اليوم
+  DateTime _transferDate = DateTime.now();
 
   // يهيّئ حالة الشاشة عند إنشائها
   @override
@@ -79,6 +86,9 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
           {..._treasuriesList, _fromTreasury, _toTreasury}.toList();
       _amountController.text = edit['amount'].toString();
       _statementController.text = edit['statement']?.toString() ?? '';
+      // في التعديل يبقى تاريخ الحركة الأصلية كما هو (قابل للتعديل)
+      final editDate = DateTime.tryParse(edit['date']?.toString() ?? '');
+      if (editDate != null) _transferDate = editDate;
     }
     _draft.bind([_amountController, _statementController]);
     _draft.load().then((_) {
@@ -94,12 +104,16 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
     final first = defaults.isNotEmpty ? defaults.first : '';
     final second = defaults.length > 1 ? defaults[1] : first;
     final untouched = _fromTreasury == first && _toTreasury == second;
-    if (amount.isEmpty && statement.isEmpty && untouched) return const {};
+    final dateValue = transferDateValue(_transferDate);
+    final dateUntouched = dateValue == transferDateValue(DateTime.now());
+    if (amount.isEmpty && statement.isEmpty && untouched && dateUntouched)
+      return const {};
     return {
       'amount': amount,
       'statement': statement,
       'from': _fromTreasury,
       'to': _toTreasury,
+      'date': dateValue,
     };
   }
 
@@ -123,6 +137,8 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
       }
       _amountController.text = data['amount']?.toString() ?? '';
       _statementController.text = data['statement']?.toString() ?? '';
+      final draftDate = DateTime.tryParse(data['date']?.toString() ?? '');
+      if (draftDate != null) _transferDate = draftDate;
     });
   }
 
@@ -232,8 +248,7 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
             : _statementController.text.trim(),
         'employee':
             widget.editItem?['employee'] ?? widget.userName ?? 'غير معروف',
-        'date': widget.editItem?['date'] ??
-            DateFormat('yyyy-MM-dd').format(DateTime.now()),
+        'date': transferDateValue(_transferDate),
         if (widget.editItem != null)
           'base_updated_at': widget.editItem!['updated_at'],
       };
@@ -299,6 +314,10 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
               child: Scaffold(
                 appBar: AppBar(
                   actions: [
+                    IconButton(
+                        tooltip: 'معاينة التحويلات',
+                        onPressed: _isLoading ? null : _openPreview,
+                        icon: const Icon(Icons.preview_rounded)),
                     PageRefreshButton(
                       companyCode: widget.companyCode,
                       section: 'treasury',
@@ -388,6 +407,10 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
                                   ),
                                   const SizedBox(height: 15),
 
+                                  // التاريخ (كالندر)
+                                  _buildDateField(context),
+                                  const SizedBox(height: 15),
+
                                   // البيان
                                   _buildTextField(
                                     context: context,
@@ -447,7 +470,78 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
         });
   }
 
+  // يفتح صفحة معاينة التحويلات
+  Future<void> _openPreview() async {
+    return CachePartitions.run(() async {
+      await Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => TreasuryTransfersPage(
+                  companyCode: widget.companyCode,
+                  branchCode: widget.selectedBranchCode,
+                  userName: widget.userName)));
+    });
+  }
+
   // ==================== دوال بناء الحقول ====================
+  // يفتح الكالندر ويحدّث تاريخ الحركة
+  Future<void> _pickTransferDate() async {
+    return CachePartitions.run(() async {
+      final picked = await showDatePicker(
+        context: context,
+        initialDate: _transferDate,
+        firstDate: DateTime(2020),
+        lastDate: DateTime(2100),
+        helpText: 'تاريخ التحويل',
+      );
+      if (picked == null || !mounted) return;
+      setState(() => _transferDate = picked);
+    });
+  }
+
+  // يبني حقل التاريخ (كالندر لا إدخال نصي)
+  Widget _buildDateField(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('التاريخ',
+            style: TextStyle(
+                color: AppTheme.accentFor(context),
+                fontSize: 12,
+                fontFamily: 'Cairo')),
+        const SizedBox(height: 5),
+        InkWell(
+          onTap: _isLoading ? null : _pickTransferDate,
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            decoration: BoxDecoration(
+              color: GlassStyle.fill05For(context),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: GlassStyle.line20For(context)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.calendar_month_rounded,
+                    size: 20, color: AppTheme.accentFor(context)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(transferDateValue(_transferDate),
+                      style: TextStyle(
+                          color: AppTheme.textMainFor(context),
+                          fontFamily: 'Cairo',
+                          fontSize: 14)),
+                ),
+                Icon(Icons.expand_more_rounded,
+                    size: 20, color: AppTheme.textSoftFor(context)),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   // يبني قائمة منسدلة
   Widget _buildDropdownField(BuildContext context, String label, String value,
       void Function(String?) onChanged) {

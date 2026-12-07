@@ -635,6 +635,10 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
     if (!PermissionsService().canManageEmployees) {
       return _buildNoPermissionScreen();
     }
+    // نموذج الإضافة (بدون موظف) يحتاج أيضاً مفتاح التكويد/اضافة موظف
+    if (widget.employee == null && !PermissionsService().canAddEmployee) {
+      return _buildNoPermissionScreen();
+    }
 
     return PopScope(
       canPop: !_hasChanges || _isSaving,

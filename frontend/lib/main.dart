@@ -5,6 +5,9 @@ import 'services/cache_partitions.dart';
 import 'services/staged_inbox.dart';
 import 'services/scoped_sync_queue.dart';
 import 'services/read_authorization_snapshot.dart';
+import 'services/connectivity_state.dart';
+import 'services/effective_profile_snapshot.dart';
+import 'services/local_session.dart';
 import 'services/scope_sync_plan.dart';
 import 'services/treasury_transfer_service.dart';
 import 'dart:async';
@@ -24,6 +27,8 @@ import 'services/startup_push_state.dart';
 import 'core/theme.dart';
 import 'services/hr_service.dart';
 import 'views/auth/login_screen.dart';
+import 'views/auth/local_session_guard.dart';
+import 'views/auth/offline_unlock_screen.dart';
 import 'views/auth/passkey_lock_overlay.dart';
 import 'views/auth/phone_entry_screen.dart';
 import 'views/dashboard/home_page.dart';
@@ -711,6 +716,54 @@ void disposeGlobalListener() {
 }
 
 // ============================================================
+// الفتح الأوفلاين بالبصمة (جلسة محلية بعد تسجيل الخروج)
+// ============================================================
+
+// يفحص إمكانية الفتح الأوفلاين محليًا (بدون أي نداء شبكة)
+Future<OfflineOpenCheck> evaluateOfflineOpen() async {
+  final key = await PasskeyService().loadLocalKey();
+  final record = await LocalSession.load();
+  var boxesExist = false;
+  var offlineAllowed = false;
+  if (record != null) {
+    boxesExist = await Hive.boxExists(CachePartitions.physicalName(
+        'cache_metadata_box', record.uid, record.companyCode));
+    if (boxesExist) {
+      final box = await Hive.openBox(CachePartitions.physicalName(
+          'coding_box', record.uid, record.companyCode));
+      offlineAllowed = PermissionsService.allowsOfflineFromCachedProfile(
+          box.get(EffectiveProfileSnapshot.cacheKey(
+              record.uid, record.companyCode)));
+    }
+  }
+  return LocalSession.evaluate(
+    key: key,
+    record: record,
+    boxesExist: boxesExist,
+    offlineAllowed: offlineAllowed,
+  );
+}
+
+// يقرر شاشة البداية لما مفيش جلسة Firebase: فتح أوفلاين أو شاشة دخول
+Future<Widget?> _offlineOpenOrLogin() async {
+  try {
+    final check = await evaluateOfflineOpen();
+    // دليل الاتصال من محاولة حقيقية، مش navigator.onLine
+    final online = await ConnectivityState.reachable();
+    if (online) {
+      // أونلاين: مسار السيرفر زي ما هو
+      return const LoginScreen();
+    }
+    if (check.allowed) return OfflineUnlockScreen(check: check);
+    // أوفلاين ومفيش فتح ممكن: شاشة الدخول مع سبب واضح
+    return LoginScreen(offlineNotice: check.message);
+  } catch (e) {
+    print('⚠️ offline open check: $e');
+    return null;
+  }
+}
+
+// ============================================================
 // Main
 // ============================================================
 
@@ -1039,7 +1092,10 @@ Future<void> main() async {
   // تشغيل التطبيق
   // ==========================================================
 
-  if (FirebaseAuth.instance.currentUser == null || !CachePartitions.isReady) {
+  if (FirebaseAuth.instance.currentUser == null) {
+    // ⭐ مفيش جلسة Firebase: ممكن نفتح أوفلاين بالبصمة (جلسة محلية)
+    initialScreen = await _offlineOpenOrLogin() ?? const LoginScreen();
+  } else if (!CachePartitions.isReady) {
     initialScreen = const LoginScreen();
   }
   final preRunAppMs = appStartWatch.elapsedMilliseconds;
@@ -1221,9 +1277,12 @@ class _IslamAppState extends State<IslamApp> with WidgetsBindingObserver {
       },
       builder: (context, child) {
         // ⭐ بوابة البصمة: تظهر فوق كل الشاشات قبل أي بيانات في كل فتحة
+        // ⭐ حارس الجلسة المحلية: مفيش شغل بسيرفر قبل تأكيد الهوية
         return Directionality(
           textDirection: TextDirection.rtl,
-          child: PasskeyLockOverlay(child: child!),
+          child: LocalSessionGuard(
+            child: PasskeyLockOverlay(child: child!),
+          ),
         );
       },
     );

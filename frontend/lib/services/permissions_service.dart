@@ -10,6 +10,7 @@ import 'permission_editor_snapshot.dart';
 import 'read_authorization_snapshot.dart';
 import 'permission_hierarchy.dart';
 import 'employee_identity.dart';
+import 'local_session.dart';
 import 'treasury_cache_scope.dart';
 // lib/services/permissions_service.dart
 
@@ -816,8 +817,10 @@ class PermissionsService extends ChangeNotifier {
   /// deferListener: startup only. The permissions Firestore listener then
   /// starts on ensurePermissionListenerStarted() (after the startup merge), so
   /// its first snapshot and refresh cannot gate or move the merge.
-  Future<void> loadPermissions({bool deferListener = false}) {
-    return _loadFuture ??= _doLoadPermissions(deferListener: deferListener);
+  Future<void> loadPermissions(
+      {bool deferListener = false, bool? offlineHint}) {
+    return _loadFuture ??= _doLoadPermissions(
+        deferListener: deferListener, offlineHint: offlineHint);
   }
 
   // يبدأ مستمع الصلاحيات المؤجل
@@ -907,7 +910,7 @@ class PermissionsService extends ChangeNotifier {
       final requested = await ReadAuthorizationSnapshot.capture();
       final initialPrefs = await CachePartitions.preferences();
       requested.check();
-      final initialUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+      final initialUid = LocalSession.sessionUidSync() ?? '';
       final initialCompany = initialPrefs.getString('company_code') ?? '';
       final pendingKey =
           EffectiveProfileSnapshot.pendingKey(initialUid, initialCompany);
@@ -923,7 +926,7 @@ class PermissionsService extends ChangeNotifier {
         if (!requested.sameContext || generation != _serverScopeGeneration)
           throw const ReadAuthorizationChanged();
         final prefs = await CachePartitions.preferences();
-        final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+        final uid = LocalSession.sessionUidSync() ?? '';
         final email =
             (prefs.getString('user_email') ?? '').trim().toLowerCase();
         final company = prefs.getString('company_code') ?? '';
@@ -1148,11 +1151,12 @@ class PermissionsService extends ChangeNotifier {
   // ============================================================
 
   // ينفذ تحميل الصلاحيات الفعلي
-  Future<void> _doLoadPermissions({bool deferListener = false}) async {
+  Future<void> _doLoadPermissions(
+      {bool deferListener = false, bool? offlineHint}) async {
     return CachePartitions.run(() async {
       ReadAuthorizationEpoch.invalidate();
       _transactionsScopeFingerprint = null;
-      final identityUid = FirebaseAuth.instance.currentUser?.uid;
+      final identityUid = LocalSession.sessionUidSync();
       try {
         final prefs = await CachePartitions.preferences();
 
@@ -1234,10 +1238,10 @@ class PermissionsService extends ChangeNotifier {
         // صلاحية العمل أوفلاين هي اللي تسمح بخدمة اللقطة المحفوظة — وفقط لو
         // الجهاز أوفلاين فعلاً. أونلاين: التحقق الكامل زي ما هو (fail-closed).
         // لو الجهاز بيقول متصل والسيرفر مش متاح، مسار فشل الشبكة تحت هو اللي يفك القفل.
-        bool offlineNow = false;
+        bool offlineNow = offlineHint ?? false;
         if (kIsWeb) {
           try {
-            offlineNow = html.window.navigator.onLine == false;
+            offlineNow = offlineNow || html.window.navigator.onLine == false;
           } catch (_) {}
         }
         if (_scopeVerificationPending &&
@@ -1431,7 +1435,7 @@ class PermissionsService extends ChangeNotifier {
 
   // يحسب كود الموظف الحالي
   void _tryComputeCurrentEmployeeCode() {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final uid = LocalSession.sessionUidSync();
     if (uid == null ||
         uid.isEmpty ||
         uid != _identityProfileUid ||
@@ -1450,7 +1454,7 @@ class PermissionsService extends ChangeNotifier {
     final rows = CachePartitions.box('coding_box').get('${company}_employees');
     if (rows is! List) return;
     _currentEmployeeCode = EmployeeIdentity.resolveCode(rows,
-        uid: uid, email: FirebaseAuth.instance.currentUser?.email ?? '');
+        uid: uid, email: LocalSession.sessionEmailSync() ?? '');
   }
 
   // يضبط هوية المستخدم للاختبارات فقط
@@ -1948,7 +1952,6 @@ class PermissionsService extends ChangeNotifier {
         'تقرير التدفق النقدي': false,
         'تحليل هيكل المصروفات': false,
         'تحليل المصروفات بالنسبة للمبيعات': false,
-        'الربحية الصافية لكل فرع': false,
         'تحليل حجم الفاتورة': false,
         'تحليل الخزائن النقدية': false,
         'الأصناف بطيئة الحركة': false,
@@ -1959,6 +1962,7 @@ class PermissionsService extends ChangeNotifier {
         'تحليل الاتجاهات الموسمية': false,
         'تحليل هامش الربح الفعلي': false,
         'تحليل تجميع المنتجات': false,
+        'صافي ربح الفترة': false,
         'التقرير الموسع (صافي الجرد)': false, // <--- هذا للتقرير الموسع
       },
 
@@ -2098,6 +2102,23 @@ class PermissionsService extends ChangeNotifier {
   bool _rawAllows(String category, String permission) =>
       PermissionHierarchy.allows(_permissions, category, permission);
 
+  /// هل اللقطة المحفوظة على الجهاز تسمح بالعمل أوفلاين؟
+  /// يُستخدم قبل فتح جلسة محلية (بدون فتح جلسة الكاش).
+  static bool allowsOfflineFromCachedProfile(dynamic raw) {
+    if (raw is! Map) return false;
+    final perms = raw['permissions'];
+    if (perms is! Map) return false;
+    final section = perms[offlinePermissionCategory];
+    if (section is! Map) return false;
+    final normalized = <String, dynamic>{
+      for (final entry in section.entries) entry.key.toString(): entry.value
+    };
+    return PermissionHierarchy.allows(
+        {offlinePermissionCategory: normalized},
+        offlinePermissionCategory,
+        offlinePermissionKey);
+  }
+
   /// هل يملك المستخدم صلاحية العمل أوفلاين (قراءة وكتابة بدون اتصال)؟
   /// أوفلاين مسموح فقط لمن عنده المفتاح صراحةً؛ غيره يبقى مقفولًا.
   bool get canWorkOffline =>
@@ -2229,12 +2250,6 @@ class PermissionsService extends ChangeNotifier {
         'اضافة صنف',
       );
 
-  // يحدد هل يملك المستخدم صلاحية تعديل صنف ترميز
-  bool get canEditCodingItem => hasPermission(
-        'التكويد',
-        'اضافة صنف',
-      );
-
   // يحدد هل يملك المستخدم صلاحية إضافة فرع
   bool get canAddBranch => hasPermission(
         'التكويد',
@@ -2275,12 +2290,6 @@ class PermissionsService extends ChangeNotifier {
   bool get canAddBank => hasPermission(
         'التكويد',
         'اضافة بنك',
-      );
-
-  // يحدد هل يملك المستخدم صلاحية إضافة موظف
-  bool get canAddEmployee => hasPermission(
-        'التكويد',
-        'اضافة موظف',
       );
 
   // ============================================================
@@ -2433,10 +2442,6 @@ class PermissionsService extends ChangeNotifier {
   bool get canViewAdvancedReport2 =>
       hasPermission('التقارير', 'تحليل هيكل المصروفات');
 
-// يحدد هل يملك المستخدم صلاحية عرض التقرير المتقدم رقم 3
-  bool get canViewAdvancedReport3 =>
-      hasPermission('التقارير', 'الربحية الصافية لكل فرع');
-
 // يحدد هل يملك المستخدم صلاحية عرض التقرير المتقدم رقم 4
   bool get canViewAdvancedReport4 =>
       hasPermission('التقارير', 'تحليل حجم الفاتورة');
@@ -2481,10 +2486,21 @@ class PermissionsService extends ChangeNotifier {
   bool get canViewAdvancedReport14 =>
       hasPermission('التقارير', 'تحليل المصروفات بالنسبة للمبيعات');
 
+// يحدد هل يملك المستخدم صلاحية عرض التقرير المتقدم رقم 15
+  bool get canViewAdvancedReport15 =>
+      hasPermission('التقارير', 'صافي ربح الفترة');
+
 // صلاحية التقرير الموسع (صافي الجرد الحالي)
 // يحدد هل يملك المستخدم صلاحية عرض التقرير الموسّع
   bool get canViewExtendedReport =>
       hasPermission('التقارير', 'التقرير الموسع (صافي الجرد)');
+
+  // إضافة موظف جديد (تبويب التكويد) — مفتاح مستقل عن إدارة الموظفين
+  bool get canAddEmployee => hasPermission('التكويد', 'اضافة موظف');
+
+  // صفحة الصلاحيات (تبويب صلاحيات عامة) — مفتاح مستقل عن دور إدارة الصلاحيات
+  bool get canAccessPermissionsPage =>
+      hasPermission('صلاحيات عامة', 'صفحة الصلاحيات(الاعدادات)');
 
   // ============================================================
   // رصيد المخزون
@@ -2534,9 +2550,6 @@ class PermissionsService extends ChangeNotifier {
   // يحدد هل يملك المستخدم صلاحية تعديل مرتجع بيع
   bool get canEditSaleReturn => hasPermission('المرتجعات', 'تعديل');
 
-  // يحدد هل يملك المستخدم صلاحية حذف مرتجع بيع
-  bool get canDeleteSaleReturn => hasPermission('المرتجعات', 'حذف');
-
   // يحدد هل يملك المستخدم صلاحية إضافة دفعة عميل
   bool get canAddCustomerPayment =>
       hasPermission('حسابات العملاء', 'إضافة تحصيل');
@@ -2557,9 +2570,6 @@ class PermissionsService extends ChangeNotifier {
 
   // يحدد هل يملك المستخدم صلاحية تعديل تحويل مخزني
   bool get canEditStockTransfer => hasPermission('التحويلات المخزنية', 'تعديل');
-
-  // يحدد هل يملك المستخدم صلاحية حذف تحويل مخزني
-  bool get canDeleteStockTransfer => hasPermission('التحويلات المخزنية', 'حذف');
 
   // يحدد هل يملك المستخدم صلاحية إضافة تحويل خزينة
   bool get canAddTreasuryTransfer =>
@@ -2635,12 +2645,6 @@ class PermissionsService extends ChangeNotifier {
   bool get canChangeBranch => hasPermission(
         'صلاحيات عامة',
         'تغيير الفرع(صفحة الهوم)',
-      );
-
-  // يحدد هل يملك المستخدم صلاحية فتح صفحة الصلاحيات
-  bool get canAccessPermissionsPage => hasPermission(
-        'صلاحيات عامة',
-        'صفحة الصلاحيات(الاعدادات)',
       );
 
   // يحدد هل تظهر شاشة الخزائن
@@ -2871,7 +2875,7 @@ class PermissionsService extends ChangeNotifier {
   // يعيد نطاق تغطية الموارد البشرية
   /// قائمة الموظفين المرئيين (null = الكل في الفروع المسموحة)
   String get hrCoverageScope => jsonEncode(_canonicalScope([
-        FirebaseAuth.instance.currentUser?.uid,
+        LocalSession.sessionUidSync(),
         _currentRole,
         _companyPolicyActive,
         _permissions?['الموارد البشرية'],
@@ -2881,7 +2885,7 @@ class PermissionsService extends ChangeNotifier {
   // نطاق تغطية موظف واحد: نفس النطاق بدون قائمة المرئيين.
   // تغيير قائمة المرئيين بيتعالج بحذف تغطية الموظف الخارج فقط، مش كل الشهور.
   String get hrEmployeeCoverageScope => jsonEncode(_canonicalScope([
-        FirebaseAuth.instance.currentUser?.uid,
+        LocalSession.sessionUidSync(),
         _currentRole,
         _companyPolicyActive,
         _permissions?['الموارد البشرية'],

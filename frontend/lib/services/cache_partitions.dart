@@ -1,10 +1,10 @@
 // frontend/lib/services/cache_partitions.dart
+import 'local_session.dart';
 import 'work_pool.dart';
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -82,13 +82,10 @@ class CachePartitions {
 
   // يعيد معرّف المستخدم الحالي
   static String? _uid() {
-    try {
-      final override = uidOverrideForTest;
-      if (override != null) return override();
-      return FirebaseAuth.instance.currentUser?.uid;
-    } catch (_) {
-      return null;
-    }
+    final override = uidOverrideForTest;
+    if (override != null) return override();
+    // Firebase أولاً، وإلا هوية الجلسة المحلية (فتح أوفلاين بالبصمة بعد خروج)
+    return LocalSession.sessionUidSync();
   }
 
   // يعلّق الجلسة النشطة ويغلق نافذة العمل

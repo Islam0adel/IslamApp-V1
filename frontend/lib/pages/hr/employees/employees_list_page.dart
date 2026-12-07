@@ -257,6 +257,15 @@ class _EmployeesListPageState extends State<EmployeesListPage> {
         return;
       }
 
+      // إضافة موظف جديد تحتاج مفتاح التكويد/اضافة موظف (التعديل لا يحتاجه)
+      if (employee == null && !PermissionsService().canAddEmployee) {
+        _showSnackBar(
+          "ليس لديك صلاحية إضافة موظف",
+          AppTheme.dangerFor(context),
+        );
+        return;
+      }
+
       final result = await Navigator.push<bool>(
         context,
         MaterialPageRoute(
@@ -440,7 +449,8 @@ class _EmployeesListPageState extends State<EmployeesListPage> {
             tooltip: 'تحديث من السيرفر',
           ),
           // Add
-          if (PermissionsService().canManageEmployees)
+          if (PermissionsService().canManageEmployees &&
+              PermissionsService().canAddEmployee)
             IconButton(
               icon: Icon(
                 Icons.person_add_rounded,

@@ -9,15 +9,22 @@ import '../../services/permissions_service.dart';
 import '../../services/passkey_service.dart';
 import '../../services/passkey_platform_types.dart';
 import '../dashboard/home_page.dart';
+import 'local_session_guard.dart';
+import 'offline_unlock_screen.dart';
 import 'verify_email_screen.dart';
 import '../../main.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import '../../services/connectivity_state.dart';
+import '../../services/local_session.dart';
 import '../../services/web_loading_helper.dart';
 import '../widgets/app_loading_screen.dart';
 
 // شاشة تسجيل الدخول
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  // سبب اختياري يظهر للمستخدم (مثلًا: الفتح الأوفلاين محتاج تسجيل بصمة أول مرة)
+  final String? offlineNotice;
+
+  const LoginScreen({super.key, this.offlineNotice});
 
   // ينشئ كائن الحالة المرتبط بهذا العنصر
   @override
@@ -46,6 +53,11 @@ class _LoginScreenState extends State<LoginScreen>
   bool _passkeyBusy = false;
   bool _conditionalActive = false; // طلب conditional UI شغال
 
+  // ⭐ الفتح الأوفلاين بالبصمة (جلسة محلية)
+  OfflineOpenCheck? _offlineCheck;
+  bool _offlineOpenAvailable = false;
+  String? _notice;
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -62,6 +74,55 @@ class _LoginScreenState extends State<LoginScreen>
 
     // ⭐ تهيئة مفاتيح الدخول (صامتة تمامًا لو المتصفح غير داعم)
     _initPasskeys();
+
+    // ⭐ ملاحظة الفتح الأوفلاين + فحص إمكانيته
+    _notice = widget.offlineNotice ?? LoginNotice.take();
+    _initOfflineOpen();
+  }
+
+  // ============================================================
+  // الفتح الأوفلاين بالبصمة
+  // ============================================================
+
+  // يفحص إمكانية الفتح الأوفلاين ويعرض الزر لو إحنا أوفلاين فعلًا
+  Future<void> _initOfflineOpen() async {
+    try {
+      final check = await evaluateOfflineOpen();
+      if (!mounted) return;
+      if (!check.allowed) {
+        // سبب المنع يظهر مرة واحدة فوق الكارت (مش رسالة خطأ حمراء)
+        if (_notice == null && check.status != OfflineOpenStatus.noKey) {
+          setState(() => _notice = check.message);
+        }
+        return;
+      }
+      _offlineCheck = check;
+      final online = await ConnectivityState.reachable();
+      if (!mounted) return;
+      if (!online) setState(() => _offlineOpenAvailable = true);
+    } catch (_) {}
+  }
+
+  // يفتح شاشة الفتح الأوفلاين
+  void _openOffline() {
+    final check = _offlineCheck;
+    if (check == null) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => OfflineUnlockScreen(check: check)),
+    );
+  }
+
+  // هل الخطأ فشل اتصال (مش رفض من السيرفر)
+  bool _looksLikeNetworkError(Object e) {
+    final s = e.toString().toLowerCase();
+    return s.contains('socketexception') ||
+        s.contains('failed host lookup') ||
+        s.contains('clientexception') ||
+        s.contains('xmlhttprequest error') ||
+        s.contains('failed to fetch') ||
+        s.contains('network') ||
+        s.contains('timeout') ||
+        s.contains('connection');
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
@@ -146,6 +207,10 @@ class _LoginScreenState extends State<LoginScreen>
       // إلغاء المستخدم أو رفض بدون إيماءة → نبقى كما نحن والأزرار ظاهرة
     } catch (e) {
       if (mounted) _showSnackBar(e.toString(), AppTheme.dangerFor(context));
+      // ⭐ فشل اتصال ومعانا مفتاح محلي: نعرض فتح أوفلاين بالبصمة
+      if (_offlineCheck?.allowed == true && _looksLikeNetworkError(e)) {
+        if (mounted) setState(() => _offlineOpenAvailable = true);
+      }
     } finally {
       if (mounted) setState(() => _passkeyBusy = false);
     }
@@ -320,6 +385,10 @@ class _LoginScreenState extends State<LoginScreen>
         FirebaseAuth.instance.currentUser!.uid, result['company_code'] ?? '');
     PermissionsService().resetForCachePartition();
 
+    // ⭐ يسجّل آخر جلسة ناجحة (وقت آخر تحقق سيرفر) للفتح الأوفلاين بعد خروج
+    await LocalSession.captureFromCurrentLogin(
+        uid: FirebaseAuth.instance.currentUser!.uid);
+
     // ⭐ حدّث الدور في PermissionsService فوراً
     PermissionsService().setRole(result['role']?.toString());
 
@@ -439,6 +508,51 @@ class _LoginScreenState extends State<LoginScreen>
                       ),
                     ),
                     const SizedBox(height: 40),
+
+                    // ⭐ ملاحظة الفتح الأوفلاين (سبب المنع أو رسالة من الحارس)
+                    if (_notice != null && _notice!.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: Text(
+                          _notice!,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: AppTheme.warningOrangeFor(context),
+                            fontFamily: 'Cairo',
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ],
+
+                    // ⭐ فتح أوفلاين بالبصمة (جلسة محلية) — يظهر فقط لو إحنا أوفلاين
+                    if (_offlineOpenAvailable) ...[
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _openOffline,
+                          icon: Icon(Icons.fingerprint_rounded,
+                              color: AppTheme.textMainFor(context)),
+                          label: Text(
+                            'فتح أوفلاين بالبصمة',
+                            style: TextStyle(
+                              color: AppTheme.textMainFor(context),
+                              fontFamily: 'Cairo',
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            side: BorderSide(
+                                color: AppTheme.inputBorder(context)),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(15)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
 
                     // الكارت الزجاجي
                     GlassCard(

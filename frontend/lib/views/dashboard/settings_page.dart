@@ -395,7 +395,10 @@ class _SettingsPageState extends State<SettingsPage>
                             ],
 
                             // ⭐ إدارة الصلاحيات — admin + super_admin
-                            if (PermissionsService().canManagePermissions) ...[
+                            if (PermissionsService()
+                                    .canManagePermissions &&
+                                PermissionsService()
+                                    .canAccessPermissionsPage) ...[
                               _buildSettingRow(
                                 icon: Icons.security_rounded,
                                 title: 'إدارة الصلاحيات',

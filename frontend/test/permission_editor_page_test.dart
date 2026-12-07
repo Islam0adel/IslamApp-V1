@@ -67,6 +67,12 @@ void directoryHint() {
       (company: 'C1', revision: old.revision + 1);
 }
 
+// صلاحية الوصول لصفحة الصلاحيات: مفتاح "صلاحيات عامة/صفحة الصلاحيات(الاعدادات)"
+// مع دور إدارة الصلاحيات — الاثنان معاً.
+Map<String, dynamic> _pageAccessPerms() => {
+      'صلاحيات عامة': {'صفحة الصلاحيات(الاعدادات)': true},
+    };
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   FirebasePlatform.instance = identity.FakeCore();
@@ -94,7 +100,7 @@ void main() {
         {'company_code': 'C1', 'user_email': email, 'job_code': '1'});
     identity.currentUid = 'uid-A';
     PermissionsService()
-        .debugSetPermissionsForTest({}, role: 'admin', branches: ['B1']);
+        .debugSetPermissionsForTest(_pageAccessPerms(), role: 'admin', branches: ['B1']);
     await Hive.box('coding_box').put('permissions_$email', {
       'المبيعات': {'حذف': true}
     });
@@ -163,7 +169,7 @@ void main() {
   });
 
   testWidgets('general controls are visible independent page choices', (tester) async {
-    PermissionsService().debugSetPermissionsForTest({},role:'super_admin',branches:['all']);
+    PermissionsService().debugSetPermissionsForTest(_pageAccessPerms(),role:'super_admin',branches:['all']);
     await http.runWithClient(() async {
       await open(tester);
       DefaultTabController.of(tester.element(find.byType(TabBar))).animateTo(13);
@@ -179,7 +185,7 @@ void main() {
   testWidgets('root self status disabled with honest explanation',
       (tester) async {
     PermissionsService()
-        .debugSetPermissionsForTest({}, role: 'super_admin', branches: ['all']);
+        .debugSetPermissionsForTest(_pageAccessPerms(), role: 'super_admin', branches: ['all']);
     await http.runWithClient(() async {
       await open(tester);
       DefaultTabController.of(tester.element(find.byType(TabBar)))
@@ -219,10 +225,26 @@ void main() {
             }));
   });
 
+  testWidgets('صفحة الصلاحيات مقفولة بدون مفتاح صلاحيات عامة أو بدون الدور',
+      (tester) async {
+    // دور إدارة الصلاحيات موجود لكن مفتاح الصفحة غير ممنوح
+    PermissionsService().debugSetPermissionsForTest({},
+        role: 'super_admin', branches: ['all']);
+    await http.runWithClient(() async {
+      await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.lightTheme, home: const PermissionsPage()));
+      await tester.pumpAndSettle();
+      expect(find.text('ليس لديك صلاحية الوصول لصفحة الصلاحيات'),
+          findsOneWidget);
+      expect(find.byType(TabBar), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }, () => MockClient((r) async => answer(r, fixture.editorJson())));
+  });
+
   for (final targetRole in ['super_admin', 'admin']) {
     testWidgets('root opens role target with honest explanation $targetRole',
         (tester) async {
-      PermissionsService().debugSetPermissionsForTest({},
+      PermissionsService().debugSetPermissionsForTest(_pageAccessPerms(),
           role: 'super_admin', branches: ['all']);
       await http.runWithClient(() async {
         await open(tester, dark: targetRole == 'super_admin');
