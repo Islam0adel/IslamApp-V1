@@ -101,7 +101,15 @@ class CachePartitions {
     return !_enabled ||
         (scope != null &&
             scope.uid == _uid() &&
-            scope.company == scope.preferences.getString('company_code'));
+            _companyMatches(scope.company, scope.preferences));
+  }
+
+  // مطابقة الشركة: لو فيه جلسة محلية نشطة (فتح أوفلاين بعد الخروج) فسجل
+  // الجلسة هو المصدر، لأن الخروج بيمسح company_code من التفضيلات.
+  static bool _companyMatches(String company, SharedPreferences prefs) {
+    final local = LocalSession.activeCompanyCode;
+    if (local != null && local.isNotEmpty) return local == company;
+    return prefs.getString('company_code') == company;
   }
 
   // يتحقق من صلاحية الجلسة المعطاة
@@ -153,7 +161,7 @@ class CachePartitions {
       if (uid.isEmpty ||
           company.isEmpty ||
           _uid() != uid ||
-          prefs.getString('company_code') != company) {
+          !_companyMatches(company, prefs)) {
         suspend();
         throw StateError(
             'Cannot activate a cache without its current owner/company');
@@ -167,12 +175,12 @@ class CachePartitions {
                 opened[name] =
                     await Hive.openBox(physicalName(name, uid, company));
               }))))();
-      if (_uid() != uid || prefs.getString('company_code') != company) {
+      if (_uid() != uid || !_companyMatches(company, prefs)) {
         throw StateError('Account changed while opening its cache');
       }
       await _migrateOwnedPending(uid, company, opened);
       await _removeHeldMigrationRows(uid, company, opened);
-      if (_uid() != uid || prefs.getString('company_code') != company) {
+      if (_uid() != uid || !_companyMatches(company, prefs)) {
         throw StateError('Account changed while preserving its pending work');
       }
       _active = _CacheSession(uid, company, prefs, opened);

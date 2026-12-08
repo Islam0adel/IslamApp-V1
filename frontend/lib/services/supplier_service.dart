@@ -1723,6 +1723,7 @@ class PurchasesQueueAdapter extends QueueSectionAdapter {
     }
 
     try {
+      final ackScope = await ReadAuthorizationSnapshot.capture();
       final r = await AuthHttp.post(
         Uri.parse('${ApiConstants.baseUrl}/supplier/save'),
         headers: {'Content-Type': 'application/json'},
@@ -1731,6 +1732,9 @@ class PurchasesQueueAdapter extends QueueSectionAdapter {
 
       if (r.statusCode == 200) {
         final result = jsonDecode(r.body) as Map<String, dynamic>;
+        if (!ackScope.isCurrent) {
+          return const QueueUploadResult.retry('تغيّر النطاق أثناء الرفع؛ العملية باقية للمحاولة التالية');
+        }
         final newDocId = result['doc_id']?.toString() ?? '';
         final newSerial =
             (result['serial'] as num?)?.toInt() ??

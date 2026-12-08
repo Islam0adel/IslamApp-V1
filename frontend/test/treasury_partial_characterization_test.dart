@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'treasury_protocol_fixture.dart';
 // The prior two-journal partial-commit characterization is preserved in the
 // review evidence. These tests now exercise the replacement real page.
@@ -43,6 +44,7 @@ void main() {
       'daily_transactions_box',
       'coding_box',
       'treasury_pending_box',
+      'form_drafts_box',
       TreasuryTransferService.recordsBox,
       TreasuryTransferService.effectsBox
     ]) {
@@ -57,6 +59,7 @@ void main() {
     await iconLoader.load();
   });
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
     // صلاحية العمل أوفلاين: الاختبارات دي عن منطق الخزنة مش عن البوابة
     PermissionsService().debugSetPermissionsForTest(
       {
@@ -68,8 +71,11 @@ void main() {
     );
     posts.clear();
     f.currentUid = 'uid-A';
+    // ملاحظة: debugSetPermissionsForTest بيستبدل الخريطة كلها، فالبوابة لازم
+    // تتكرر هنا وإلا صلاحية العمل أوفلاين بتضيع.
     PermissionsService().debugSetPermissionsForTest(
         {
+          'صلاحيات عامة': {'العمل أوفلاين': true},
           'تحويلات الخزائن': {
             'إضافة': true,
             'معاينة': true,
@@ -83,7 +89,9 @@ void main() {
     for (final name in [
       TreasuryTransferService.recordsBox,
       TreasuryTransferService.effectsBox,
-      'daily_transactions_box'
+      'daily_transactions_box',
+      'treasury_pending_box',
+      'form_drafts_box'
     ]) {
       await Hive.box(name).clear();
     }
@@ -156,8 +164,13 @@ void main() {
     }, () => client());
   });
 
-  testWidgets('uncertain save retries exactly the same ID and payload',
+  // الحفظ بقى queue-first: مفيش زرار «إعادة تأكيد» في الواجهة، والمحاولة
+  // المتكررة بتيجي من الطابور بنفس الحمولة المخزّنة بالحرف — فالهوية والبيانات
+  // ثابتة عبر المحاولات.
+  testWidgets('an unconfirmed save is queued once with a stable ID and payload',
       (tester) async {
+    final pending = Hive.box('treasury_pending_box');
+    await tester.runAsync(() => pending.clear());
     await http.runWithClient(() async {
       await tester.pumpWidget(app(const TreasuryTransferPage(
           companyCode: 'C1', selectedBranchCode: 'B1')));
@@ -168,19 +181,26 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
       await tester.pump();
-      expect(find.text('إعادة تأكيد الحفظ'), findsOneWidget);
-      expect(tester.widget<TextField>(find.byType(TextField).first).enabled,
-          false);
-      await tester.runAsync(() async {
-        await tester.tap(find.text('إعادة تأكيد الحفظ'));
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump();
-      expect(posts.length, 2);
-      expect(posts[1], posts[0]);
+      // الطابور جرّب مرة واحدة، فشل الخادم، والعملية باقية معلقة بمحاولة واحدة
+      expect(posts.length, 1);
+      expect(pending.length, 1);
+      final key = pending.keys.single;
+      final queued = Map<String, dynamic>.from(pending.get(key) as Map);
+      final data = Map<String, dynamic>.from(queued['data'] as Map);
+      expect(queued['action'], 'save');
+      expect(queued['revision'], 1);
+      expect(key, data['id']);
+      // المحاولة اللي اتبعتت هي نفس الحمولة المخزّنة للـ retry
+      expect(posts.single['id'], data['id']);
+      expect(posts.single['amount'], data['amount']);
+      expect(data['amount'], 100);
+      expect(data['branch_code'], 'B1');
+      expect(data['company_code'], 'C1');
+      expect(data['sync_status'], 'pending');
       expect(Hive.box('daily_transactions_box').isEmpty, true);
       await finish(tester);
     }, () => client(fail: true));
+    await tester.runAsync(() => pending.clear());
   });
 
   testWidgets('aggregate branch selection cannot create a transfer',
@@ -208,12 +228,20 @@ void main() {
         await tester.tap(find.text('حفظ التعديل'));
         await Future<void>.delayed(const Duration(milliseconds: 60));
       });
-      await tester.pump();
+      await drain(tester);
+      // الحفظ بيتطابور بالحمولة الكاملة: نفس الهوية ونفس نسخة السجل
+      final box = Hive.box('treasury_pending_box');
+      expect(box.length, 1);
+      final queued = Map<String, dynamic>.from(box.get(box.keys.single) as Map);
+      final data = Map<String, dynamic>.from(queued['data'] as Map);
+      expect(queued['revision'], 1);
+      expect(data['id'], record['id']);
+      expect(data['base_updated_at'], record['updated_at']);
+      expect(data['amount'], 1400);
+      expect(data['serial'], record['serial']);
       expect(posts.single['id'], record['id']);
-      expect(posts.single['base_updated_at'], record['updated_at']);
-      expect(posts.single['amount'], 1400);
       await finish(tester);
-    }, () => client());
+    }, () => client(fail: true));
   });
 
   testWidgets('revoking edit while the form is open hides its fields without a POST', (tester) async {
@@ -256,6 +284,13 @@ void main() {
   });
 
   testWidgets('treasury form mobile pixels', (tester) async {
+    // الفورم بيعرض تاريخ اليوم (DateTime.now) فبيتغيّر حرف أو اتنين كل يوم:
+    // نسمح بفرق لا يتعدى 0.1% بس لده، وباقي الصورة لازم تتطابق.
+    final previousComparator = goldenFileComparator;
+    goldenFileComparator = _DateTolerantComparator(
+        Uri.parse('${Directory.current.path}/test/treasury_partial_characterization_test.dart'),
+        0.001);
+    addTearDown(() => goldenFileComparator = previousComparator);
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -314,3 +349,16 @@ void main() {
 
 http.Client treasuryClient(Future<http.Response> Function(http.Request) handler) =>
     MockClient((request) async => treasuryProtocol(request, await handler(request)));
+
+// مقارن صور يسمح بفرق صغير (تاريخ اليوم)
+class _DateTolerantComparator extends LocalFileComparator {
+  _DateTolerantComparator(super.testFile, this.tolerance);
+  final double tolerance;
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    final result = await GoldenFileComparator.compareLists(
+        imageBytes, await getGoldenBytes(golden));
+    return result.passed || result.diffPercent <= tolerance;
+  }
+}

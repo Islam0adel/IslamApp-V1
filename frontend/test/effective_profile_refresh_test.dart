@@ -440,11 +440,12 @@ void main() {
     var calls = 0;
     await http.runWithClient(() async {
       final first = ps.refreshEffectiveProfile();
-      final rejected = expectLater(first, throwsA(anything));
+      // قراءة اتجاوزتها قراءة أحدث بترجع عادي (من غير استثناء) وبيتم تجاهل بياناتها
+      final superseded = first;
       await entered.future;
       final second = ps.refreshEffectiveProfile();
       release.complete();
-      await rejected;
+      await superseded;
       await second;
     },
         () => MockClient((request) async {
@@ -482,11 +483,12 @@ void main() {
     final entered=Completer<void>(),release=Completer<void>();var calls=0;
     await http.runWithClient(()async{
       final original=ps.refreshEffectiveProfile(restrictWhileLoading:false);
-      final rejected=expectLater(original,throwsA(anything));
+      // نفس السلوك: القراءة المتجاوزة بترجع عادي وبيتم تجاهل بياناتها
+      final superseded=original;
       await entered.future;
       final current=ps.refreshEffectiveProfile();
       final joined=ps.verifyCurrentEffectiveProfile(restrictWhileLoading:false);
-      release.complete();await rejected;await current;await joined;
+      release.complete();await superseded;await current;await joined;
       expect(ps.isLoaded,true);expect(ps.canEditSale,true);
     },()=>MockClient((r)async{calls++;if(calls==1){entered.complete();await release.future;}
       return http.Response(jsonEncode(effective()),200,headers:{'content-type':'application/json'});}));

@@ -136,7 +136,12 @@ void main() {
   }
 
   Future<void> finish(WidgetTester tester) async {
-    await tester.pumpWidget(const SizedBox());
+    // dispose بيطلق كتابة مسودة غير منتظرة؛ الـunmount لازم يكون جوه runAsync
+    // عشان الـI/O الحقيقي يخلص بدل ما التست يعلّق.
+    await tester.runAsync(() async {
+      await tester.pumpWidget(const SizedBox());
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
     await drain(tester);
     var closed = false;
     Object? failure;

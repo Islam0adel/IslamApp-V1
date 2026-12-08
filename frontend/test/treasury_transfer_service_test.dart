@@ -1,8 +1,10 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'treasury_protocol_fixture.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:islam_app/services/offline_write_queue.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -50,6 +52,7 @@ void main() {
     }
   });
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
     // صلاحية العمل أوفلاين: الاختبارات دي عن منطق الخزنة مش عن البوابة
     PermissionsService().debugSetPermissionsForTest(
       {
@@ -184,20 +187,25 @@ void main() {
             }));
   });
 
-  test('successful save is not reported as failed when refresh fails',
-      () async {
+  // الحفظ بقى queue-first: بيتطابور محليًا ويرجع pending فورًا، ومفيش نداء
+  // شبكة ولا تحديث في وقت الحفظ. فمهما فشل أي نداء لاحق، الحفظ نفسه مش
+  // بيتقارر عليه إنه فشل — ده اللي التست بيتأكد منه.
+  test('a queued save is reported as pending, never as failed', () async {
     final id = service.newId();
     expect(id.length, 36);
-    var writes = 0;
     await http.runWithClient(() async {
-      final result = await service.save({'id': id, 'company_code': 'C1'});
+      final result =
+          await service.save({'id': id, 'company_code': 'C1', 'amount': 10.0});
       expect(result['status'], 'success');
-      expect(result['refresh_pending'], true);
-      expect(writes, 1);
+      expect(result['action'], 'pending');
+      expect(result['refresh_pending'], false);
+      final rec = Map<String, dynamic>.from(result['record'] as Map);
+      expect(rec['id'], id);
+      expect(rec['sync_status'], 'pending');
+      expect(rec['is_deleted'], false);
     },
         () => treasuryClient((r) async {
               if (r.method == 'POST') {
-                writes++;
                 return http.Response(
                     jsonEncode({
                       'status': 'success',
@@ -205,7 +213,7 @@ void main() {
                     }),
                     200);
               }
-              return http.Response('injected refresh failure', 500);
+              return http.Response('injected read failure', 500);
             }));
   });
 
@@ -340,12 +348,30 @@ void main() {
     expect(requests, 0);
     expect(Hive.box(TreasuryTransferService.effectsBox).isEmpty, true);
   });
-  test('a mismatched saved amount is not accepted as confirmed success',
-      () async {
+  // رد الخادم بمبلغ مختلف عن المُرسل مش نجاح مؤكد: العملية تتعلّم مرفوضة
+  // (blocked_conflict) ومش بتتحول لنجاح ولا بتتأكد محليًا.
+  test('server amount mismatch is rejected, never confirmed', () async {
+    permissions.debugSetPermissionsForTest({
+      ...rights,
+      'صلاحيات عامة': {'العمل أوفلاين': true},
+    }, role: 'employee', branches: ['all']);
     await http.runWithClient(() async {
-      await expectLater(
-          service.save({'id': 'T1', 'company_code': 'C1', 'amount': 100.0}),
-          throwsFormatException);
+      final result =
+          await service.save({'id': 'T1', 'company_code': 'C1', 'amount': 100.0});
+      expect(result['action'], 'pending');
+      final rec = Map<String, dynamic>.from(result['record'] as Map);
+      expect(rec['amount'], 100.0);
+      expect(rec['sync_status'], 'pending');
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        if (OfflineWriteQueue.instance.rejectedOps(service, 'C1').isNotEmpty) {
+          break;
+        }
+      }
+      final rejected = OfflineWriteQueue.instance.rejectedOps(service, 'C1');
+      expect(rejected.length, 1);
+      expect(rejected.single['_key'], 'T1');
+      expect(rejected.single['last_error'].toString(), contains('المبلغ'));
     },
         () => treasuryClient((r) async => http.Response(
             jsonEncode({

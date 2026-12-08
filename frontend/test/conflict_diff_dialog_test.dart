@@ -14,11 +14,13 @@ void main() {
     await t.pumpWidget(_host(
         ConflictRetryButton(busy: false, onPressed: () => taps++)));
     expect(find.text('تحديث وإعادة المحاولة'), findsOneWidget);
-    await t.tap(find.byType(TextButton));
+    // TextButton.icon مبقى بيرجّع TextButton بالظبط في فلاتر الحالية، فبنضغط
+    // على النص نفسه بدل النوع.
+    await t.tap(find.text('تحديث وإعادة المحاولة'));
     expect(taps, 1);
     await t.pumpWidget(
         _host(ConflictRetryButton(busy: true, onPressed: () => taps++)));
-    await t.tap(find.byType(TextButton), warnIfMissed: false);
+    await t.tap(find.text('تحديث وإعادة المحاولة'), warnIfMissed: false);
     expect(taps, 1);
   });
 

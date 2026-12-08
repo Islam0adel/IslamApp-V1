@@ -18,6 +18,13 @@ void main() {
   FirebasePlatform.instance = f.FakeCore();
   FirebaseAuthPlatform.instance = f.FakeAuth();
   late Directory dir;
+  // تقرير الفترة بيفتح افتراضيًا على الشهر الحالي، فبيانات التجربة لازم تكون
+  // في نفس الشهر وإلا الصفحة تعرض أصفار. تاريخ ثابت كان بيخلي التست يقع
+  // أول ما الشهر يتغير.
+  final _now = DateTime.now();
+  final _mm = _now.month.toString().padLeft(2, '0');
+  final _dd = _now.day.toString().padLeft(2, '0');
+  final today = '${_now.year}-$_mm-$_dd';
   const names = [
     'daily_transactions_box',
     'journal_save_intents_box',
@@ -63,7 +70,7 @@ void main() {
       'category': 'Income',
       'treasury': 'A',
       'amount': 200.0,
-      'date': '2026-11-22',
+      'date': today,
       'statement': 'opening'
     });
   });
@@ -80,14 +87,14 @@ void main() {
           {
             'company_code': 'C1',
             'branch_code': 'B1',
-            'date': '2026-11-22',
+            'date': today,
             'treasury': 'A',
             'signed_amount': -amount
           },
           {
             'company_code': 'C1',
             'branch_code': 'B1',
-            'date': '2026-11-22',
+            'date': today,
             'treasury': 'B',
             'signed_amount': amount
           },
@@ -150,8 +157,8 @@ void main() {
             companyCode: 'C1',
             selectedBranchCode: 'B1',
             reportId: 5,
-            fromDate: DateTime(2026, 11, 1),
-            toDate: DateTime(2026, 11, 30))));
+            fromDate: DateTime(_now.year, _now.month, 1),
+            toDate: _now)));
     await drain(tester);
     expect(find.text('190.00'), findsWidgets);
     await effects(tester, 30);

@@ -894,6 +894,7 @@ class EmployeesQueueAdapter extends QueueSectionAdapter {
         return QueueUploadResult.rejected(_serverDetailEmp(r.body));
       }
       final payload = Map<String, dynamic>.from(data)..remove('sync_status');
+      final ackScope = await ReadAuthorizationSnapshot.capture();
       final r = await AuthHttp.post(
         Uri.parse('${ApiConstants.baseUrl}/employees/save'),
         headers: {'Content-Type': 'application/json'},
@@ -907,6 +908,9 @@ class EmployeesQueueAdapter extends QueueSectionAdapter {
             finalCode = body['code'].toString();
           }
         } catch (_) {}
+        if (!ackScope.isCurrent) {
+          return const QueueUploadResult.retry('تغيّر النطاق أثناء الرفع؛ العملية باقية للمحاولة التالية');
+        }
         await _svc._applyEmployeeAck(company, code, finalCode: finalCode);
         return const QueueUploadResult.ok();
       }

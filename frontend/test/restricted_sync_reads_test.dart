@@ -132,7 +132,8 @@ void main() {
               paths.add(r.url.path);
               return http.Response('[]', 200);
             }));
-    expect(paths, ['/employees/list/C1']);
+    // التطبيق بيقرا فيد التغييرات أول (commit-safe feed) وبعدين قائمة الموظفين
+    expect(paths, ['/employees/changes-v2/C1', '/employees/list/C1']);
   });
   test(
       'HR startup no read rights makes zero requests and does not write cursors',
@@ -164,7 +165,12 @@ void main() {
               paths.add(r.url.path);
               return http.Response('[]', 200);
             }));
-    expect(paths.length, 2);
+    // العدد مش ثابت (الحضور بقى بيجيب أكتر من نداء)، والمهم إن مفيش قراءة
+    // لأي قسم تاني غير الحضور والإعدادات.
+    expect(paths, isNotEmpty);
+    expect(paths.every((v) => v.contains('attendance') || v.contains('settings')),
+        true,
+        reason: 'مسار الحضور يقرأ الحضور والإعدادات بس: $paths');
     expect(paths.any((v) => v.contains('vacations')), false);
     expect(paths.any((v) => v.contains('adjustments')), false);
     expect(result['attendance'], 'ok');

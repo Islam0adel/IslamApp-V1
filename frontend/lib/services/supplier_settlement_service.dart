@@ -1112,6 +1112,7 @@ class SettlementQueueAdapter extends QueueSectionAdapter {
     }
 
     try {
+      final ackScope = await ReadAuthorizationSnapshot.capture();
       final r = await AuthHttp.post(
         Uri.parse('${ApiConstants.baseUrl}/supplier-settlement/save'),
         headers: {'Content-Type': 'application/json'},
@@ -1120,6 +1121,9 @@ class SettlementQueueAdapter extends QueueSectionAdapter {
 
       if (r.statusCode == 200) {
         final result = jsonDecode(r.body) as Map<String, dynamic>;
+        if (!ackScope.isCurrent) {
+          return const QueueUploadResult.retry('تغيّر النطاق أثناء الرفع؛ العملية باقية للمحاولة التالية');
+        }
         await _svc._applySaveAck(
           data['doc_id']?.toString() ?? '',
           result,

@@ -1,6 +1,7 @@
 // frontend/lib/views/dashboard/home_page.dart
 import '../widgets/visibility_page_shell.dart';
 import '../../services/cache_partitions.dart';
+import '../../services/local_session.dart';
 import '../../services/staged_inbox.dart';
 import '../../services/form_draft_store.dart';
 import 'treasury_transfers_page.dart';
@@ -1674,6 +1675,8 @@ class _HomePageState extends State<HomePage>
       print('⚠️ Draft clear on logout: $e');
     }
     CachePartitions.suspend();
+    // الجلسة المحلية في الذاكرة تخلص مع الخروج، والسجل المحفوظ يفضل للفتح الأوفلاين
+    await LocalSession.end(clearRecord: false);
 
     // 3) امسح prefs
     final prefs = await SharedPreferences.getInstance();

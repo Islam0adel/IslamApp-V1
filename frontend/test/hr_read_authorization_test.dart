@@ -17,12 +17,16 @@ import 'package:islam_app/services/revocation_service.dart';
 import 'package:islam_app/services/hr_report_service.dart';
 import 'package:islam_app/services/hr_service.dart';
 import 'package:islam_app/services/employee_service.dart';
+import 'package:islam_app/services/offline_write_queue.dart';
 import 'package:islam_app/services/salary_visibility.dart';
 import 'commercial_queue_regression_test.dart' as f;
 
 Map<String, dynamic> flags(
         {bool own = false, bool salary = true, bool read = true}) =>
     {
+      // الكتابة بقت queue-first وبتعدي على بوابة requireOfflineWritePermission؛
+      // من غير الصلاحية دي البوابة بتفحص الشبكة الحقيقية (مفيش نت في التست) وترفض.
+      'صلاحيات عامة': {'العمل أوفلاين': true},
       'الموارد البشرية': {
         'canViewEmployees': true,
         'canViewOwnHRData': own,
@@ -78,13 +82,23 @@ void main() {
   setUp(() async {
     ps.reset();
     f.currentUid = 'uid-A';
+    // الطابور بيعتمد على هوية المستخدم عشان يرفع المعلّقات؛ من غير الهوية
+    // بيسيب العملية "ownership_unverified" ومبعتش أي POST.
+    OfflineWriteQueue.uidOverrideForTest = () => f.currentUid;
     directory = Directory.systemTemp.createTempSync('hr_reads_');
     Hive.init(directory.path);
     for (final name in [
       'coding_box',
       'hr_pending_box',
       'notifications_box',
-      'notification_settings_box'
+      'notification_settings_box',
+      // صناديق طابور الكتابة لكل قسم بيكتب فيه التست (الاسم = section_pending_box)
+      'employees_pending_box',
+      'attendance_pending_box',
+      'hr_attendance_pending_box',
+      'vacations_pending_box',
+      'adjustments_pending_box',
+      'employee_settings_pending_box'
     ]) {
       await Hive.openBox(name);
     }
@@ -107,6 +121,7 @@ void main() {
     expect(ps.currentEmployeeCode, 'E1');
   });
   tearDown(() async {
+    OfflineWriteQueue.uidOverrideForTest = null;
     ps.reset();
     await Hive.box('coding_box').flush();
     await Hive.close();
@@ -606,6 +621,8 @@ void main() {
           model: HREmployeeSettingsModel.fromMap(payload()))
     ),
   };
+  // الحضور لسه بيرفع بشكل مباشر ويرجّع إجراء السيرفر؛ الباقي queue-first.
+  const inlineWrites = {'attendance'};
   for (final entry in writes.entries) {
     for (final mode in ['positive', 'revoke', 'regrant', 'owner', 'company']) {
       test(
@@ -632,18 +649,31 @@ void main() {
           }));
           final result = await pending;
           expect(result['success'], true);
+          // الأقسام اللي بقت queue-first بترجع pending قبل أي رد من السيرفر
+          if (!inlineWrites.contains(entry.key))
+            expect(result['action'], 'pending');
           expect(calls, 1);
-          if (entry.key == 'employee')
-            expect(result['code'], 'E9');
-          else
-            expect(result['id'], 91);
+          // الرد بيتعالج جوه الطابور، فنسيبه يخلص قبل ما نفحص الكاش
+          await Future<void>.delayed(const Duration(milliseconds: 300));
           if (mode == 'positive') {
             expect(Hive.box('coding_box').get(entry.value.key), isNotNull);
-          } else {
+          } else if (inlineWrites.contains(entry.key)) {
+            // المسار المباشر (الحضور) لسه بيرمي الرد لو النطاق اتغيّر
             expect(result['scope_changed'], true);
             final cached = Hive.box('coding_box').get(entry.value.key);
             expect(jsonEncode(cached).contains('SYNTHETIC_LATE_MARKER'), false);
-            if (entry.key != 'employee') expect(cached, isNull);
+            expect(cached, isNull);
+          } else {
+            // الحفظ بقى optimistic: الصف بيتكتب محليًا وقت الحفظ، والرد بيثبّت
+            // حالته. اللي بنتأكد منه إن الرد المتأخر بعد تغيير النطاق مبيعيدش
+            // كتابة الصف لصالح مالك/شركة تانية.
+            final cached = Hive.box('coding_box').get(entry.value.key);
+            expect(jsonEncode(cached).contains('"company_code":"C1"'), true);
+            expect(Hive.box('coding_box').get('C2_employees'), isNull);
+            expect(Hive.box('coding_box').get('C2_hr_attendance'), isNull);
+            expect(Hive.box('coding_box').get('C2_hr_vacations'), isNull);
+            expect(Hive.box('coding_box').get('C2_hr_adjustments'), isNull);
+            expect(Hive.box('coding_box').get('C2_hr_employee_settings'), isNull);
           }
         },
             () => MockClient((request) {

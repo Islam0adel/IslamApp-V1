@@ -163,7 +163,13 @@ void main() {
                 matchesGoldenFile(
                     'goldens/commercial_colors_${dark ? 'dark' : 'light'}_cash_warning_narrow.png'));
           }
-          await tester.pumpWidget(const SizedBox());
+          // SalesPage.dispose() بينادي _draft.flushNow() اللي بيبدأ كتابة مسودة
+          // غير منتظرة (form_draft_store)؛ في بيئة التست لازم الـunmount يكون
+          // جوه runAsync عشان الـI/O الحقيقي يخلص بدل ما التست يعلّق للأبد.
+          await tester.runAsync(() async {
+            await tester.pumpWidget(const SizedBox());
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+          });
         });
       }
     }

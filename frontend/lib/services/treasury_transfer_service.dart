@@ -846,6 +846,7 @@ class TreasuryTransferService implements QueueSectionAdapter {
         ..remove('updated_at')
         ..remove('revision')
         ..remove('provisional_serial');
+      final ackScope = await ReadAuthorizationSnapshot.capture();
       final response = await AuthHttp.post(
         Uri.parse('$_base/save'),
         headers: {'Content-Type': 'application/json'},
@@ -859,6 +860,15 @@ class TreasuryTransferService implements QueueSectionAdapter {
           decoded['record'] is! Map ||
           decoded['record']['id'] != id)
         return const QueueUploadResult.retry('لم تصل نتيجة حفظ صالحة');
+      if (!ackScope.isCurrent)
+        return const QueueUploadResult.retry(
+            'تغيّر النطاق أثناء الرفع؛ العملية باقية للمحاولة التالية');
+      // حارس المبلغ: رد الخادم بمبلغ مختلف عن المُرسل مش نجاح مؤكد.
+      final sent = (payload['amount'] as num?)?.toDouble();
+      final saved = (decoded['record']['amount'] as num?)?.toDouble();
+      if (sent != null && saved != null && (sent - saved).abs() > 0.005)
+        return const QueueUploadResult.rejected(
+            'المبلغ المحفوظ على الخادم يختلف عن المبلغ المُرسل');
       await _afterAck(company, Map<String, dynamic>.from(decoded['record']));
       return const QueueUploadResult.ok();
     } catch (_) {

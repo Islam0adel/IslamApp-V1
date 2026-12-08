@@ -239,7 +239,7 @@ class _FlashHighlightState extends State<FlashHighlight>
         return DecoratedBox(
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
-            color: accent.withOpacity(a),
+            color: accent.withValues(alpha: a),
             borderRadius: BorderRadius.circular(widget.radius),
           ),
           child: child,
