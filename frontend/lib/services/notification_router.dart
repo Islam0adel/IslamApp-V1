@@ -42,6 +42,13 @@ import '../pages/hr/employees/employees_list_page.dart';
 class NotificationRouter {
   NotificationRouter._();
 
+  // ─── نصوص الرسائل (ثابتة، وبتتعرض في SnackBar في منتصف الشاشة) ───
+  static const String _msgSectionDenied = 'ليس لديك صلاحية الوصول لهذا القسم';
+  static const String _msgBranchDenied = 'ليس لديك صلاحية الوصول لهذا الفرع';
+  static const String _msgItemGone = 'هذا العنصر لم يعد متاحاً';
+  static const String _msgItemLoading = 'جاري تحميل العنصر';
+  static const String _msgNoCompany = 'افتح التطبيق وسجّل الدخول';
+
   // يفتح الشاشة المناسبة للإشعار
   static Future<void> openNotification(
     Map<String, dynamic> notification,
@@ -50,12 +57,13 @@ class NotificationRouter {
     if (navigator == null) return;
 
     final context = navigator.context;
-    final section = (notification['section'] ?? '').toString();
+    // ⭐ قسم بمسافة كان ما يطابقش أي صفحة: نقصّه هنا زي رقم العنصر والفرع
+    final section = (notification['section'] ?? '').toString().trim();
     if (section.isEmpty) return;
 
     // ─── فحص الصلاحية ───
     if (!_canAccessSection(section)) {
-      _goHome(navigator, 'ليس لديك صلاحية الوصول لهذا القسم');
+      _goHome(navigator, _msgSectionDenied);
       return;
     }
 
@@ -64,13 +72,28 @@ class NotificationRouter {
     final companyCode = prefs.getString('company_code') ?? '';
     final userName = prefs.getString('user_name') ?? '';
 
-    if (companyCode.isEmpty) return;
+    // company_code بيتقرأ من نفس التفضيلات اللي فيها الفرع المختار.
+    // لو مش موجود (حساب مش مسجّل دخول على الجهاز) نقول للمستخدم بدل الصمت.
+    if (companyCode.isEmpty) {
+      _goHome(navigator, _msgNoCompany);
+      return;
+    }
 
     // ⭐ الفرع: من الإشعار أولاً، وإلا الفرع النشط الحالي
     final notifBranch = (notification['branch_code'] ?? '').toString().trim();
     final selectedBranchCode = notifBranch.isNotEmpty
         ? notifBranch
         : (prefs.getString('selected_branch_code') ?? 'all');
+
+    // ⭐ فحص فرع الإشعار للأقسام اللي بتفتح صفحة سجل بفرع الإشعار مباشرة.
+    // باقي الأقسام إما بتدعم التركيز (فبتتفحص على فرع السجل نفسه تحت)،
+    // أو بتتجاهل فرع الإشعار أصلاً (التكويد والموارد البشرية).
+    if (_branchFromNotification.contains(section) &&
+        notifBranch.isNotEmpty &&
+        !_branchAllowed(notifBranch)) {
+      _goHome(navigator, _msgBranchDenied);
+      return;
+    }
 
     // ─── هدف الإشعار (العنصر نفسه) ───
     // بيانات الإشعار القادم من الـpush لا تحمل إلا event_id في الإشعارات القديمة:
@@ -81,27 +104,24 @@ class NotificationRouter {
     if (focus != null && NotificationFocus.supports(section)) {
       // المحذوف: لا نفتح شيئاً ونعود للرئيسية
       if (focus.action == 'delete') {
-        _goHome(navigator, 'هذا العنصر لم يعد متاحاً');
+        _goHome(navigator, _msgItemGone);
         return;
       }
       Map<String, dynamic>? rec = NotificationFocus.findRecord(
           section, focus.entityId, companyCode);
-      // قد يتأخر وصول السجل لـHive لحظات بعد فتح التطبيق: ننتظر قليلاً قبل الحكم
-      for (var i = 0; rec == null && i < 10; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 300));
+      // قد يتأخر وصول السجل لـHive لحظات بعد فتح التطبيق: 5 محاولات × 200ms = ثانية
+      for (var i = 0; rec == null && i < 5; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
         rec = NotificationFocus.findRecord(section, focus.entityId, companyCode);
       }
       if (rec == null) {
-        _goHome(navigator, 'هذا العنصر لم يعد متاحاً');
+        // مش محذوف، يعني لسه بيتحمّل: رسالة مختلفة عن رسالة الحذف
+        _goHome(navigator, _msgItemLoading);
         return;
       }
       final recBranch = (rec['branch_code'] ?? '').toString().trim();
-      final allowed = PermissionsService().allowedBranches;
-      if (recBranch.isNotEmpty &&
-          allowed != null &&
-          !allowed.contains('all') &&
-          !allowed.contains(recBranch)) {
-        _goHome(navigator, 'ليس لديك صلاحية الوصول لهذا الفرع');
+      if (recBranch.isNotEmpty && !_branchAllowed(recBranch)) {
+        _goHome(navigator, _msgBranchDenied);
         return;
       }
       focus = focus.withRecord(rec);
@@ -225,6 +245,24 @@ class NotificationRouter {
   }
   // (يتم إضافة _RegistrationRequestsRedirect بعد الفئة)
 
+  // الأقسام اللي بتفتح صفحة سجل بفرع الإشعار مباشرة بدون فحص فرع داخلها
+  static const Set<String> _branchFromNotification = {
+    'sales',
+    'sales_returns',
+    'customer_payments',
+    'stock_transfers',
+  };
+
+  // هل الفرع مسموح للمستخدم؟ نفس شرط فحص فرع السجل المستخدم في الأقسام الأربعة.
+  // fail-closed: قائمة فروع مش محسوبة (null) = مفيش صلاحية فرع.
+  // الصلاحيات المحمّلة بتحط الفروع دايماً (_doLoadPermissions بتحط ['all'] كحد أدنى)،
+  // فالحالة دي معناها إن الفحص بيحصل قبل تحميل الصلاحيات، والرفض هو الصح.
+  static bool _branchAllowed(String branchCode) {
+    final allowed = PermissionsService().allowedBranches;
+    if (allowed == null) return false;
+    return allowed.contains('all') || allowed.contains(branchCode);
+  }
+
   // يكمل بيانات الإشعار (رقم العنصر والفرع) من النسخة المحفوظة محلياً عند غيابها
   static Map<String, dynamic> _enrich(Map<String, dynamic> n) {
     final out = Map<String, dynamic>.from(n);
@@ -295,6 +333,10 @@ class NotificationRouter {
         return ps.canViewStockTransfers;
       case 'treasury_transfers':
         return ps.canAddTreasuryTransfer || ps.canViewTreasuryTransfers;
+      // ⭐ طلبات الانضمام — نفس شرط الصفحة (canReviewUserRequests): سوبر أدمن،
+      //    أو مدير عنده "الموافقة على طلب" أو "رفض طلب"
+      case 'registration_requests':
+        return ps.canReviewUserRequests;
       default:
         return false;
     }

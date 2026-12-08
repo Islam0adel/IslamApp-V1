@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:islam_app/services/effective_profile_snapshot.dart';
 import 'package:islam_app/services/permissions_service.dart';
+import 'package:islam_app/services/revocation_service.dart';
 import 'commercial_queue_regression_test.dart' as f;
 
 class QuietFirestore extends FirebaseFirestorePlatform {
@@ -88,6 +89,28 @@ void main() {
   FirebaseFirestorePlatform.instance = fs;
   final ps = PermissionsService();
   late Directory dir;
+  Future<void> drainRevocationQueue() async {
+    await RevocationService.instance
+        .applyTransition(
+          email: email,
+          companyCode: 'C1',
+          oldPerms: null,
+          newPerms: null,
+          ownerUid: '__drain__', // مش مستخدم حقيقي => يرجع فورًا بدون كتابة
+        )
+        .timeout(const Duration(seconds: 5), onTimeout: () => false);
+  }
+
+  Future<void> deleteTempDir() async {
+    for (var attempt = 0; attempt < 5; attempt++) {
+      try {
+        dir.deleteSync(recursive: true);
+        return;
+      } on FileSystemException {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
+  }
   setUp(() async {
     ps.reset();
     f.currentUid = 'uid-A';
@@ -129,10 +152,12 @@ void main() {
   });
   tearDown(() async {
     ps.reset();
+    await drainRevocationQueue();
     await Future<void>.delayed(const Duration(milliseconds: 20));
     await Hive.close();
-    dir.deleteSync(recursive: true);
+    await deleteTempDir();
   });
+
 
   test('independent branch delegation refresh, hold, revocation and restart',
       () async {

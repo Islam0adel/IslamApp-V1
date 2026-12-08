@@ -27,7 +27,7 @@ import 'hr_salary_calculator.dart';
 /// القرار:
 /// - لو مفيش pending + cache valid → من الـ cache
 /// - لو فيه pending → احسب محليًا (بدمج pending)
-/// - لو فشل الحساب المحلي → ارجع للباك
+/// - لو فشل الحساب المحلي → ارجع للباك (ما عدا شهر بصيغة غلط: بيطلع HRInvalidMonthException)
 ///
 /// ⚠️ important:
 /// - الكاش بيتخزن فقط للتقارير "الرسمية" (بدون pending)
@@ -187,6 +187,8 @@ class HRReportService {
           return local;
         }
       } catch (e) {
+        // شهر بصيغة غلط: رسالة عربية واضحة للمستخدم بدل ما نكمّل على الباك بصمت
+        if (e is HRInvalidMonthException) rethrow;
         print('⚠️ [salary-report] local calc failed: $e');
       }
 

@@ -3,6 +3,21 @@
 import '../core/hr_constants.dart';
 import '../models/hr_models.dart';
 
+// استثناء واضح لصيغة شهر غلط في حاسبة الرواتب
+/// بيتوقف قبل أي حساب لو الشهر مش بصيغة "YYYY-MM"
+///
+/// بدل FormatException غامضة من DateTime.parse('$month-01')،
+/// والرسالة عربية ومفهومة وبتوضح القيمة اللي وصلت.
+class HRInvalidMonthException implements Exception {
+  final String month;
+
+  HRInvalidMonthException(this.month);
+
+  @override
+  String toString() =>
+      'صيغة الشهر غير صحيحة: "$month" (المطلوب YYYY-MM والشهر من 01 إلى 12)';
+}
+
 // حاسبة الراتب الشهري (نسخة Dart مطابقة لحاسبة الخادم)
 /// حاسبة الراتب الشهري (نسخة Dart مطابقة لـ Python)
 ///
@@ -11,7 +26,7 @@ import '../models/hr_models.dart';
 ///   backend/app/services/hr_salary_calculator.py
 ///
 /// أي تعديل في مكان لازم يتعدل في التاني.
-/// نستخدم test fixtures مشتركة لضمان التطابق.
+/// الاختبارات في test/hr_salary_calculator_test.dart (مفيش fixtures مشتركة مع الباك).
 ///
 /// القواعد (مطابقة للباك):
 /// - قيمة اليوم = الراتب الأساسي / 30 (أو / أيام الشهر لو useFixedMonthDays=false)
@@ -23,8 +38,12 @@ import '../models/hr_models.dart';
 /// - الإضافي = (دقائق / 60) × قيمة الساعة × multiplier
 /// - ⭐ الأيام المستقبلية لا تُحسب غياب
 /// - ⭐ base_pay = elapsed_days × daily_rate (المرتب المستحق)
+/// - السجلات المحذوفة (isDeleted) بتتجاهل في الحضور والتسويات (نفس فلتر is_deleted في الباك)
 class HRSalaryCalculator {
   HRSalaryCalculator._(); // private constructor (utility class)
+
+  // صيغة الشهر المقبولة: أربع أرقام للسنة ثم شرطة ثم شهر من 01 إلى 12
+  static final RegExp _monthPattern = RegExp(r'^\d{4}-(0[1-9]|1[0-2])$');
 
   // ============================================================
   // Helper: تحديد أيام الخصم من دقائق التأخير
@@ -99,10 +118,17 @@ class HRSalaryCalculator {
     double workHours = HRConstants.defaultWorkHoursPerDay,
     int graceMinutes = HRConstants.defaultGraceMinutes,
     double overtimeMultiplier = HRConstants.defaultOvertimeMultiplier,
-
-    // يوم الإجازة الأسبوعي (اختياري — يأتي من إعدادات الموظف)
-    int? weeklyVacationDay,
   }) {
+    // ============================================================
+    // 0) التحقق من صيغة الشهر
+    //
+    // التحقق قبل أي حساب عشان الخطأ يطلع واضح ومفهوم بدل
+    // FormatException من DateTime.parse('$month-01').
+    // ============================================================
+    if (!_monthPattern.hasMatch(month)) {
+      throw HRInvalidMonthException(month);
+    }
+
     // ============================================================
     // 1) استخراج القيم من الإعدادات
     // ============================================================
@@ -119,9 +145,9 @@ class HRSalaryCalculator {
     );
     delayRules.addAll(employeeSettings.delayRules);
 
-    // يوم الإجازة الأسبوعي (الممرر يتغلب على إعدادات الموظف)
-    final effectiveWeeklyDay =
-        weeklyVacationDay ?? employeeSettings.weeklyVacationDay;
+    // يوم الإجازة الأسبوعي: من إعدادات الموظف بس، زي الباك بالحرف
+    // (الباك بياخده من emp_settings.weekly_vacation_day وبيرجّعه زي ما هو)
+    final effectiveWeeklyDay = employeeSettings.weeklyVacationDay;
 
     // ============================================================
     // 2) الحسابات الأساسية
@@ -218,7 +244,9 @@ class HRSalaryCalculator {
 
       final isWeekly = HRConstants.isWeeklyVacation(date, effectiveWeeklyDay);
       final isVacation = applicableVacations.contains(dateStr);
-      final att = attendanceByDate[dateStr];
+      // السجل المحذوف بيتعامل كأنه مش موجود (نفس فلتر is_deleted في الباك)
+      final attRaw = attendanceByDate[dateStr];
+      final att = (attRaw != null && !attRaw.isDeleted) ? attRaw : null;
       final isFuture = dayNum > elapsedDays;
 
       // ------------------------------------------------
@@ -401,6 +429,7 @@ class HRSalaryCalculator {
     final adjustmentLines = <Map<String, dynamic>>[];
 
     for (final adj in adjustments) {
+      if (adj.isDeleted) continue; // محذوفة، زي فلتر is_deleted في الباك
       final amount = adj.amount;
 
       if (adj.type == 'bonus') {
@@ -520,16 +549,53 @@ class HRSalaryCalculator {
   }
 
   // ============================================================
-  // Helper: تقريب لـ 2 خانة عشرية
+  // Helper: تقريب لـ 2 خانة عشرية بنفس سلوك round() في Python
   //
-  // ⚠️ مهم: تقريب Dart → 2 خانة بطريقة مطابقة لـ Python round()
-  // - 2.675 → "2.67" أو "2.68" حسب الـ float precision
-  // - نستخدم * 100 → round → / 100 للحصول على أدق نتيجة
+  // ⚠️ الفرق عن (value * 100).round() / 100:
+  // - Python بيقرّب القيمة الثنائية الدقيقة، مش تمثيلها العشري المختصر:
+  //   2.675 في الـ double أقل من 2.675 فعليًا، فبتطلع 2.67 مش 2.68.
+  // - الحالة الحدّية (نصف بالظبط) بتتقرب للزوجي: 0.125 → 0.12 مش 0.13.
+  // - الضرب في 100 الأول بيضيف خطأ تقريب تاني، فبيغيّر نتايج زي
+  //   28.125 و 100.005.
+  // عشان كده بنفك الـ double لكسر دقيق (BigInt ÷ 2^n) ونقرّب عليه.
   // ============================================================
 
-  // يقرّب الرقم إلى خانتين عشريتين
+  // يقرّب الرقم إلى خانتين عشريتين (نصف للزوجي على القيمة الثنائية الدقيقة)
   static double _round2(double value) {
-    return (value * 100).round() / 100;
+    if (!value.isFinite || value == 0) return value; // بتحفظ -0.0 زي Python
+    final negative = value < 0;
+    final rounded = _roundHalfEven(negative ? -value : value, 2);
+    return negative ? -rounded : rounded;
+  }
+
+  // يقرّب قيمة موجبة لعدد خانات عشرية بنصف-للزوجي على كسرها الثنائي الدقيق
+  static double _roundHalfEven(double magnitude, int digits) {
+    // نفك القيمة لكسر دقيق: magnitude = numerator ÷ 2^powerOfTwo
+    // (الضرب في 2 بيغيّر الأس بس، فمفيش أي فقد في الدقة)
+    var scaled = magnitude;
+    var powerOfTwo = 0;
+    while (scaled != scaled.truncateToDouble()) {
+      scaled *= 2;
+      powerOfTwo++;
+    }
+
+    final scale = BigInt.from(10).pow(digits);
+    var units = BigInt.from(scaled) * scale;
+
+    if (powerOfTwo > 0) {
+      final denominator = BigInt.one << powerOfTwo;
+      var quotient = units ~/ denominator;
+      final remainder = units % denominator;
+      final twiceRemainder = remainder << 1;
+      // أكبر من النصف → فوق، أقل → تحت، والنصف بالظبط → للزوجي
+      if (twiceRemainder > denominator ||
+          (twiceRemainder == denominator && quotient.isOdd)) {
+        quotient += BigInt.one;
+      }
+      units = quotient;
+    }
+
+    return units.toDouble() / scale.toDouble();
   }
 }
 
@@ -547,10 +613,13 @@ class HRSalaryCalculator {
 // - delay_deduction: 5 شرائح (10/15/30/60/120 دقيقة)
 // - الأولوية في الحلقة: سجل حضور → مستقبلي → إجازة → غياب
 // - base_pay = elapsed_days × daily_rate (المرتب المستحق)
-// - الراتب الصافي لا يقل عن صفر
+// - الراتب الصافي ممكن يبقى سالب (مديونية على الموظف): مفيش قص لصفر، و debt_remaining = قيمة السالب
+// - التقريب = round(x, 2) في Python بالحرف (نصف للزوجي على القيمة الثنائية الدقيقة)
+// - weekly_vacation_day في الناتج = يوم إعدادات الموظف اللي الحساب استخدمه فعلاً
+// - شهر بصيغة غلط بيرمي HRInvalidMonthException قبل أي حساب
 //
 // 🧪 اختبار التطابق:
-// - Test fixtures في: test/fixtures/hr_salary_cases.json
-// - نفس الـ fixtures تُستخدم في Python و Dart
+// - الاختبارات في: test/hr_salary_calculator_test.dart
+// - مفيش ملف fixtures مشترك بين Python و Dart؛ المطابقة بتتراجع من الكود في الاتنين
 // - أي اختلاف = bug في واحد منهم
 // ============================================================

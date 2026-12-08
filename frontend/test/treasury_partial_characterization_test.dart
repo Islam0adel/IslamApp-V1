@@ -288,7 +288,7 @@ void main() {
     // نسمح بفرق لا يتعدى 0.1% بس لده، وباقي الصورة لازم تتطابق.
     final previousComparator = goldenFileComparator;
     goldenFileComparator = _DateTolerantComparator(
-        Uri.parse('${Directory.current.path}/test/treasury_partial_characterization_test.dart'),
+        Uri.file('${Directory.current.path}/test/treasury_partial_characterization_test.dart'),
         0.001);
     addTearDown(() => goldenFileComparator = previousComparator);
     tester.view.physicalSize = const Size(390, 844);

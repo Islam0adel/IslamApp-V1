@@ -198,6 +198,19 @@ void main() {
               }));
     });
   }
+  test('section with surrounding spaces is treated like its trimmed name',
+      () async {
+    final box = Hive.box('notifications_box');
+    await http.runWithClient(
+        () => service.refreshFromServer(companyCode: 'C1'),
+        () => MockClient((_) async => reply([
+              {...row('spaced'), 'section': ' daily '},
+            ])));
+    // _sectionOf: القسم بيتقص قبل فحص الصلاحية وقبل العرض
+    expect(box.containsKey('spaced'), true);
+    expect(service.getNotifications(companyCode: 'C1').map((r) => r['id']),
+        contains('spaced'));
+  });
   test(
       'regrant does not revive an old in-flight response; a fresh refresh is not coalesced into it',
       () async {

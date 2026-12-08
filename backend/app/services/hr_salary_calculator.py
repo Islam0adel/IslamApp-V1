@@ -58,15 +58,15 @@ DEFAULT_DELAY_RULES = {
 }
 
 
-# يحوّل وقت HH:MM إلى دقائق من منتصف الليل
+# يحوّل وقت HH:MM أو HH:MM:SS إلى دقائق من منتصف الليل (أول جزئين فقط)
 def _time_to_minutes(t: str) -> int:
-    """يحوّل 'HH:MM' إلى عدد دقائق من منتصف الليل"""
+    """يحوّل 'HH:MM' أو 'HH:MM:SS' إلى عدد دقائق من منتصف الليل"""
     if not t:
         return 0
     try:
-        h, m = t.split(':')
-        return int(h) * 60 + int(m)
-    except (ValueError, AttributeError):
+        parts = t.split(':')
+        return int(parts[0]) * 60 + int(parts[1])
+    except (ValueError, IndexError, AttributeError):
         return 0
 
 
@@ -432,7 +432,7 @@ async def calculate_salary(
                     in_min = _time_to_minutes(att.check_in)
                     out_min = _time_to_minutes(att.check_out)
                     worked_min = out_min - in_min if out_min > in_min else 0
-                    required_min = int(work_hours * 60)
+                    required_min = round(work_hours * 60)  # تقريب زي الفرونت (workHours*60).round()
 
                     if worked_min > required_min:
                         overtime_min = worked_min - required_min

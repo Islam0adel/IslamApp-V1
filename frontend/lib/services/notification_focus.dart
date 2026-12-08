@@ -32,7 +32,8 @@ class NotificationFocus {
   // يبني الهدف من بيانات الإشعار؛ يعيد null لو لا يوجد رقم عنصر
   static NotificationFocus? fromMap(Map<dynamic, dynamic> n) {
     final id = (n['entity_id'] ?? '').toString().trim();
-    final section = (n['section'] ?? '').toString();
+    // القسم بيتقص زي رقم العنصر والفرع، وإلا " sales " ما يطابقش أي صفحة
+    final section = (n['section'] ?? '').toString().trim();
     if (id.isEmpty || section.isEmpty) return null;
     return NotificationFocus(
       section: section,
@@ -56,13 +57,17 @@ class NotificationFocus {
   bool matches(Map<dynamic, dynamic> r) => recordId(r) == entityId;
 
   // يعيد نسخة بتاريخ/فرع محدّثين من السجل المحلي
-  NotificationFocus withRecord(Map<dynamic, dynamic> r) => NotificationFocus(
-        section: section,
-        entityId: entityId,
-        branchCode: (r['branch_code'] ?? branchCode).toString(),
-        date: (r['date'] ?? date).toString(),
-        action: action,
-      );
+  NotificationFocus withRecord(Map<dynamic, dynamic> r) {
+    final recBranch = (r['branch_code'] ?? '').toString().trim();
+    return NotificationFocus(
+      section: section,
+      entityId: entityId,
+      // الفرع الفاضي في السجل مش فرع: نرجع لفرع الإشعار بدل ما نمسحه
+      branchCode: recBranch.isEmpty ? branchCode : recBranch,
+      date: (r['date'] ?? date).toString(),
+      action: action,
+    );
+  }
 
   // الصندوق المحلي لكل قسم يدعم التركيز
   static String? boxNameFor(String section) {
