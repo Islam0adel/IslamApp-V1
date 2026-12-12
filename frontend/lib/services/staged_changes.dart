@@ -46,12 +46,11 @@ class StagedBatch {
   factory StagedBatch.fromJson(Map<String, dynamic> j) => StagedBatch(
         id: j['id'].toString(),
         scopeKey: j['scopeKey'].toString(),
-        sinceUsed: j['sinceUsed'] == null
-            ? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true)
-            : DateTime.parse(j['sinceUsed'].toString()).toUtc(),
-        to: j['to'] == null
-            ? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true)
-            : DateTime.parse(j['to'].toString()).toUtc(),
+        // نفس قاعدة StagedChanges.stamp: نص بدون منطقة = UTC، مش توقيت الجهاز.
+        sinceUsed: StagedChanges.stamp(j['sinceUsed']) ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        to: StagedChanges.stamp(j['to']) ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
         fromCursor: j['fromCursor']?.toString(),
         toCursor: j['toCursor']?.toString(),
         fingerprint: j['fingerprint']?.toString(),
@@ -182,6 +181,14 @@ class StagedChanges {
             report.itemsSkippedStale++;
             continue;
           }
+          // Same version already stored (an earlier attempt applied it): do not write it again.
+          if (item['action'] != 'delete' &&
+              incoming != null &&
+              local != null &&
+              local == incoming) {
+            report.itemsAlreadyCurrent++;
+            continue;
+          }
           await target.apply(item);
           report.itemsApplied++;
         }
@@ -199,9 +206,10 @@ class StagedChanges {
         if (scopeStillCurrent()) {
           final tries = await store.recordFailure(currentScopeKey, batch.id);
           if (tries >= maxAttempts) {
-            // Poison batch: stop retrying. The normal incremental sync from the
-            // untouched cursor downloads these changes instead.
-            done.addAll(batches.map((b) => b.id));
+            // Poison batch: stop retrying this one only. The normal incremental sync
+            // from the untouched cursor downloads its changes instead, and the other
+            // staged batches stay until their own rules (gap/coverage) decide.
+            done.add(batch.id);
             report.poisonDropped = true;
           }
         }
@@ -343,7 +351,8 @@ class StagedChanges {
         if (scopeStillCurrent()) {
           final tries = await store.recordFailure(currentScopeKey, batch.id);
           if (tries >= maxAttempts) {
-            done.addAll(batches.map((b) => b.id));
+            // Drop only the batch that keeps failing; the rest stay staged.
+            done.add(batch.id);
             report.poisonDropped = true;
           }
         }

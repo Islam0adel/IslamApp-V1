@@ -1339,6 +1339,14 @@ class InventoryQueueAdapter extends QueueSectionAdapter {
     if (data['provisional_serial'] == true) {
       data['serial'] = 0; // الخادم يخصص الرقم الرسمي (المرحلة 1ب)
     }
+    // معرّف محلي (لم يُرفع بعد): يتبعت كمرجع ثابت للعملية بدل doc_id،
+    // فالخادم يطابق نفس العملية لو أُعيد رفعها بعد ضياع الرد (بلا تكرار).
+    final localRef = data['doc_id']?.toString() ?? '';
+    final hasLocalRef = localRef.startsWith('local-');
+    if (hasLocalRef) {
+      data['client_ref'] = localRef;
+      data['doc_id'] = null;
+    }
 
     try {
       final r = await AuthHttp.post(
@@ -1355,7 +1363,7 @@ class InventoryQueueAdapter extends QueueSectionAdapter {
                 (int.tryParse(data['serial']?.toString() ?? '0') ?? 0);
         if (newDocId.isNotEmpty) {
           await _svc._applySaveAck(
-            data['doc_id']?.toString() ?? '',
+            hasLocalRef ? localRef : (data['doc_id']?.toString() ?? ''),
             newDocId,
             newSerial,
             result['updated_at']?.toString(),

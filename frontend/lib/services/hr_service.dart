@@ -3505,6 +3505,7 @@ class VacationQueueAdapter extends QueueSectionAdapter {
         ..remove('sync_status')
         ..remove('local_id');
       if (id < 0) payload.remove('id');
+      final ackScope = await ReadAuthorizationSnapshot.capture();
       final r = await AuthHttp.post(
         Uri.parse('${ApiConstants.baseUrl}/hr/vacations/save'),
         headers: {'Content-Type': 'application/json'},
@@ -3514,6 +3515,9 @@ class VacationQueueAdapter extends QueueSectionAdapter {
         final decoded = jsonDecode(r.body);
         if (decoded is! Map) {
           return const QueueUploadResult.retry('لم تصل نتيجة حفظ صالحة');
+        }
+        if (!ackScope.isCurrent) {
+          return const QueueUploadResult.retry('تغيّر النطاق أثناء الرفع؛ العملية باقية للمحاولة التالية');
         }
         await _svc._applyVacationAck(company, id, decoded);
         return const QueueUploadResult.ok();
@@ -3565,6 +3569,7 @@ class AdjustmentQueueAdapter extends QueueSectionAdapter {
         ..remove('sync_status')
         ..remove('local_id');
       if (id < 0) payload.remove('id');
+      final ackScope = await ReadAuthorizationSnapshot.capture();
       final r = await AuthHttp.post(
         Uri.parse('${ApiConstants.baseUrl}/hr/adjustments/save'),
         headers: {'Content-Type': 'application/json'},
@@ -3574,6 +3579,9 @@ class AdjustmentQueueAdapter extends QueueSectionAdapter {
         final decoded = jsonDecode(r.body);
         if (decoded is! Map) {
           return const QueueUploadResult.retry('لم تصل نتيجة حفظ صالحة');
+        }
+        if (!ackScope.isCurrent) {
+          return const QueueUploadResult.retry('تغيّر النطاق أثناء الرفع؛ العملية باقية للمحاولة التالية');
         }
         await _svc._applyAdjustmentAck(company, id, decoded);
         return const QueueUploadResult.ok();
@@ -3631,6 +3639,7 @@ class EmployeeSettingsQueueAdapter extends QueueSectionAdapter {
     if (id < 0) payload.remove('id');
 
     try {
+      final ackScope = await ReadAuthorizationSnapshot.capture();
       final r = await AuthHttp.post(
         Uri.parse('${ApiConstants.baseUrl}/hr/employee-settings/save'),
         headers: {'Content-Type': 'application/json'},
@@ -3640,6 +3649,9 @@ class EmployeeSettingsQueueAdapter extends QueueSectionAdapter {
         final decoded = jsonDecode(r.body);
         if (decoded is! Map) {
           return const QueueUploadResult.retry('لم تصل نتيجة حفظ صالحة');
+        }
+        if (!ackScope.isCurrent) {
+          return const QueueUploadResult.retry('تغيّر النطاق أثناء الرفع؛ العملية باقية للمحاولة التالية');
         }
         await _svc._applySettingsAck(company, employee, decoded);
         return const QueueUploadResult.ok();

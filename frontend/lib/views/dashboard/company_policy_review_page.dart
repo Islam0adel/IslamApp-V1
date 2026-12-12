@@ -282,6 +282,9 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
         if (!mounted) return;
         setState(() {
           _busy = false;
+          // الحفظ نجح: مبقى فيه تعديلات غير محفوظة، فزرار «مراجعة وتفعيل
+          // المسودة المحفوظة» يتفتح في نفس الجلسة بدل ما يفضل مقفول.
+          _dirty = false;
         });
         await _load();
       } catch (error) {

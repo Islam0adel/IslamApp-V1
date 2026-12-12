@@ -106,11 +106,16 @@ class NotificationsService {
             ps.canViewBranchSalaryReport);
   }
 
+  // قسم الإشعار بعد قص المسافات — زي notification_router: إشعار جاي بـ" sales "
+  // بيتعامل زي "sales" في كل الفحوص (الصلاحية، الفرع، الموارد البشرية)
+  static String _sectionOf(Map item) =>
+      (item['section'] ?? '').toString().trim();
+
   // يحدد هل إشعار الموارد البشرية يخص المستخدم نفسه
   bool _isOwnHRItem(Map item) {
     final scope = item['notification_scope'];
     final ps = PermissionsService();
-    return _hrSections.contains(item['section']) &&
+    return _hrSections.contains(_sectionOf(item)) &&
         ps.canViewOwnHRData &&
         ps.hrNotificationsEnabled &&
         scope is Map &&
@@ -120,7 +125,7 @@ class NotificationsService {
 
   // يحدد هل يُسمح بإشعار الموارد البشرية
   bool _hrItemAllowed(Map item) {
-    if (!_hrSections.contains(item['section'])) return true;
+    if (!_hrSections.contains(_sectionOf(item))) return true;
     if (_hrAuthorizationPending || !PermissionsService().hrNotificationsEnabled)
       return false;
     if (_isOwnHRItem(item)) return true;
@@ -147,7 +152,7 @@ class NotificationsService {
         return item is Map &&
             item['recipient_uid'] == uid &&
             item['company_code'] == companyCode &&
-            _hrSections.contains(item['section']);
+            _hrSections.contains(_sectionOf(item));
       }).toList();
       if (keys.isNotEmpty) {
         await _box.deleteAll(keys);
@@ -190,7 +195,7 @@ class NotificationsService {
             allowed == null ||
             allowed.contains('all') ||
             allowed.contains(branch)) &&
-        _canAccessSection((item['section'] ?? '').toString()) &&
+        _canAccessSection(_sectionOf(item)) &&
         _hrItemAllowed(item);
   }
 
@@ -675,7 +680,7 @@ class NotificationsService {
       for (final raw in items) {
         if (raw is! Map) continue;
         final item = Map<String, dynamic>.from(raw);
-        if (_hrAuthorizationPending && _hrSections.contains(item['section'])) {
+        if (_hrAuthorizationPending && _hrSections.contains(_sectionOf(item))) {
           continue;
         }
         if (!_itemIsAllowed(item, company, uid)) continue;
@@ -823,7 +828,7 @@ class NotificationsService {
           allowedBranches == null ||
           allowedBranches.contains('all') ||
           allowedBranches.contains(branch);
-      final section = (item['section'] ?? '').toString();
+      final section = _sectionOf(item);
       return sameUser &&
           sameCompany &&
           (_isOwnHRItem(item) ||

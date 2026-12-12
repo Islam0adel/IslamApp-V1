@@ -111,3 +111,17 @@ git restore --source=origin/development --staged --worktree -- backend
 git commit -m "Update backend from development"
 
 ده بيحفظ الملفات المجهّزة بس، من غير رفع أو نشر. ابعت الناتج. مراجعتك اتفهمت، لكن فحص التوافق عندي لسه مخلصش، فمش هقولك إنه اتأكد عندي قبل ما يخلص.
+ـــــــــــــــــــــــــــــــــــــــــــــــــــــــــــــ
+4. شغّل كل التستات:
+
+flutter test
+
+تست كامل وبيطلع ملف تكست جوة المشروع بالتقرير الشامل
+flutter test > test_report.txt 2>&1
+
+تقرير الاخطاء فقط في ملف نصي بعد الفحص ما يخلص
+findstr /C:"[E]" /C:"Some tests failed" /C:"All tests passed" test_report.txt > failed_only.txt
+
+لو عايز ملف واحد بس:
+
+flutter test test/treasury_transfer_service_test.dart

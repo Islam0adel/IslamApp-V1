@@ -158,6 +158,7 @@ class LocalSession {
   // الجلسة المحلية الحالية (في الذاكرة فقط — مش بتستمر بعد إعادة التحميل)
   static String? _activeUid;
   static String? _activeEmail;
+  static String? _activeCompany;
   static bool _freshUnlock = false;
   static bool _confirmed = false;
 
@@ -171,6 +172,8 @@ class LocalSession {
 
   static String? get activeUid => _activeUid;
   static String? get activeEmail => _activeEmail;
+  // شركة الجلسة المحلية: مصدر الحقيقة للكاش بعد الخروج (الخروج بيمسح التفضيلات)
+  static String? get activeCompanyCode => _activeCompany;
   static bool get isActive => _activeUid != null;
 
   // هل الجلسة مؤكدة مع السيرفر؟ (جلسة Firebase عادية = مؤكدة دائمًا)
@@ -334,14 +337,38 @@ class LocalSession {
   static Future<void> start(LocalSessionRecord record) async {
     _activeUid = record.uid;
     _activeEmail = record.email;
+    _activeCompany = record.companyCode;
     _freshUnlock = true;
     _confirmed = false;
+    await _restoreIdentityPrefs(record);
+  }
+
+  // يرجّع هوية الجلسة المحلية للتفضيلات
+  // الخروج بيمسح company_code/user_name/company_name/user_email، والسجل هو
+  // المصدر اللي بترجع منه، عشان باقي الشاشات تلاقي شركتها واسمها.
+  static Future<void> _restoreIdentityPrefs(LocalSessionRecord record) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (record.companyCode.isNotEmpty) {
+        await prefs.setString('company_code', record.companyCode);
+      }
+      if (record.userName.isNotEmpty) {
+        await prefs.setString('user_name', record.userName);
+      }
+      if (record.companyName.isNotEmpty) {
+        await prefs.setString('company_name', record.companyName);
+      }
+      if (record.email.isNotEmpty) {
+        await prefs.setString('user_email', record.email);
+      }
+    } catch (_) {}
   }
 
   // ينهي الجلسة المحلية
   static Future<void> end({bool clearRecord = true}) async {
     _activeUid = null;
     _activeEmail = null;
+    _activeCompany = null;
     _freshUnlock = false;
     _confirmed = false;
     onServerAccessBlocked = null;

@@ -89,6 +89,8 @@ class PasskeyService {
   static Future<bool> Function()? debugAuthenticatorAvailable;
   static Future<bool> Function()? debugConditionalAvailable;
   static Future<UserCredential> Function(String token)? debugSignIn;
+  // خطاف اختبار فقط: نتيجة الفتح المحلي بدون متصفح
+  static Future<LocalUnlockResult> Function()? debugUnlockLocal;
 
   // هل المتصفح يدعم مفاتيح الدخول
   bool get isSupported => debugSupported ?? passkeyPlatformSupported();
@@ -342,6 +344,8 @@ class PasskeyService {
   // يفتح البوابة محليًا: تحدي على الجهاز + بصمة + تحقق بالمفتاح العام المخزّن
   // نفس الكود أونلاين وأوفلاين — مفيش أي نداء شبكة
   Future<LocalUnlockResult> unlockLocally() async {
+    final hook = debugUnlockLocal;
+    if (hook != null) return hook();
     if (!isSupported) {
       return const LocalUnlockResult(LocalUnlockStatus.unsupported);
     }

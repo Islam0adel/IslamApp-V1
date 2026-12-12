@@ -131,7 +131,9 @@ class _OfflineUnlockScreenState extends State<OfflineUnlockScreen> {
         ),
       );
     } catch (e) {
-      await LocalSession.end();
+      // الفشل هنا معناه إن الكاش مش اتفتح، مش إن الهوية غلط.
+      // سجل الجلسة المحلية والمفتاح لازم يفضلوا عشان المحاولة التانية تشتغل.
+      await LocalSession.end(clearRecord: false);
       if (!mounted) return;
       setState(() {
         _opening = false;

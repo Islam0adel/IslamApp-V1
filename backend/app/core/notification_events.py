@@ -1,5 +1,6 @@
 # backend/app/core/notification_events.py
 from app.core.auth_middleware import can_bypass_permissions
+from app.core.permissions import can_review_registration_requests
 # backend/app/core/notification_events.py
 
 import os
@@ -218,7 +219,7 @@ async def current_push_allowed(tokens: list[str], *, user_uid: str, company_code
         if epoch != company_recipient_epoch(company_code):
             return False
         if section == 'registration_requests':
-            return role == 'super_admin'
+            return can_review_registration_requests(profile)
         return recipient_allowed(profile, section, branch_code, hr_target)
     except Exception as exc:
         print(f'⚠️ Push authorization unavailable | company={company_code} | kind={type(exc).__name__}')
@@ -262,15 +263,16 @@ def _can_view_section(profile: Dict[str, Any], section: str, *, data_only: bool 
     """
     ⭐ يستخدم role بدل job_code.
     
-    - super_admin: كل شيء (بما فيهم registration_requests)
-    - admin: كل شيء (ما عدا registration_requests)
+    - super_admin: كل شيء
+    - admin: كل شيء لو مفيش سياسة مفعّلة، وغير كده حسب permissions
     - employee: حسب permissions
+    - registration_requests: السوبر أدمن أو مدير عنده 'الموافقة على طلب' أو 'رفض طلب'
     """
     role = _effective_role(profile)
 
-    # ⭐ طلبات الانضمام — super_admin فقط
+    # ⭐ طلبات الانضمام — السوبر أدمن أو مدير عنده صلاحية المراجعة
     if section == "registration_requests":
-        return role == "super_admin"
+        return can_review_registration_requests(profile)
 
     # super_admin + admin يشوفوا كل شيء
     if can_bypass_permissions(profile):

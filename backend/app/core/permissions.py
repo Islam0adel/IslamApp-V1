@@ -78,6 +78,27 @@ def has_section_permission(
     return _action_allowed(section, category, key)
 
 
+# إجراءات مراجعة طلبات الانضمام في شاشة إدارة المستخدمين
+REGISTRATION_REVIEW_ACTIONS = ('الموافقة على طلب', 'رفض طلب')
+
+
+# يفحص هل المستخدم يقدر يراجع طلبات الانضمام (نفس canReviewUserRequests في الواجهة)
+def can_review_registration_requests(profile: Dict[str, Any]) -> bool:
+    """
+    السوبر أدمن زي ما هو، ومدير الشركة لازم يكون عنده
+    'الموافقة على طلب' أو 'رفض طلب' في إدارة المستخدمين.
+    """
+    role = _effective_role(profile)
+    if role == 'super_admin':
+        return True
+    if role != 'admin':
+        return False
+    return any(
+        has_section_permission(profile, 'إدارة المستخدمين', action)
+        for action in REGISTRATION_REVIEW_ACTIONS
+    )
+
+
 # يفحص هل المستخدم عنده صلاحية موارد بشرية معينة
 def has_hr_permission(profile: Dict[str, Any], key: str) -> bool:
     """

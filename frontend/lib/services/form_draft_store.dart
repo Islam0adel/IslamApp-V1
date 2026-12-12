@@ -336,7 +336,26 @@ class FormDraft {
     await FormDraftStore.save(page: pageId, record: recordId, data: data);
   }
 
-  // يحفظ فورًا دون انتظار (قبل إغلاق الصفحة)
+  // كتابات المسودة اللي اتطلقت عند قفل الصفحة ولسه ماخلصتش
+  static final Set<Future<void>> _inFlight = <Future<void>>{};
+
+  /// يستنى كل كتابات المسودة المعلقة من flushNow (للتأكد إنها اتكتبت)
+  static Future<void> settled() async {
+    while (_inFlight.isNotEmpty) {
+      await Future.wait(_inFlight.toList());
+    }
+  }
+
+  void _track(Future<void> write) {
+    late final Future<void> tracked;
+    tracked = write.catchError((Object _) {}).whenComplete(() {
+      _inFlight.remove(tracked);
+    });
+    _inFlight.add(tracked);
+  }
+
+  // يحفظ فورًا دون انتظار (قبل إغلاق الصفحة). الكتابة بتتتبع عشان settled()
+  // يقدر يضمن إنها خلصت من غير ما نغيّر سلوك الواجهة.
   void flushNow() {
     if (_disposed || hasDraft.value) return;
     if (_timer == null) return;
@@ -349,10 +368,10 @@ class FormDraft {
       return;
     }
     if (data.isEmpty) {
-      unawaited(FormDraftStore.clear(page: pageId, record: recordId));
+      _track(FormDraftStore.clear(page: pageId, record: recordId));
       return;
     }
-    unawaited(FormDraftStore.save(page: pageId, record: recordId, data: data));
+    _track(FormDraftStore.save(page: pageId, record: recordId, data: data));
   }
 
   // يسترجع المسودة المعلقة

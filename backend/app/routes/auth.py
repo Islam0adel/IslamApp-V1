@@ -21,7 +21,8 @@ from app.core.models import Company, CompanyPermissionPolicy, Employee, Notifica
 from app.core.schemas import CompanyModel
 from app.core.fcm_service import send_push_to_user_bg
 from app.core.sync import manager as sync_manager
-from app.core.auth_middleware import invalidate_profile_cache, allowed_branches_for_profile
+from app.core.auth_middleware import invalidate_profile_cache, allowed_branches_for_profile, _effective_role
+from app.core.permissions import can_review_registration_requests
 from app.core.notification_events import invalidate_company_recipients, current_push_allowed
 from app.core.permission_directory import read_permission_targets
 from app.core.account_editor import read_account_editor, write_account_editor
@@ -36,6 +37,7 @@ from app.core.startup_branch import validate_startup_branch
 from app.core.permission_policy import validate_permission_map
 from app.core.company_policy_store import (
     read_policy, save_policy_draft, PolicyConflict, UnknownPolicyCompany, load_effective_policy_profile,
+    active_policy_configuration, effective_policy_profile,
 )
 
 
@@ -803,11 +805,11 @@ async def notify_super_admins_of_registration_request(
     request_data: dict,
 ):
     """
-    يبعت إشعار (Neon + Push) لكل سوبر أدمن لما يجي طلب انضمام جديد.
+    يبعت إشعار (Neon + Push) لكل سوبر أدمن لما يجي طلب انضمام جديد،
+    وكمان لمديري الشركة المحددة في الطلب اللي عندهم صلاحية مراجعة الطلبات.
     """
     if not SUPER_ADMIN_EMAILS:
-        print("⚠️ No SUPER_ADMIN_EMAILS configured — skip notification")
-        return
+        print("⚠️ No SUPER_ADMIN_EMAILS configured — super admins will not be notified")
 
     name = (request_data.get("name") or "").strip()
     phone = (request_data.get("phone_number") or "").strip()
@@ -833,9 +835,48 @@ async def notify_super_admins_of_registration_request(
     now = datetime.utcnow()
 
     push_targets: list[dict] = []
+    notified_emails: set[str] = set()
 
     async with AsyncSessionLocal() as session:
         try:
+            # يضيف صف إشعار في Neon وهدف Push لمستلم واحد بنفس محتوى الطلب
+            def add_recipient(recipient_uid: str, recipient_email: str, recipient_company: str) -> None:
+                session.add(Notification(
+                    event_id=event_id,
+                    recipient_uid=recipient_uid,
+                    recipient_email=recipient_email,
+                    company_code=recipient_company,
+                    branch_code="",
+                    section="registration_requests",
+                    action="add",
+                    actor_uid="",
+                    actor_name=actor_display,
+                    title=title,
+                    body=body_text,
+                    entity_id=request_doc_id,
+                    created_at=now,
+                    is_read=False,
+                    read_at=None,
+                ))
+
+                # ✅ Push
+                push_targets.append({
+                    "user_uid": recipient_uid,
+                    "company_code": recipient_company,
+                    "title": title,
+                    "body": body_text,
+                    "authorization_check": partial(current_push_allowed, user_uid=recipient_uid,
+                        company_code=recipient_company, recipient_email=recipient_email,
+                        section='registration_requests', action='add'),
+                    "data": {
+                        "type": "registration_request",
+                        "section": "registration_requests",
+                        "action": "add",
+                        "event_id": event_id,
+                    },
+                })
+
+            # ⭐ السوبر أدمن (زي ما هو)
             for admin_email in SUPER_ADMIN_EMAILS:
                 admin_email_clean = admin_email.strip().lower()
                 if not admin_email_clean:
@@ -850,47 +891,60 @@ async def notify_super_admins_of_registration_request(
                     if not admin_uid:
                         continue
 
-                    # ✅ Notification في Neon
-                    session.add(Notification(
-                        event_id=event_id,
-                        recipient_uid=admin_uid,
-                        recipient_email=admin_email_clean,
-                        company_code=admin_company,
-                        branch_code="",
-                        section="registration_requests",
-                        action="add",
-                        actor_uid="",
-                        actor_name=actor_display,
-                        title=title,
-                        body=body_text,
-                        entity_id=request_doc_id,
-                        created_at=now,
-                        is_read=False,
-                        read_at=None,
-                    ))
-
-                    # ✅ Push
-                    push_targets.append({
-                        "user_uid": admin_uid,
-                        "company_code": admin_company,
-                        "title": title,
-                        "body": body_text,
-                        "authorization_check": partial(current_push_allowed, user_uid=admin_uid,
-                            company_code=admin_company, recipient_email=admin_email_clean,
-                            section='registration_requests', action='add'),
-                        "data": {
-                            "type": "registration_request",
-                            "section": "registration_requests",
-                            "action": "add",
-                            "event_id": event_id,
-                        },
-                    })
+                    add_recipient(admin_uid, admin_email_clean, admin_company)
+                    notified_emails.add(admin_email_clean)
                 except Exception as _e:
                     print(f"⚠️ notify_super_admin({admin_email_clean}): {_e}")
 
+            # ⭐ مديرو الشركة المحددة في الطلب — نفس شرط مراجعة طلبات الانضمام
+            request_company = str(request_data.get("company_code") or "").strip()
+            if request_company:
+                policy_ready = True
+                try:
+                    configuration, revision = await active_policy_configuration(session, request_company)
+                except Exception as _e:
+                    # مفيش قرار من غير سياسة الشركة: نتخطى المديرين ونسيب إشعار السوبر أدمن زي ما هو
+                    policy_ready = False
+                    print(f"⚠️ notify_company_managers({request_company}): {_e}")
+
+                if policy_ready:
+                    try:
+                        for manager_doc in db.collection("users").where(
+                            "company_code", "==", request_company
+                        ).stream():
+                            manager_email = str(manager_doc.id).strip().lower()
+                            if not manager_email or manager_email in notified_emails:
+                                continue
+                            try:
+                                manager_data = manager_doc.to_dict() or {}
+                                manager_uid = str(manager_data.get("uid", "") or "")
+                                manager_company = str(manager_data.get("company_code", "") or "")
+                                # طلب شركة تانية ما يوصلش لمديرها أبدًا
+                                if (not manager_uid or manager_company != request_company
+                                        or manager_data.get("is_active") is False
+                                        or str(manager_data.get("status", "active")).lower()
+                                        in ("pending", "suspended")):
+                                    continue
+
+                                manager_profile = {**manager_data, "uid": manager_uid,
+                                    "email": manager_email, "company_code": manager_company}
+                                manager_role = _effective_role(manager_profile)
+                                effective = effective_policy_profile(
+                                    manager_profile, configuration, revision, role=manager_role)
+                                effective["role"] = manager_role
+                                if not can_review_registration_requests(effective):
+                                    continue
+
+                                add_recipient(manager_uid, manager_email, manager_company)
+                                notified_emails.add(manager_email)
+                            except Exception as _e:
+                                print(f"⚠️ notify_company_manager({manager_email}): {_e}")
+                    except Exception as _e:
+                        print(f"⚠️ notify_company_managers({request_company}): {_e}")
+
             await session.commit()
             print(
-                f"✅ Notified {len(push_targets)} super admin(s) — "
+                f"✅ Notified {len(push_targets)} recipient(s) — "
                 f"request={request_doc_id}"
             )
         except Exception as exc:
