@@ -1110,9 +1110,16 @@ class SettlementQueueAdapter extends QueueSectionAdapter {
     if (data['provisional_serial'] == true) {
       data['serial'] = 0; // الخادم يخصص الرقم الرسمي (المرحلة 1ب)
     }
+    // معرّف محلي (لم يُرفع بعد): يتبعت كمرجع ثابت للعملية بدل doc_id،
+    // فالخادم يطابق نفس العملية لو أُعيد رفعها بعد ضياع الرد (بلا تكرار).
+    final localRef = data['doc_id']?.toString() ?? '';
+    final hasLocalRef = localRef.startsWith('local-');
+    if (hasLocalRef) {
+      data['client_ref'] = localRef;
+      data['doc_id'] = null;
+    }
 
     try {
-      final ackScope = await ReadAuthorizationSnapshot.capture();
       final r = await AuthHttp.post(
         Uri.parse('${ApiConstants.baseUrl}/supplier-settlement/save'),
         headers: {'Content-Type': 'application/json'},
@@ -1121,11 +1128,8 @@ class SettlementQueueAdapter extends QueueSectionAdapter {
 
       if (r.statusCode == 200) {
         final result = jsonDecode(r.body) as Map<String, dynamic>;
-        if (!ackScope.isCurrent) {
-          return const QueueUploadResult.retry('تغيّر النطاق أثناء الرفع؛ العملية باقية للمحاولة التالية');
-        }
         await _svc._applySaveAck(
-          data['doc_id']?.toString() ?? '',
+          hasLocalRef ? localRef : (data['doc_id']?.toString() ?? ''),
           result,
           data,
         );

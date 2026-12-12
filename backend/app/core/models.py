@@ -478,6 +478,12 @@ class InventoryRecord(Base):
         server_default="false",
     )
 
+    # مرجع العملية من العميل: يمنع تكرار السجل لو ضاع رد الحفظ وأُعيد رفع نفس العملية
+    client_ref = Column(
+        String(120),
+        nullable=True,
+    )
+
     __table_args__ = (
         # ✅ Partial Unique Index
         # يمنع وجود سجلين نشطين بنفس المفتاح
@@ -619,6 +625,12 @@ class SupplierRecord(Base):
         server_default="false",
     )
 
+    # مرجع العملية من العميل: يمنع تكرار السجل لو ضاع رد الحفظ وأُعيد رفع نفس العملية
+    client_ref = Column(
+        String(120),
+        nullable=True,
+    )
+
     __table_args__ = (
     # ✅ Partial Unique Index
     # يمنع وجود سجلين نشطين بنفس المفتاح
@@ -741,6 +753,12 @@ class SupplierSettlementRecord(Base):
         nullable=False,
         default=False,
         server_default="false",
+    )
+
+    # مرجع العملية من العميل: يمنع تكرار السجل لو ضاع رد الحفظ وأُعيد رفع نفس العملية
+    client_ref = Column(
+        String(120),
+        nullable=True,
     )
 
     __table_args__ = (

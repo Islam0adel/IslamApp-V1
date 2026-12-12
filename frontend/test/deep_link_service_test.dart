@@ -10,7 +10,6 @@
 // consume اللي بيفرّغ، وstream broadcast) + إن initialize() آمنة على غير الويب.
 //
 // لا شبكة ولا Firebase ولا backend.
-import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';

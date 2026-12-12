@@ -87,4 +87,14 @@ async def create_tables():
         await conn.execute(text("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS link_id VARCHAR(100) NULL"))
         await conn.execute(text("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS supplier_name VARCHAR(255) NULL"))
         await conn.execute(text("ALTER TABLE supplier_settlements ADD COLUMN IF NOT EXISTS link_id VARCHAR(100) NULL"))
+        # مرجع العملية من العميل: لو ضاع رد الحفظ وأُعيد رفع نفس العملية
+        # يُطابق السجل بدل إنشاء نسخة ثانية (فريد لكل شركة).
+        for _t in ("supplier_records", "inventory_records", "supplier_settlements"):
+            await conn.execute(text(
+                f"ALTER TABLE {_t} ADD COLUMN IF NOT EXISTS client_ref VARCHAR(120) NULL"
+            ))
+            await conn.execute(text(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS idx_{_t}_client_ref "
+                f"ON {_t} (company_code, client_ref) WHERE client_ref IS NOT NULL"
+            ))
         print("✅ تم إنشاء الجداول في قاعدة البيانات بنجاح (أو تأكيد وجودها)")

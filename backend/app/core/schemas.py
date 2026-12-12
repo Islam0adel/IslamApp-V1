@@ -139,6 +139,9 @@ class InventoryModel(BaseModel):
 
     doc_id: Optional[str] = None
 
+    # معرّف العملية المحلي عند العميل: ثابت عبر إعادات الرفع
+    client_ref: Optional[str] = None
+
     serial: Optional[int] = None
 
     employee: Optional[str] = "غير محدد"
@@ -226,6 +229,9 @@ class SupplierTransactionModel(BaseModel):
 
     doc_id: Optional[str] = None
 
+    # معرّف العملية المحلي عند العميل: ثابت عبر إعادات الرفع
+    client_ref: Optional[str] = None
+
 # ============================================================
 # تسويات الموردين
 # ============================================================
@@ -251,6 +257,9 @@ class SupplierSettlementModel(BaseModel):
 
     updated_at: Optional[str] = None
     doc_id: Optional[str] = None
+
+    # معرّف العملية المحلي عند العميل: ثابت عبر إعادات الرفع
+    client_ref: Optional[str] = None
     add_to_daily: bool = False
     link_id: Optional[str] = None
     unlink_daily: bool = False

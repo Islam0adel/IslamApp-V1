@@ -118,6 +118,10 @@ async def save_settlement(
                     detail="doc_id غير صالح",
                 )
 
+        # مرجع العملية من العميل: إعادة رفع نفس العملية (رد ضاع) تُطابق سجلها
+        client_ref = (data.client_ref or "").strip() or None
+        resolved_from_ref = False
+
         # ------------------------------------------------------
         # التحقق من المبلغ
         # ------------------------------------------------------
@@ -153,6 +157,16 @@ async def save_settlement(
                     detail="التسوية غير موجودة",
                 )
 
+        if existing is None and client_ref:
+            # نفس العملية سبق ووصلت وحُفظت (الرد ضاع): نكمل على سجلها نفسه
+            existing = await db.scalar(
+                select(SupplierSettlementRecord).where(
+                    SupplierSettlementRecord.company_code == data.company_code,
+                    SupplierSettlementRecord.client_ref == client_ref,
+                )
+            )
+            resolved_from_ref = existing is not None
+
         if data.link_id:
             linked_result = await db.execute(select(SupplierSettlementRecord).where(
                 SupplierSettlementRecord.company_code == data.company_code,
@@ -165,13 +179,17 @@ async def save_settlement(
         # ------------------------------------------------------
 
         # Resolve the action from the server lookup, not a client action flag.
-        _require_any(request, ["تعديل" if existing is not None else "إضافة"])
+        _require_any(request, ["تعديل" if (existing is not None and not resolved_from_ref) else "إضافة"])
 
         if existing:
             # الفرع المخزَّن أيضاً: منع تعديل/نقل سجل فرع غير مسموح
             _check_branch(_profile, existing.branch_code)
             existing.branch_code = data.branch_code
-            existing.serial = data.serial
+            # الرقم 0 معناه "الخادم يخصص": لا يمسح رقمًا معطى في محاولة سابقة
+            if data.serial and data.serial > 0 and not resolved_from_ref:
+                existing.serial = data.serial
+            if client_ref and not existing.client_ref:
+                existing.client_ref = client_ref
             existing.date = data.date
             existing.supplier_name = data.supplier_name
             existing.payment_method = data.payment_method
@@ -208,6 +226,7 @@ async def save_settlement(
                 last_record = last.scalar_one_or_none()
                 serial = (last_record.serial + 1) if last_record else 1
             record = SupplierSettlementRecord(
+                client_ref=client_ref,
                 company_code=data.company_code,
                 branch_code=data.branch_code,
                 serial=serial,
@@ -227,6 +246,9 @@ async def save_settlement(
             action = "insert"
 
         if data.add_to_daily:
+            if not data.link_id and getattr(record, "link_id", None):
+                # نفس العملية أُعيد رفعها: نفس ربط اليومية، فلا تتكرر الحركة
+                data.link_id = record.link_id
             if not data.link_id:
                 import uuid
                 data.link_id = uuid.uuid4().hex

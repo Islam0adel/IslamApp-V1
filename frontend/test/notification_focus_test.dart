@@ -7,7 +7,6 @@
 // Real Hive on a temp dir; no Firebase, network or backend.
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';

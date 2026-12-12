@@ -160,6 +160,21 @@ async def save_supplier_transaction(
                     ),
                 )
 
+        # مرجع العملية من العميل: إعادة رفع نفس العملية (رد ضاع) تُطابق سجلها
+        client_ref = (data.client_ref or "").strip() or None
+        resolved_from_ref = False
+        # نفس العملية سبق ووصلت وحُفظت (الرد ضاع): نكمل على سجلها نفسه
+        if doc_id_int is None and client_ref:
+            _ref_row = await db.scalar(
+                select(SupplierRecord).where(
+                    SupplierRecord.company_code == data.company_code,
+                    SupplierRecord.client_ref == client_ref,
+                )
+            )
+            if _ref_row is not None:
+                doc_id_int = _ref_row.id
+                resolved_from_ref = True
+
         # ------------------------------------------------------
         # تحويل الأصناف إلى JSON
         # ------------------------------------------------------
@@ -360,7 +375,7 @@ async def save_supplier_transaction(
         # ------------------------------------------------------
 
         # Resolve the action from the server lookup, not a client action flag.
-        _require_any(request, ["تعديل" if existing is not None else "اضافة"])
+        _require_any(request, ["تعديل" if (existing is not None and not resolved_from_ref) else "اضافة"])
 
         if existing:
 
@@ -368,7 +383,11 @@ async def save_supplier_transaction(
             _check_branch(_profile, existing.branch_code)
             existing.branch_code = data.branch_code
             existing.store_code = data.store_code
-            existing.serial = data.serial
+            # الرقم 0 معناه "الخادم يخصص": لا يمسح رقمًا معطى في محاولة سابقة
+            if data.serial and data.serial > 0 and not resolved_from_ref:
+                existing.serial = data.serial
+            if client_ref and not existing.client_ref:
+                existing.client_ref = client_ref
             existing.date = data.date
             existing.supplier_name = data.supplier_name
             existing.payment_method = data.payment_method
@@ -417,6 +436,7 @@ async def save_supplier_transaction(
                 assigned_serial = int(last or 0) + 1
 
             new_record = SupplierRecord(
+                client_ref=client_ref,
                 company_code=data.company_code,
                 branch_code=data.branch_code,
                 store_code=data.store_code,
