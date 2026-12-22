@@ -663,6 +663,8 @@ class HRAdjustmentModel(BaseModel):
     reason: Optional[str] = None
     installment_ref: Optional[str] = None
     status: Optional[str] = "approved"
+    # مرجع العملية من العميل (يمنع تسجيل نفس التسوية مرتين)
+    client_ref: Optional[str] = None
 
 
 # نموذج استجابة ومزامنة التسوية

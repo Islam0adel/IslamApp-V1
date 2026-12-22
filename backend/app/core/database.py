@@ -97,4 +97,12 @@ async def create_tables():
                 f"CREATE UNIQUE INDEX IF NOT EXISTS idx_{_t}_client_ref "
                 f"ON {_t} (company_code, client_ref) WHERE client_ref IS NOT NULL"
             ))
+        # تسويات الموارد البشرية: نفس المرجع لمنع تسوية مكررة على المرتب.
+        await conn.execute(text(
+            "ALTER TABLE hr_adjustments ADD COLUMN IF NOT EXISTS client_ref VARCHAR(120) NULL"
+        ))
+        await conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_hr_adjustments_client_ref "
+            "ON hr_adjustments (company_code, client_ref) WHERE client_ref IS NOT NULL"
+        ))
         print("✅ تم إنشاء الجداول في قاعدة البيانات بنجاح (أو تأكيد وجودها)")

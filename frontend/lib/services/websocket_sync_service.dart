@@ -1071,12 +1071,18 @@ class WebSocketSyncService {
       }
 
       // لا تدهس عملية معلقة: التعديل المحلي أحدث من صدى الخادم
-      final pendingInv =
-          CachePartitions.box('inventory_pending_box').get(docId);
-      if (pendingInv is Map &&
-          pendingInv['discarded'] != true &&
-          pendingInv['action'] == 'save') {
-        return;
+      // مرجع العملية من العميل = المعرّف المحلي للصف (local-…).
+      // الصدى بيوصل بالرقم الرسمي، فالعمليات المعلقة والصف المحلي بيتطابقوا بالمرجع كمان.
+      final clientRef = payload['client_ref']?.toString() ?? '';
+      for (final ref in {docId, clientRef}) {
+        if (ref.isEmpty) continue;
+        final pendingInv =
+            CachePartitions.box('inventory_pending_box').get(ref);
+        if (pendingInv is Map &&
+            pendingInv['discarded'] != true &&
+            pendingInv['action'] == 'save') {
+          return;
+        }
       }
 
       // ========================================================
@@ -1106,7 +1112,10 @@ class WebSocketSyncService {
             continue;
           }
 
-          if (map['doc_id']?.toString() == docId) {
+          final sameRow = map['doc_id']?.toString() == docId ||
+              (clientRef.isNotEmpty &&
+                  map['doc_id']?.toString() == clientRef);
+          if (sameRow) {
             found = true;
             continue;
           }
@@ -1217,12 +1226,18 @@ class WebSocketSyncService {
       }
 
       // لا تدهس عملية معلقة: التعديل المحلي أحدث من صدى الخادم
-      final pendingRaw =
-          CachePartitions.box('purchases_pending_box').get(docId);
-      if (pendingRaw is Map &&
-          pendingRaw['discarded'] != true &&
-          pendingRaw['action'] == 'save') {
-        return;
+      // مرجع العملية من العميل = المعرّف المحلي للصف (local-…).
+      // الصدى بيوصل بالرقم الرسمي، فالعمليات المعلقة والصف المحلي بيتطابقوا بالمرجع كمان.
+      final clientRef = payload['client_ref']?.toString() ?? '';
+      for (final ref in {docId, clientRef}) {
+        if (ref.isEmpty) continue;
+        final pendingRaw =
+            CachePartitions.box('purchases_pending_box').get(ref);
+        if (pendingRaw is Map &&
+            pendingRaw['discarded'] != true &&
+            pendingRaw['action'] == 'save') {
+          return;
+        }
       }
 
       // ============================================================
@@ -1256,7 +1271,10 @@ class WebSocketSyncService {
             ),
           );
 
-          if (map['doc_id']?.toString() == docId) {
+          final sameRow = map['doc_id']?.toString() == docId ||
+              (clientRef.isNotEmpty &&
+                  map['doc_id']?.toString() == clientRef);
+          if (sameRow) {
             found = true;
             continue;
           }
@@ -1392,13 +1410,19 @@ class WebSocketSyncService {
       }
 
       // لا تدهس عملية معلقة: التعديل المحلي أحدث من صدى الخادم
-      final pendingSet =
-          CachePartitions.box('supplier_settlement_pending_box')
-              .get(docId);
-      if (pendingSet is Map &&
-          pendingSet['discarded'] != true &&
-          pendingSet['action'] == 'save') {
-        return;
+      // مرجع العملية من العميل = المعرّف المحلي للصف (local-…).
+      // الصدى بيوصل بالرقم الرسمي، فالعمليات المعلقة والصف المحلي بيتطابقوا بالمرجع كمان.
+      final clientRef = payload['client_ref']?.toString() ?? '';
+      for (final ref in {docId, clientRef}) {
+        if (ref.isEmpty) continue;
+        final pendingSet =
+            CachePartitions.box('supplier_settlement_pending_box')
+                .get(ref);
+        if (pendingSet is Map &&
+            pendingSet['discarded'] != true &&
+            pendingSet['action'] == 'save') {
+          return;
+        }
       }
 
       // ========================================================
@@ -1428,7 +1452,10 @@ class WebSocketSyncService {
             continue;
           }
 
-          if (map['doc_id']?.toString() == docId) {
+          final sameRow = map['doc_id']?.toString() == docId ||
+              (clientRef.isNotEmpty &&
+                  map['doc_id']?.toString() == clientRef);
+          if (sameRow) {
             found = true;
             continue;
           }
