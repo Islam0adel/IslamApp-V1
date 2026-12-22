@@ -10,7 +10,7 @@ pinned: false
 
 # IslamApp
 
-Private source test package. Read [DELIVERY.md](DELIVERY.md) first for the current scope, test results and known limits. Historical review-stage notes are excluded from this archive; DELIVERY.md is the current package status.
+Private source test package. Historical review-stage notes are excluded from this archive.
 
 Install Python requirements from the repository root. The API entry point is `app.main:app` from `backend/`, as used by Dockerfile. For an isolated trial, configure separate test PostgreSQL and Firebase services. This is a recommendation for testing these changes, not a change to the existing shared development setup. No private service credentials or test user accounts are included.
 

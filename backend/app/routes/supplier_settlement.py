@@ -56,6 +56,7 @@ def serialize_settlement(
 ):
     data = {
         "doc_id": str(doc.id),
+        "client_ref": doc.client_ref,
         "company_code": doc.company_code,
         "branch_code": doc.branch_code,
         "serial": doc.serial,

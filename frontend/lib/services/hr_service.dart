@@ -2457,6 +2457,9 @@ class HRService {
           'is_deleted': false,
           'sync_status': 'pending',
           if (rowId < 0) 'local_id': true,
+          // مرجع ثابت للعملية: لو ضاع رد الحفظ وأُعيد الرفع،
+          // الخادم يطابق نفس التسوية بدل ما يسجّل خصم أو مكافأة مرتين.
+          if (rowId < 0) 'client_ref': 'adj-$rowId',
         };
 
         List<Map<String, dynamic>> current = [];

@@ -1642,6 +1642,25 @@ async def save_adjustment(
                 detail="المبلغ يجب أن يكون أكبر من صفر",
             )
 
+        # ---------- منع التكرار ----------
+        # نفس العملية ممكن توصل مرتين لو ضاع رد الحفظ وأُعيد الرفع.
+        # نرجّع السجل الموجود بدل إنشاء تسوية ثانية على المرتب.
+        client_ref = (data.client_ref or "").strip() or None
+        if client_ref:
+            _dup = await db.scalar(
+                select(HRAdjustment).where(
+                    HRAdjustment.company_code == company_code,
+                    HRAdjustment.client_ref == client_ref,
+                )
+            )
+            if _dup is not None:
+                return {
+                    "status": "success",
+                    "message": "التسوية محفوظة بالفعل",
+                    "id": _dup.id,
+                    "action": "update",
+                }
+
         # ---------- إنشاء التسوية ----------
         tx = HRAdjustment(
             company_code=company_code,
@@ -1654,6 +1673,7 @@ async def save_adjustment(
             reason=data.reason,
             installment_ref=data.installment_ref,
             status=data.status or "approved",
+            client_ref=client_ref,
             updated_at=datetime.datetime.utcnow(),
             is_deleted=False,
         )

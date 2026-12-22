@@ -1450,6 +1450,12 @@ class HRVacation(Base):
 class HRAdjustment(Base):
     __tablename__ = "hr_adjustments"
 
+    # مرجع العملية من العميل: يمنع تكرار التسوية لو ضاع رد الحفظ وأُعيد رفع نفس العملية
+    client_ref = Column(
+        String(120),
+        nullable=True,
+    )
+
     id = Column(
         Integer,
         primary_key=True,
