@@ -35,10 +35,14 @@ app.middleware("http")(authenticate_http_request)
 # ========== إعدادات CORS ==========
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[
+        "https://islam-app-v1.vercel.app",
+        "https://islamapp-t5x.pages.dev",
+    ],
+    allow_origin_regex=r"^(https://([a-z0-9-]+\.)?(islam-app-v1\.vercel\.app|islamapp-t5x\.pages\.dev)|http://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?)$",
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
