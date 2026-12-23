@@ -76,7 +76,9 @@ Map<String, Map<String, bool>> emptyPermissionCatalog() {
       'تعديل': false,
       'حذف': false,
       'معاينة': false,
-      'طباعة': false
+      'طباعة': false,
+      // مرتجع من غير فاتورة بيع: يحتاج صلاحية صريحة، والعميل مطلوب دائمًا
+      'قبول المرتجع بدون فاتورة': false
     },
     'حسابات العملاء': {
       'معاينة': false,
@@ -127,6 +129,8 @@ Map<String, Map<String, bool>> emptyPermissionCatalog() {
     'صلاحيات عامة': {
       for (final key in PageVisibility.keys) key: false,
       'تغيير الفرع(صفحة الهوم)': false,
+      // تغيير تاريخ الحركة في صفحات الإدخال — بدونه التاريخ يتقفل على اليوم
+      'تغيير تاريخ الحركة': false,
       'صفحة الصلاحيات(الاعدادات)': false,
       // قراءة وكتابة بدون اتصال — يمنحها الأدمن فقط
       'العمل أوفلاين': false,

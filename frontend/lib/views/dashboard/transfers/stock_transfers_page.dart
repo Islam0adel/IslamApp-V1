@@ -1,5 +1,8 @@
 // frontend/lib/views/dashboard/transfers/stock_transfers_page.dart
+import '../../../core/theme.dart';
 import '../../../services/cache_partitions.dart';
+import '../../../services/page_defaults_service.dart';
+import '../../../services/item_code_reader.dart';
 import 'dart:async';
 import '../../widgets/glass_dropdown.dart';
 import 'package:flutter/material.dart';
@@ -42,6 +45,7 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
   final _items = <SaleLine>[];
 
   String? _fromBranch, _toBranch, _fromStore, _toStore;
+
   bool _busy = false;
 
   // مسودة الكتابة المحلية
@@ -133,6 +137,154 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
     _draft.bind(_draftControllers());
   }
 
+  // رأس جدول أصناف التحويل
+  Widget _buildItemsHeader() {
+    final style = TextStyle(
+      color: AppTheme.textSoftFor(context),
+      fontSize: 11,
+      fontWeight: FontWeight.bold,
+      fontFamily: 'Cairo',
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(children: [
+        SizedBox(width: 110, child: Text('الكود', style: style)),
+        const SizedBox(width: 6),
+        Expanded(child: Text('الصنف', style: style)),
+        SizedBox(width: 90, child: Text('سعر البيع', style: style)),
+        SizedBox(width: 80, child: Text('الكمية', style: style)),
+        SizedBox(width: 90, child: Text('الإجمالي', style: style)),
+      ]),
+    );
+  }
+
+  // سطر إدخال صنف: كود، اسم، سعر بيع، كمية، إجمالي
+  Widget _buildItemRow(SaleLine item) {
+    final price = n(item.product['selling_price'] ??
+        item.product['sellingPrice'] ??
+        item.product['price']);
+    final total = n(item.qty.text) * price;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(children: [
+        SizedBox(
+          width: 110,
+          child: TextField(
+            controller: item.code,
+            decoration: const InputDecoration(hintText: 'الكود', isDense: true),
+            onChanged: (value) => _onRowCodeChanged(item, value),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            '${item.product['name'] ?? ''}',
+            style: TextStyle(
+              color: AppTheme.textMainFor(context),
+              fontSize: 12,
+              fontFamily: 'Cairo',
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 90,
+          child: Text(
+            price == 0 ? '—' : plain(price),
+            style: TextStyle(
+              color: AppTheme.textSoftFor(context),
+              fontSize: 12,
+              fontFamily: 'Cairo',
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 80,
+          child: TextField(
+            controller: item.qty,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(isDense: true),
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        SizedBox(
+          width: 90,
+          child: Text(
+            total == 0 ? '—' : plain(total),
+            style: TextStyle(
+              color: AppTheme.textMainFor(context),
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              fontFamily: 'Cairo',
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  // يقرأ الكود أثناء الكتابة ويضيف سطرًا جديدًا لو السطر اتكمل
+  void _onRowCodeChanged(SaleLine item, String value) {
+    final resolved = resolveItemCode<JMap>(
+      value.trim(),
+      PageDefaultsService().codeDefaults(widget.companyCode),
+      _productIndex.byCodeOrBarcode,
+    );
+    final product = resolved.item;
+    if (product == null) {
+      setState(() => item.product = const <String, dynamic>{});
+      return;
+    }
+    final duplicate = _items.any((other) =>
+        !identical(other, item) &&
+        '${other.product['code']}' == '${product['code']}');
+    if (duplicate) return;
+    setState(() {
+      item.product = product;
+      if (resolved.fromLabel && resolved.quantity > 0) {
+        item.qty.text = resolved.quantity == resolved.quantity.roundToDouble()
+            ? resolved.quantity.toInt().toString()
+            : resolved.quantity.toString();
+      }
+      if (identical(_items.last, item) && _items.last.product.isNotEmpty) {
+        _items.add(SaleLine(const <String, dynamic>{}, 0, 0));
+      }
+    });
+    _draft.bind(_draftControllers());
+  }
+
+  // يطبّق افتراضيات تحويل المخازن المحفوظة على الحقول التي لم تُلمس
+  Future<void> _applyPageDefaults() async {
+    if (widget.editItem != null) return;
+    final company = widget.companyCode;
+    await PageDefaultsService().ensureLoaded(company);
+    if (!mounted) return;
+    final defaults = PageDefaultsService();
+    final fromBranch =
+        defaults.pick(company, 'stock_transfer', 'from_branch', _branches, 'code');
+    final toBranch =
+        defaults.pick(company, 'stock_transfer', 'to_branch', _branches, 'code');
+    final fromStore = defaults.pick(
+        company, 'stock_transfer', 'from_store', _fromStores, 'code');
+    final toStore = defaults.pick(
+        company, 'stock_transfer', 'to_store', _toStores, 'code');
+    if (fromBranch == null && toBranch == null && fromStore == null && toStore == null) {
+      return;
+    }
+    setState(() {
+      // الفرع الإجباري القادم من الشاشة السابقة لا يُغيّر
+      if (fromBranch != null && widget.branchCode == null) {
+        _fromBranch = fromBranch;
+      }
+      if (toBranch != null && toBranch != _fromBranch) _toBranch = toBranch;
+      if (fromStore != null && _fromStores.any((s) => '${s['code']}' == fromStore)) {
+        _fromStore = fromStore;
+      }
+      if (toStore != null && _toStores.any((s) => '${s['code']}' == toStore)) {
+        _toStore = toStore;
+      }
+    });
+  }
+
   // يعيد مخازن الفرع المصدر
   List<JMap> get _fromStores =>
       storesForBranch(widget.companyCode, _fromBranch);
@@ -169,6 +321,8 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
 
     _toStore = widget.editItem?['to_store_code']?.toString() ??
         _toStores.firstOrNull?['code']?.toString();
+
+    _applyPageDefaults();
 
     if (widget.editItem?['items'] is List) {
       for (final item in widget.editItem!['items']) {
@@ -398,90 +552,22 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
             ],
           ),
           const SizedBox(height: 14),
-          Autocomplete<JMap>(
-            displayStringForOption: (e) => '${e['code']} — ${e['name']}',
-            optionsBuilder: (value) => _productIndex.search(
-              value.text,
-              limit: null,
-              trimQuery: false,
-              emptyReturnsAll: true,
-            ),
-            onSelected: (product) {
-              if (!_items.any(
-                (item) => '${item.product['code']}' == '${product['code']}',
-              )) {
-                setState(() => _items.add(SaleLine(product, 1, 0)));
+          _buildItemsHeader(),
+          ..._items.map((item) => _buildItemRow(item)),
+          const SizedBox(height: 8),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: () => setState(() {
+                _items.add(SaleLine(const <String, dynamic>{}, 0, 0));
                 _draft.bind(_draftControllers());
-              }
-            },
-            optionsViewBuilder: (context, onSelected, options) {
-              final w = (MediaQuery.sizeOf(context).width - 32)
-                  .clamp(200.0, 420.0)
-                  .toDouble();
-              return Align(
-                alignment: AlignmentDirectional.topStart,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: GlassMenuBox(
-                      width: w,
-                      maxHeight: 240,
-                      child: ListView.builder(
-                        padding: EdgeInsets.zero,
-                        shrinkWrap: true,
-                        itemCount: options.length,
-                        itemBuilder: (context, index) {
-                          final option = options.elementAt(index);
-                          return InkWell(
-                            onTap: () => onSelected(option),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 10),
-                              child: Text(
-                                '${option['code']} — ${option['name']}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontFamily: 'Cairo',
-                                    fontSize: 13,
-                                    color: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.color),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-            fieldViewBuilder: (context, controller, focusNode, onSubmit) {
-              return TextField(
-                controller: controller,
-                focusNode: focusNode,
-                decoration: const InputDecoration(
-                  labelText: 'ابحث عن صنف لإضافته',
-                ),
-              );
-            },
-          ),
-          ..._items.map(
-            (item) => ListTile(
-              title: Text('${item.product['name']}'),
-              trailing: SizedBox(
-                width: 90,
-                child: TextField(
-                  controller: item.qty,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'الكمية'),
-                ),
-              ),
+              }),
+              icon: const Icon(Icons.add_rounded, size: 16),
+              label: const Text('إضافة سطر',
+                  style: TextStyle(fontFamily: 'Cairo', fontSize: 12)),
             ),
           ),
+
           FilledButton.icon(
             onPressed: _busy ? null : _save,
             icon: const Icon(Icons.save),

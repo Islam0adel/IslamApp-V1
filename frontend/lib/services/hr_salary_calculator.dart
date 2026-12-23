@@ -106,6 +106,10 @@ class HRSalaryCalculator {
     required double baseSalary,
     required String branchCode,
 
+    // ⭐ فترة العمل: من تاريخ التعيين لتاريخ ترك العمل (YYYY-MM-DD)
+    String? hireDate,
+    String? endDate,
+
     // إعدادات الموظف
     required HREmployeeSettingsModel employeeSettings,
 
@@ -174,13 +178,49 @@ class HRSalaryCalculator {
     final monthFirst = DateTime(monthDate.year, monthDate.month, 1);
     final monthLast = DateTime(monthDate.year, monthDate.month, daysInMonth);
 
+    // ⭐ فترة العمل داخل الشهر: الموظف لا يُحسب غياب قبل تعيينه
+    // ولا بعد ترك العمل.
+    DateTime? hireDay;
+    if (hireDate != null && hireDate.isNotEmpty) {
+      final d = DateTime.tryParse(hireDate);
+      if (d != null) hireDay = DateTime(d.year, d.month, d.day);
+    }
+    DateTime? endDay;
+    if (endDate != null && endDate.isNotEmpty) {
+      final d = DateTime.tryParse(endDate);
+      if (d != null) endDay = DateTime(d.year, d.month, d.day);
+    }
+
+    var windowStart = monthFirst;
+    var windowEnd = monthLast;
+    if (hireDay != null && hireDay.isAfter(windowStart)) windowStart = hireDay;
+    if (endDay != null && endDay.isBefore(windowEnd)) windowEnd = endDay;
+
+    final outsideEmployment = windowEnd.isBefore(windowStart);
+    final windowDays = outsideEmployment
+        ? 0
+        : windowEnd.difference(windowStart).inDays + 1;
+
+    // ⭐ تاريخ سريان الإجازة الأسبوعية (لا أثر رجعي)
+    DateTime? weeklyFrom;
+    final wvf = employeeSettings.weeklyVacationFrom;
+    if (wvf != null && wvf.isNotEmpty) {
+      final d = DateTime.tryParse(wvf);
+      if (d != null) weeklyFrom = DateTime(d.year, d.month, d.day);
+    }
+
     int elapsedDays;
-    if (todayDate.isAfter(monthLast)) {
-      elapsedDays = daysInMonth;
-    } else if (todayDate.isBefore(monthFirst)) {
+    if (outsideEmployment) {
       elapsedDays = 0;
     } else {
-      elapsedDays = todayDate.day;
+      final effEnd = windowEnd.isBefore(monthLast) ? windowEnd : monthLast;
+      if (todayDate.isBefore(windowStart)) {
+        elapsedDays = 0;
+      } else if (todayDate.isAfter(effEnd)) {
+        elapsedDays = windowDays;
+      } else {
+        elapsedDays = todayDate.difference(windowStart).inDays + 1;
+      }
     }
 
     // ============================================================
@@ -242,12 +282,28 @@ class HRSalaryCalculator {
       final dateStr = '$month-${dayNum.toString().padLeft(2, '0')}';
       final date = DateTime.parse(dateStr);
 
-      final isWeekly = HRConstants.isWeeklyVacation(date, effectiveWeeklyDay);
+      // يوم خارج فترة العمل: مش غياب ومش إجازة
+      if (outsideEmployment || date.isBefore(windowStart) || date.isAfter(windowEnd)) {
+        attendanceDetails.add({
+          'date': dateStr,
+          'status': 'outside',
+          'note': 'خارج فترة العمل',
+          'check_in': null,
+          'check_out': null,
+          'late_minutes': 0,
+          'overtime_minutes': 0,
+          'deduction_days': 0.0,
+        });
+        continue;
+      }
+
+      final isWeekly = HRConstants.isWeeklyVacation(date, effectiveWeeklyDay) &&
+          (weeklyFrom == null || !date.isBefore(weeklyFrom));
       final isVacation = applicableVacations.contains(dateStr);
       // السجل المحذوف بيتعامل كأنه مش موجود (نفس فلتر is_deleted في الباك)
       final attRaw = attendanceByDate[dateStr];
       final att = (attRaw != null && !attRaw.isDeleted) ? attRaw : null;
-      final isFuture = dayNum > elapsedDays;
+      final isFuture = date.isAfter(todayDate);
 
       // ------------------------------------------------
       // 5.1 فيه سجل حضور → له الأولوية المطلقة
@@ -510,6 +566,14 @@ class HRSalaryCalculator {
       'base_salary': _round2(baseSalary),
       'work_days': daysInMonth,
       'elapsed_days': elapsedDays,
+      'outside_employment': outsideEmployment,
+      'window_start': outsideEmployment
+          ? null
+          : '${windowStart.year.toString().padLeft(4, '0')}-${windowStart.month.toString().padLeft(2, '0')}-${windowStart.day.toString().padLeft(2, '0')}',
+      'window_end': outsideEmployment
+          ? null
+          : '${windowEnd.year.toString().padLeft(4, '0')}-${windowEnd.month.toString().padLeft(2, '0')}-${windowEnd.day.toString().padLeft(2, '0')}',
+      'window_days': windowDays,
       'present_days': presentDays,
       'absent_days': absentDays,
       'vacation_days': vacationDays,

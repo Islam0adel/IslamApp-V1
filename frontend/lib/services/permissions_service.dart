@@ -2544,6 +2544,14 @@ class PermissionsService extends ChangeNotifier {
   // يحدد هل يملك المستخدم صلاحية إضافة مرتجع بيع
   bool get canAddSaleReturn => hasPermission('المرتجعات', 'إضافة');
 
+  /// تغيير تاريخ الحركة في صفحات الإدخال.
+  bool get canChangeTransactionDate =>
+      hasPermission('صلاحيات عامة', 'تغيير تاريخ الحركة');
+
+  /// قبول مرتجع من غير فاتورة بيع (العميل مطلوب دائمًا).
+  bool get canReturnWithoutInvoice =>
+      hasPermission('المرتجعات', 'قبول المرتجع بدون فاتورة');
+
   // يحدد هل يملك المستخدم صلاحية عرض مرتجعات البيع
   bool get canViewSaleReturns => hasPermission('المرتجعات', 'معاينة');
 

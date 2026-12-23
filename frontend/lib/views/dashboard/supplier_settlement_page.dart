@@ -1,6 +1,7 @@
 // frontend/lib/views/dashboard/supplier_settlement_page.dart
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
+import '../../services/page_defaults_service.dart';
 
 import '../widgets/glass_dropdown.dart';
 import 'package:flutter/material.dart';
@@ -211,20 +212,34 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
             .toList();
 
         // القيم الافتراضية
+        await PageDefaultsService().ensureLoaded(widget.companyCode);
+        final defaults = PageDefaultsService();
         if (_treasuries.isNotEmpty) {
-          _selectedTreasury = _treasuries.first['name'];
+          _selectedTreasury =
+              defaults.pick(widget.companyCode, 'settlements', 'safe',
+                  _treasuries, 'name') ??
+                  _treasuries.first['name'];
         }
 
         if (_paymentMethods.isNotEmpty) {
-          _selectedPaymentMethod = _paymentMethods.first['name'] ?? 'نقدي';
+          _selectedPaymentMethod =
+              defaults.pick(widget.companyCode, 'settlements', 'method',
+                  _paymentMethods, 'name') ??
+                  _paymentMethods.first['name'] ??
+                  'نقدي';
         }
 
         // ✅ في حالة التعديل نحمّل بيانات الإذن أولاً
         if (widget.editItem != null) {
           _loadEditData(widget.editItem!);
         } else {
-          // ✅ مورد واحد فقط
-          if (_suppliers.length == 1) {
+          // ✅ المورد الافتراضي المحفوظ، وإلا المورد الوحيد
+          final defaultSupplier = defaults.pick(
+              widget.companyCode, 'settlements', 'supplier', _suppliers, 'name');
+          if (defaultSupplier != null) {
+            _selectedSupplier = defaultSupplier;
+            await _loadBalance();
+          } else if (_suppliers.length == 1) {
             _selectedSupplier = _suppliers.first['name'];
             await _loadBalance();
           }

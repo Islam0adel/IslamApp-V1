@@ -1,6 +1,8 @@
 // frontend/lib/views/dashboard/inventory_page.dart
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
+import '../../services/page_defaults_service.dart';
+import '../../services/item_code_reader.dart';
 
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -228,7 +230,31 @@ class _InventoryPageState extends State<InventoryPage> {
       try {
         final prefs = await SharedPreferences.getInstance();
 
+        await PageDefaultsService().ensureLoaded(widget.companyCode);
+        final defaults = PageDefaultsService();
+        final branchBox = CachePartitions.box('coding_box');
+        final rawBranchRows = branchBox.get(
+              '${widget.companyCode}_branches',
+              defaultValue: [],
+            ) as List? ??
+            [];
+        final allowedBranches = rawBranchRows
+            .whereType<Map>()
+            .map((e) => {
+                  'code': e['code']?.toString() ?? '',
+                  'name': e['name']?.toString() ?? '',
+                })
+            .where((e) =>
+                e['code']!.isNotEmpty &&
+                PermissionsService().canAccessBranch(e['code']!))
+            .toList();
+        final defaultBranch = widget.selectedBranchCode == null
+            ? defaults.pick(
+                widget.companyCode, 'inventory', 'branch', allowedBranches, 'code')
+            : null;
+
         _selectedBranchCode = widget.selectedBranchCode ??
+            defaultBranch ??
             prefs.getString('selected_branch_code') ??
             'all';
 
@@ -265,8 +291,22 @@ class _InventoryPageState extends State<InventoryPage> {
           _loadEditData();
         } else {
           if (_stores.isNotEmpty && _selectedStoreCode == null) {
-            _selectedStoreCode = _stores.first['code'];
+            _selectedStoreCode =
+                defaults.pick(widget.companyCode, 'inventory', 'store',
+                    _stores, 'code') ??
+                    _stores.first['code'];
           }
+
+          final defaultType = defaults.pick(
+              widget.companyCode,
+              'inventory',
+              'inventory_type',
+              const [
+                {'name': 'general'},
+                {'name': 'specific'},
+              ],
+              'name');
+          if (defaultType != null) _inventoryType = defaultType;
 
           await _loadLastSerial();
           _addEmptyRow();
@@ -632,7 +672,29 @@ class _InventoryPageState extends State<InventoryPage> {
     return CachePartitions.run(() async {
       if (index >= _items.length) return;
 
-      final code = _items[index].code.trim();
+      await PageDefaultsService().ensureLoaded(widget.companyCode);
+      // الكود ممكن يكون ملصق وزن: نفصل كود الصنف وناخد الكمية من الوزن
+      final parsed = ItemCodeReader(
+              PageDefaultsService().codeDefaults(widget.companyCode))
+          .parse(_items[index].code);
+      if (parsed.hasWeight) {
+        final quantityIndex = _fieldOrder.indexOf('quantity');
+        setState(() {
+          _items[index].code = parsed.itemCode;
+          _items[index].quantity = parsed.quantity;
+          if (quantityIndex >= 0) {
+            _controllers[index][quantityIndex].text =
+                parsed.quantity == parsed.quantity.roundToDouble()
+                    ? parsed.quantity.toInt().toString()
+                    : parsed.quantity.toString();
+          }
+          _controllers[index][0].text = parsed.itemCode;
+        });
+      }
+
+      final code = parsed.isInternalLabel
+          ? parsed.itemCode
+          : _items[index].code.trim();
 
       if (code.isEmpty) return;
 

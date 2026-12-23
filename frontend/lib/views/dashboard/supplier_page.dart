@@ -1,6 +1,8 @@
 // frontend/lib/views/dashboard/supplier_page.dart
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
+import '../../services/page_defaults_service.dart';
+import '../../services/item_code_reader.dart';
 
 import '../widgets/glass_dropdown.dart';
 import 'package:flutter/material.dart';
@@ -443,8 +445,17 @@ class _SupplierPageState extends State<SupplierPage> {
             )
             .toList();
 
+        await PageDefaultsService().ensureLoaded(widget.companyCode);
+        final defaults = PageDefaultsService();
         if (_stores.isNotEmpty && _selectedStoreCode == null) {
-          _selectedStoreCode = _stores.first['code'];
+          _selectedStoreCode =
+              defaults.pick(widget.companyCode, 'purchases', 'store', _stores,
+                  'code') ??
+                  _stores.first['code'];
+        }
+        if (widget.editItem == null && (_selectedSupplier == null || _selectedSupplier!.isEmpty)) {
+          _selectedSupplier = defaults.pick(
+              widget.companyCode, 'purchases', 'supplier', _suppliers, 'name');
         }
         await _loadItemsLookup();
         await _loadLastSerial();
@@ -829,7 +840,28 @@ class _SupplierPageState extends State<SupplierPage> {
     int index,
   ) async {
     return CachePartitions.run(() async {
-      final code = _items[index].code.trim();
+      await PageDefaultsService().ensureLoaded(widget.companyCode);
+      // الكود ممكن يكون ملصق وزن: نفصل كود الصنف وناخد الكمية من الوزن
+      final parsed = ItemCodeReader(
+              PageDefaultsService().codeDefaults(widget.companyCode))
+          .parse(_items[index].code);
+      if (parsed.hasWeight) {
+        final quantityIndex = _fieldOrder.indexOf('quantity');
+        setState(() {
+          _items[index].code = parsed.itemCode;
+          _items[index].quantity = parsed.quantity;
+          if (quantityIndex >= 0) {
+            _controllers[index][quantityIndex].text = parsed.quantity ==
+                parsed.quantity.roundToDouble()
+            ? parsed.quantity.toInt().toString()
+            : parsed.quantity.toString();
+          }
+          _controllers[index][0].text = parsed.itemCode;
+        });
+      }
+      final code = parsed.isInternalLabel
+          ? parsed.itemCode
+          : _items[index].code.trim();
 
       if (code.isEmpty) return;
 

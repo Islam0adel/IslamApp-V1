@@ -1,6 +1,7 @@
 // frontend/lib/views/dashboard/home_page.dart
 import '../widgets/visibility_page_shell.dart';
 import '../../services/cache_partitions.dart';
+import '../../services/page_defaults_service.dart';
 import '../../services/local_session.dart';
 import '../../services/staged_inbox.dart';
 import '../../services/form_draft_store.dart';
@@ -137,6 +138,14 @@ class _HomePageState extends State<HomePage>
         setState(() {
           _permissionsLoaded = true;
         });
+
+        // تحميل افتراضيات الصفحات مبكرًا حتى تكون جاهزة عند فتح أي صفحة إدخال
+        final companyForDefaults =
+            (await SharedPreferences.getInstance()).getString('company_code') ??
+                '';
+        if (companyForDefaults.isNotEmpty) {
+          await PageDefaultsService().ensureLoaded(companyForDefaults);
+        }
 
         await _loadBranchesAndCheck(showDialog: true);
 

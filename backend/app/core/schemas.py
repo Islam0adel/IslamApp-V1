@@ -763,6 +763,8 @@ class HREmployeeSettingsModel(BaseModel):
     flexible_hours: Optional[bool] = False
     delay_rules: Optional[Dict[str, float]] = None
     use_fixed_month_days: Optional[bool] = True
+    # تاريخ سريان الإجازة الأسبوعية (YYYY-MM-DD) — يُملأ تلقائيًا عند تغيير اليوم
+    weekly_vacation_from: Optional[str] = None
 
 
 # ============================================================

@@ -105,4 +105,8 @@ async def create_tables():
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_hr_adjustments_client_ref "
             "ON hr_adjustments (company_code, client_ref) WHERE client_ref IS NOT NULL"
         ))
+        # تاريخ سريان الإجازة الأسبوعية (منع الأثر الرجعي على شهور سابقة)
+        await conn.execute(text(
+            "ALTER TABLE hr_employee_settings ADD COLUMN IF NOT EXISTS weekly_vacation_from DATE NULL"
+        ))
         print("✅ تم إنشاء الجداول في قاعدة البيانات بنجاح (أو تأكيد وجودها)")

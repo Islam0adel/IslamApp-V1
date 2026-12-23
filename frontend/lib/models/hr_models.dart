@@ -493,6 +493,10 @@ class HREmployeeSettingsModel {
   /// null = مفيش إجازة أسبوعية
   final int? weeklyVacationDay;
 
+  /// تاريخ سريان الإجازة الأسبوعية "YYYY-MM-DD".
+  /// تُحسب من هذا اليوم فقط (لا أثر رجعي). null = من بداية الخدمة.
+  final String? weeklyVacationFrom;
+
   final String defaultCheckIn; // "HH:MM"
   final String defaultCheckOut; // "HH:MM"
 
@@ -509,6 +513,7 @@ class HREmployeeSettingsModel {
     required this.companyCode,
     required this.employeeCode,
     this.weeklyVacationDay,
+    this.weeklyVacationFrom,
     this.defaultCheckIn = '09:00',
     this.defaultCheckOut = '17:00',
     this.flexibleHours = false,
@@ -538,6 +543,7 @@ class HREmployeeSettingsModel {
       companyCode: map['company_code']?.toString() ?? '',
       employeeCode: map['employee_code']?.toString() ?? '',
       weeklyVacationDay: _toIntNullable(map['weekly_vacation_day']),
+      weeklyVacationFrom: map['weekly_vacation_from']?.toString(),
       defaultCheckIn: map['default_check_in']?.toString() ?? '09:00',
       defaultCheckOut: map['default_check_out']?.toString() ?? '17:00',
       flexibleHours: _toBool(map['flexible_hours']),
@@ -555,6 +561,7 @@ class HREmployeeSettingsModel {
       'company_code': companyCode,
       'employee_code': employeeCode,
       'weekly_vacation_day': weeklyVacationDay,
+      'weekly_vacation_from': weeklyVacationFrom,
       'default_check_in': defaultCheckIn,
       'default_check_out': defaultCheckOut,
       'flexible_hours': flexibleHours,
@@ -570,6 +577,7 @@ class HREmployeeSettingsModel {
     String? employeeCode,
     int? weeklyVacationDay,
     bool clearWeekly = false,
+    String? weeklyVacationFrom,
     String? defaultCheckIn,
     String? defaultCheckOut,
     bool? flexibleHours,
@@ -582,6 +590,7 @@ class HREmployeeSettingsModel {
       employeeCode: employeeCode ?? this.employeeCode,
       weeklyVacationDay:
           clearWeekly ? null : (weeklyVacationDay ?? this.weeklyVacationDay),
+      weeklyVacationFrom: weeklyVacationFrom ?? this.weeklyVacationFrom,
       defaultCheckIn: defaultCheckIn ?? this.defaultCheckIn,
       defaultCheckOut: defaultCheckOut ?? this.defaultCheckOut,
       flexibleHours: flexibleHours ?? this.flexibleHours,

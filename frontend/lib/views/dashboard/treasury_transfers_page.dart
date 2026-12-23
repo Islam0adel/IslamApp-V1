@@ -8,6 +8,7 @@ import '../../core/theme.dart';
 import '../../services/permissions_service.dart';
 import '../../services/treasury_transfer_service.dart';
 import 'treasury_transfer_page.dart';
+import '../widgets/date_range_field.dart';
 
 // يفلتر سجلات التحويل بمدى تاريخ شامل الطرفين (المخزّن yyyy-MM-dd)
 List<Map<String, dynamic>> filterTransfersByDateRange(
@@ -46,8 +47,9 @@ class _TreasuryTransfersPageState extends State<TreasuryTransfersPage> {
   bool _busy = false;
   String? _error;
   // فلتر تاريخ الحركة (من / إلى) — بدون فلتر افتراضيًا
-  DateTime? _fromDate;
-  DateTime? _toDate;
+  // فلتر التاريخ: آخر سبعة أيام افتراضيًا ويمكن توسيعه
+  DateTime? _fromDate = DateRangeField.defaultFrom();
+  DateTime? _toDate = DateRangeField.defaultTo();
 
   // يفتح كالندر فلتر التاريخ (من/إلى)
   Future<void> _pickFilterDate({required bool isFrom}) async {

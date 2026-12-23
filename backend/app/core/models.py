@@ -6,6 +6,7 @@ from sqlalchemy import (
     Float,
     Boolean,
     DateTime,
+    Date,
     JSON,
     Text,
     Index,
@@ -1675,6 +1676,13 @@ class HREmployeeSettings(Base):
     # null = لا يوجد إجازة أسبوعية
     weekly_vacation_day = Column(
         Integer,
+        nullable=True,
+    )
+
+    # ⭐ تاريخ سريان الإجازة الأسبوعية: تُحسب من هذا اليوم فقط
+    # (لا أثر رجعي على شهور سابقة). null = من بداية الخدمة.
+    weekly_vacation_from = Column(
+        Date,
         nullable=True,
     )
 
