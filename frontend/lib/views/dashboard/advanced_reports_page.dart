@@ -587,23 +587,9 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
   // تقارير تعتمد أرقامها على بيانات التكلفة: لا تُحسب إطلاقاً
   // لمن لا يملك الحق — القيم المحلية مخفية عنه، وأي حساب عليها
   // كان سيُنتج أصفاراً توحي بأرقام حقيقية خاطئة.
-  static const Set<int> _costDerivedReportIds = {6, 7, 8, 9, 10, 12, 15};
-
   // يبني بيانات التقرير المحدد
   Future<void> _buildReport() async {
     return CachePartitions.run(() async {
-      if (_costDerivedReportIds.contains(widget.reportId) &&
-          !PermissionsService().canViewCostPrices) {
-        setState(() {
-          _rows = [];
-          _summary = {
-            'غير متاح':
-                'هذا التقرير يعتمد على بيانات التكلفة ولا يظهر لصلاحيتك',
-          };
-          _loading = false;
-        });
-        return;
-      }
       final tx = _transactions();
       final rows = <Map<String, dynamic>>[];
       Map<String, dynamic> summary = {};
@@ -1298,9 +1284,54 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
           break;
       }
 
-      _rows = rows;
-      _summary = summary;
+      _rows = _hideCostData(rows);
+      _summary = _hideCostSummary(summary);
     });
+  }
+
+  // تقارير أرقامها كلها مبنية على سعر الجملة/التكلفة.
+  // بتفتح بصلاحية التقرير وحدها، وأي عمود مالي فيها يختفي بدون
+  // صلاحية التكلفة؛ الأسماء والكميات والعدد يفضلوا ظاهرين.
+  static const Set<int> _costOnlyReportIds = {6, 7, 8, 9, 10, 12, 15};
+
+  // يخفي أعمدة التكلفة/سعر الجملة/الهامش لمن لا يملك صلاحيتها،
+  // مع إبقاء التقرير نفسه مفتوحًا حسب صلاحية التقرير وحدها.
+  List<Map<String, dynamic>> _hideCostData(List<Map<String, dynamic>> rows) {
+    if (PermissionsService().canViewCostPrices) return rows;
+    final costOnly = _costOnlyReportIds.contains(widget.reportId);
+    return rows
+        .map((row) => Map<String, dynamic>.from(row)
+          ..removeWhere((key, value) =>
+              _isCostColumn(key) || (costOnly && _isMoneyColumn(key))))
+        .toList();
+  }
+
+  // يحدد هل العمود مالي (قيمة/إجمالي/مبلغ/صافي/سعر)
+  bool _isMoneyColumn(String key) {
+    return key.contains('قيمة') ||
+        key.contains('إجمالي') ||
+        key.contains('اجمالي') ||
+        key.contains('مبلغ') ||
+        key.contains('صافي') ||
+        key.contains('سعر');
+  }
+
+  // يخفي مفاتيح التكلفة من ملخص التقرير لمن لا يملك صلاحيتها
+  Map<String, dynamic> _hideCostSummary(Map<String, dynamic> summary) {
+    if (PermissionsService().canViewCostPrices) return summary;
+    return Map<String, dynamic>.from(summary)
+      ..removeWhere((key, value) => _isCostColumn(key));
+  }
+
+  // يحدد هل العمود تابع للتكلفة/سعر الجملة
+  bool _isCostColumn(String key) {
+    return key.contains('سعر الجملة') ||
+        key.contains('التكلفة') ||
+        key.contains('تكلفة') ||
+        key.contains('الهامش') ||
+        key.contains('هامش') ||
+        key.contains('الربح') ||
+        key.contains('أرباح');
   }
 
   // ============================================================

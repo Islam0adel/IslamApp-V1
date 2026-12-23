@@ -1,5 +1,7 @@
 // frontend/lib/views/dashboard/commercial/customer_payments_page.dart
 import '../../../services/cache_partitions.dart';
+import '../../../services/page_defaults_service.dart';
+import '../../widgets/transaction_date_field.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../services/commercial_service.dart';
@@ -30,6 +32,8 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
   final _amount = TextEditingController();
   List<JMap> _customers = [], _branches = [], _methods = [], _safes = [];
   String? _customer, _branch, _method, _safe;
+  // تاريخ الحركة
+  DateTime _date = DateTime.now();
   bool _busy = false;
 
   // القيم الافتراضية عند الفتح
@@ -42,6 +46,37 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
     snapshot: _draftSnapshot,
     restore: _draftRestore,
   );
+
+  // يطبّق افتراضيات صفحة التحصيلات المحفوظة على الحقول التي لم تُلمس
+  Future<void> _applyPageDefaults() async {
+    if (widget.editItem != null) return;
+    final company = widget.companyCode;
+    await PageDefaultsService().ensureLoaded(company);
+    if (!mounted) return;
+    final defaults = PageDefaultsService();
+    final branch =
+        defaults.pick(company, 'collections', 'branch', _branches, 'code');
+    final customer =
+        defaults.pick(company, 'collections', 'customer', _customers, 'code');
+    final method =
+        defaults.pick(company, 'collections', 'method', _methods, 'name');
+    final safe = defaults.pick(company, 'collections', 'safe', _safes, 'name');
+    if (branch == null && customer == null && method == null && safe == null) {
+      return;
+    }
+    setState(() {
+      if (branch != null && _branch == _initialBranch) _branch = branch;
+      if (customer != null && _customer == _initialCustomer) {
+        _customer = customer;
+      }
+      if (method != null && _method == _initialMethod) _method = method;
+      if (safe != null && _safe == _initialSafe) _safe = safe;
+      _initialBranch = _branch;
+      _initialCustomer = _customer;
+      _initialMethod = _method;
+      _initialSafe = _safe;
+    });
+  }
 
   // يتحقق من البيانات ويحفظها
   @override
@@ -72,6 +107,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
     _initialBranch = _branch;
     _initialMethod = _method;
     _initialSafe = _safe;
+    _applyPageDefaults();
     _draft.bind([_amount]);
     _draft.load().then((_) {
       if (mounted) setState(() {});
@@ -148,7 +184,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
             'base_updated_at': widget.editItem!['updated_at'],
           'serial': widget.editItem?['serial'] ?? 0,
           'date': widget.editItem?['date'] ??
-              DateFormat('yyyy-MM-dd').format(DateTime.now()),
+              DateFormat('yyyy-MM-dd').format(_date),
           'customer_code': _customer,
           'customer_name': c['name'],
           'amount': n(_amount.text),
@@ -194,6 +230,11 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
         title: 'تحصيل من عميل',
       child: ListView(padding: const EdgeInsets.all(16), children: [
         FormDraftBar(draft: _draft, onResolved: () => setState(() {})),
+        TransactionDateField(
+          value: _date,
+          onChanged: (value) => setState(() => _date = value),
+        ),
+        const SizedBox(height: 10),
         DropdownButtonFormField<String>(
             initialValue: _customers.any((c) => '${c['code']}' == _customer)
                 ? _customer

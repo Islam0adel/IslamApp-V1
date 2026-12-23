@@ -1,5 +1,6 @@
 // frontend/lib/views/dashboard/daily_page.dart
 import '../../services/cache_partitions.dart';
+import '../../services/page_defaults_service.dart';
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../services/journal_save_intent.dart';
@@ -432,6 +433,7 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
             }
           }
         }
+        await PageDefaultsService().ensureLoaded(widget.companyCode);
         final summary = await _dailyService.getDailySummaryLocal(
             widget.companyCode,
             branchCode: widget.selectedBranchCode ?? 'all');
@@ -448,11 +450,21 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
           if (widget.editItem == null &&
               _selectedTreasury == null &&
               _treasuries.isNotEmpty) {
-            var defaultSafe = _treasuries.firstWhere(
-                (s) => s['code']?.toString() == "1",
-                orElse: () => _treasuries.first);
-            if (defaultSafe.containsKey('name'))
-              _selectedTreasury = defaultSafe['name'];
+            final savedSafe = PageDefaultsService().pick(
+                widget.companyCode, 'journal', 'safe', _treasuries, 'name');
+            if (savedSafe != null) {
+              _selectedTreasury = savedSafe;
+            } else {
+              var defaultSafe = _treasuries.firstWhere(
+                  (s) => s['code']?.toString() == "1",
+                  orElse: () => _treasuries.first);
+              if (defaultSafe.containsKey('name'))
+                _selectedTreasury = defaultSafe['name'];
+            }
+          }
+          if (widget.editItem == null && _selectedCategory == null) {
+            _selectedCategory = PageDefaultsService().pick(widget.companyCode,
+                'journal', 'category', _categories, 'name');
           }
           _isLoading = false;
           _isUpdating = false;

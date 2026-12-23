@@ -93,8 +93,6 @@ class ReportsDashboardPage extends StatelessWidget {
   // تقارير تعتمد أرقامها على بيانات التكلفة (الجملة/أرصدة
   // الموردين/قيمة المخزون): بلا حق التكلفة لا تُعرض إطلاقاً —
   // إظهارها بقيم صفرية كان سيوحي بأرقام حقيقية خاطئة.
-  static const Set<int> _costDerivedReportIds = {6, 7, 8, 9, 10, 12, 15};
-
   // يفتح التقرير المحدد
   void _open(BuildContext context, int id, {bool allowed = true}) {
     if (!allowed) {
@@ -213,9 +211,8 @@ class ReportsDashboardPage extends StatelessWidget {
 
     // إضافة التقارير التحليلية حسب الصلاحيات
     for (final report in _advancedReports) {
-      final bool hasPermission = report['permission'](perms) &&
-          (!_costDerivedReportIds.contains(report['id']) ||
-              perms.canViewCostPrices);
+      // صلاحية التقرير وحدها تفتح التقرير؛ بيانات التكلفة تُخفى داخله
+      final bool hasPermission = report['permission'](perms);
       if (perms.pageVisible(report['name'] as String,
           fallback: hasPermission)) {
         cards.add(_card(

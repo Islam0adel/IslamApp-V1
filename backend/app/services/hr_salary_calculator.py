@@ -244,6 +244,11 @@ async def calculate_salary(
 
     # القيم الافتراضية
     weekly_day = emp_settings.weekly_vacation_day if emp_settings else None
+    # ⭐ الإجازة الأسبوعية تُحسب من تاريخ إقرارها فقط (لا أثر رجعي)
+    _wvf = getattr(emp_settings, 'weekly_vacation_from', None) if emp_settings else None
+    weekly_from_str = None
+    if _wvf is not None:
+        weekly_from_str = (_wvf.date() if hasattr(_wvf, 'date') else _wvf).strftime('%Y-%m-%d')
     default_check_in = emp_settings.default_check_in if emp_settings else "09:00"
     default_check_out = emp_settings.default_check_out if emp_settings else "17:00"
     flexible_hours = emp_settings.flexible_hours if emp_settings else False
@@ -275,6 +280,27 @@ async def calculate_salary(
     # ============================================================
     days_in_month = _days_in_month(month)
 
+    # ⭐ فترة العمل داخل الشهر: من تاريخ التعيين لتاريخ ترك العمل.
+    # الموظف لا يُحسب غياب قبل تعيينه ولا بعد تركه.
+    month_first_date = datetime.strptime(f"{month}-01", '%Y-%m-%d').date()
+    month_last_date = datetime(
+        month_first_date.year, month_first_date.month, days_in_month
+    ).date()
+
+    window_start = month_first_date
+    window_end = month_last_date
+    if employee.hire_date is not None:
+        _hire = employee.hire_date.date() if hasattr(employee.hire_date, 'date') else employee.hire_date
+        if _hire > window_start:
+            window_start = _hire
+    if employee.end_date is not None:
+        _end = employee.end_date.date() if hasattr(employee.end_date, 'date') else employee.end_date
+        if _end < window_end:
+            window_end = _end
+
+    outside_employment = window_end < window_start
+    window_days = 0 if outside_employment else (window_end - window_start).days + 1
+
     # ⭐ daily_rate حسب إعداد الموظف
     if use_fixed_month_days:
         daily_rate = base_salary / DEFAULT_DAYS_PER_MONTH  # 30
@@ -295,12 +321,16 @@ async def calculate_salary(
         days_in_month,
     ).date()
 
-    if today > selected_month_last:
-        elapsed_days = days_in_month
-    elif today < selected_month_first:
+    if outside_employment:
         elapsed_days = 0
     else:
-        elapsed_days = today.day
+        _eff_end = min(selected_month_last, window_end)
+        if today < window_start:
+            elapsed_days = 0
+        elif today > _eff_end:
+            elapsed_days = window_days
+        else:
+            elapsed_days = (today - window_start).days + 1
 
     # ============================================================
     # 5) حضور الشهر
@@ -361,7 +391,28 @@ async def calculate_salary(
     for day_num in range(1, days_in_month + 1):
         date_str = f"{month}-{day_num:02d}"
 
-        is_weekly = _is_weekly_vacation(date_str, weekly_day) if weekly_day is not None else False
+        try:
+            _loop_day = datetime.strptime(date_str, '%Y-%m-%d').date()
+        except (ValueError, TypeError):
+            _loop_day = None
+
+        # يوم خارج فترة العمل: مش غياب ومش إجازة
+        if outside_employment or (
+            _loop_day is not None
+            and (_loop_day < window_start or _loop_day > window_end)
+        ):
+            attendance_details.append({
+                'date': date_str, 'status': 'outside',
+                'note': 'خارج فترة العمل', 'check_in': None, 'check_out': None,
+                'late_minutes': 0, 'overtime_minutes': 0,
+                'deduction_days': 0.0,
+            })
+            continue
+
+        is_weekly = (
+            _is_weekly_vacation(date_str, weekly_day)
+            and (weekly_from_str is None or date_str >= weekly_from_str)
+        ) if weekly_day is not None else False
         is_vacation = date_str in applicable_vacations
         att = attendance_by_date.get(date_str)
 
@@ -600,6 +651,10 @@ async def calculate_salary(
         'base_salary': round(base_salary, 2),
         'work_days': days_in_month,
         'elapsed_days': elapsed_days,     # ⭐ جديد
+        'outside_employment': outside_employment,
+        'window_start': window_start.strftime('%Y-%m-%d') if not outside_employment else None,
+        'window_end': window_end.strftime('%Y-%m-%d') if not outside_employment else None,
+        'window_days': window_days,
         'present_days': present_days,
         'absent_days': absent_days,
         'vacation_days': vacation_days,

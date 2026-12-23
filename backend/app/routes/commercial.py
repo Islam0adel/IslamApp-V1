@@ -208,7 +208,13 @@ async def save_kind(kind: str, request: Request, db: AsyncSession):
         calculated_total = sum(float(i.get("quantity", 0) or 0) * float(i.get("price", 0) or 0) for i in data.items)
         if data.total < 0 or any(float(i.get("quantity", 0) or 0) <= 0 or float(i.get("price", 0) or 0) < 0 for i in data.items) or abs(data.total - calculated_total) > 0.02:
             raise HTTPException(status_code=400, detail="بيانات المرتجع غير صحيحة")
-        if data.sale_id:
+        # مرتجع بدون فاتورة: يحتاج صلاحية صريحة، والتسوية بتتحسب على رصيد العميل
+        if not data.sale_id:
+            return_permissions = preflight.get("permissions") if isinstance(preflight.get("permissions"), dict) else {}
+            returns_section = return_permissions.get("المرتجعات") if isinstance(return_permissions.get("المرتجعات"), dict) else {}
+            if returns_section.get("قبول المرتجع بدون فاتورة") is not True and not can_bypass_permissions(preflight):
+                raise HTTPException(status_code=403, detail="ليس لديك صلاحية قبول مرتجع بدون فاتورة")
+        if True:
             outstanding_q = select(SaleRecord).where(SaleRecord.company_code == data.company_code, SaleRecord.customer_code == data.customer_code, SaleRecord.date <= data.date, SaleRecord.is_deleted.is_(False))
             if data.branch_code:
                 outstanding_q = outstanding_q.where(SaleRecord.branch_code == data.branch_code)

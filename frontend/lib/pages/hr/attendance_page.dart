@@ -281,7 +281,9 @@ class _AttendancePageState extends State<AttendancePage> {
         );
 
         // ⭐ فلترة حسب الصلاحيات (allowed_branches + hr_viewable_employees)
+        // ⭐ والموظف اللي ترك العمل (منتهي) مش بيظهر في قائمة الحضور.
         _employees = allEmployees
+            .where((e) => e.status != 'terminated')
             .where((e) =>
                 PermissionsService().canViewEmployee(e.code, e.branchCode))
             .toList();

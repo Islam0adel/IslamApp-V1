@@ -1,6 +1,7 @@
 // frontend/lib/views/dashboard/commercial/commercial_history_page.dart
 import '../../widgets/glass_card.dart';
 import '../../../services/cache_partitions.dart';
+import '../../widgets/date_range_field.dart';
 
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -32,6 +33,17 @@ class CommercialHistoryPage extends StatefulWidget {
 class _CommercialHistoryPageState extends State<CommercialHistoryPage> {
   final _service = CommercialService();
   List<JMap> _rows = [];
+  // فلتر التاريخ: آخر سبعة أيام افتراضيًا
+  DateTime _from = DateRangeField.defaultFrom();
+  DateTime _to = DateRangeField.defaultTo();
+
+  // الصفوف داخل نطاق التاريخ المختار
+  List<JMap> get _visibleRows => _rows.where((row) {
+        final date = DateTime.tryParse(row['date']?.toString() ?? '');
+        if (date == null) return true;
+        final day = DateTime(date.year, date.month, date.day);
+        return !day.isBefore(_from) && !day.isAfter(_to);
+      }).toList();
   bool _busy = true;
   StreamSubscription<BoxEvent>? _recordsSubscription;
 
@@ -117,7 +129,15 @@ class _CommercialHistoryPageState extends State<CommercialHistoryPage> {
               onRefresh: _refreshFromServer,
               child: ListView(
                   padding: const EdgeInsets.all(14),
-                  children: _rows.map((r) {
+                  children: [
+                    DateRangeField(
+                      from: _from,
+                      to: _to,
+                      onFromChanged: (value) => setState(() => _from = value),
+                      onToChanged: (value) => setState(() => _to = value),
+                    ),
+                    const SizedBox(height: 10),
+                    ..._visibleRows.map((r) {
                     final title =
                         'إذن ${r['serial']} · ${r['customer_name'] ?? ''}';
                     final amount = n(r['total'] ??
@@ -177,5 +197,6 @@ class _CommercialHistoryPageState extends State<CommercialHistoryPage> {
                                     icon: const Icon(Icons.delete_outline),
                                     onPressed: () => _delete(r))
                             ])));
-                  }).toList())));
+                  }).toList(),
+                  ])));
 }

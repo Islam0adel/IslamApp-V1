@@ -1282,6 +1282,11 @@ def serialize_employee_settings(
         "company_code": doc.company_code,
         "employee_code": doc.employee_code,
         "weekly_vacation_day": doc.weekly_vacation_day,
+        "weekly_vacation_from": (
+            doc.weekly_vacation_from.strftime('%Y-%m-%d')
+            if getattr(doc, 'weekly_vacation_from', None)
+            else None
+        ),
         "default_check_in": doc.default_check_in or "09:00",
         "default_check_out": doc.default_check_out or "17:00",
         "flexible_hours": bool(doc.flexible_hours),
@@ -1457,7 +1462,19 @@ async def save_employee_settings(
         result = await db.execute(stmt)
         existing = result.scalar_one_or_none()
 
+        # ⭐ تاريخ سريان الإجازة الأسبوعية
+        _today = datetime.datetime.utcnow().date()
+        _new_from = None
+        if data.weekly_vacation_from:
+            try:
+                _new_from = datetime.datetime.strptime(
+                    data.weekly_vacation_from, '%Y-%m-%d'
+                ).date()
+            except ValueError:
+                _new_from = None
+
         if existing:
+            _old_day = existing.weekly_vacation_day
             existing.weekly_vacation_day = data.weekly_vacation_day
             existing.default_check_in = data.default_check_in or "09:00"
             existing.default_check_out = data.default_check_out or "17:00"
@@ -1468,6 +1485,12 @@ async def save_employee_settings(
                 if data.use_fixed_month_days is not None
                 else True
             )   # ⭐ جديد
+            # لو اليوم اتغير (أو مفيش تاريخ سريان)، السريان من النهاردة —
+            # عشان مايتحسبش بأثر رجعي على شهور عدت.
+            if _new_from is not None:
+                existing.weekly_vacation_from = _new_from
+            elif _old_day != data.weekly_vacation_day or existing.weekly_vacation_from is None:
+                existing.weekly_vacation_from = _today
             existing.updated_at = datetime.datetime.utcnow()
 
             tx = existing
@@ -1487,6 +1510,7 @@ async def save_employee_settings(
                     if data.use_fixed_month_days is not None
                     else True
                 ),   # ⭐ جديد
+                weekly_vacation_from=_new_from or _today,
                 updated_at=datetime.datetime.utcnow(),
             )
             db.add(tx)
@@ -2160,6 +2184,11 @@ async def get_branch_salaries_totals(
             for emp, report, error in results:
                 if report is None:
                     print(f"⚠️ فشل حساب راتب {emp.code}: {error}")
+                    continue
+
+                # ⭐ الموظف خارج فترة العمل في هذا الشهر (قبل التعيين أو بعد
+                # ترك العمل) لا يُحسب ضمن عدد الموظفين ولا ضمن الإجماليات.
+                if report.get("outside_employment") or report.get("window_days", 0) == 0:
                     continue
 
                 totals["employees_count"] += 1

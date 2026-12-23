@@ -1,6 +1,7 @@
 // frontend/lib/views/dashboard/treasury_transfer_page.dart
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
+import '../../services/page_defaults_service.dart';
 import '../widgets/glass_dropdown.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
@@ -69,6 +70,9 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
   String _fromTreasury = "الرئيسية";
   String _toTreasury = "الرئيسية";
   bool _isLoading = false;
+  // الخزينتان الافتراضيتان بعد تطبيق الافتراضيات المحفوظة
+  String? _defaultFrom;
+  String? _defaultTo;
   // تاريخ الحركة (كالندر) — افتراضيًا تاريخ اليوم
   DateTime _transferDate = DateTime.now();
 
@@ -90,9 +94,38 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
       final editDate = DateTime.tryParse(edit['date']?.toString() ?? '');
       if (editDate != null) _transferDate = editDate;
     }
+    _applyPageDefaults();
     _draft.bind([_amountController, _statementController]);
     _draft.load().then((_) {
       if (mounted) setState(() {});
+    });
+  }
+
+  // يطبّق افتراضيات تحويل الخزائن المحفوظة على الاختيارين
+  Future<void> _applyPageDefaults() async {
+    if (widget.editItem != null) return;
+    final company = widget.companyCode;
+    await PageDefaultsService().ensureLoaded(company);
+    if (!mounted || _treasuriesList.isEmpty) return;
+    final defaults = PageDefaultsService();
+    final options = [
+      for (final name in _treasuriesList) {'name': name},
+    ];
+    final from = defaults.pick(
+        company, 'treasury_transfer', 'from_safe', options, 'name');
+    final to = defaults.pick(
+        company, 'treasury_transfer', 'to_safe', options, 'name');
+    if (from == null && to == null) return;
+    final originalFirst = _treasuriesList.first;
+    final originalSecond =
+        _treasuriesList.length > 1 ? _treasuriesList[1] : originalFirst;
+    setState(() {
+      if (from != null && _fromTreasury == originalFirst) _fromTreasury = from;
+      if (to != null && _toTreasury == originalSecond && to != _fromTreasury) {
+        _toTreasury = to;
+      }
+      _defaultFrom = _fromTreasury;
+      _defaultTo = _toTreasury;
     });
   }
 
@@ -103,7 +136,8 @@ class _TreasuryTransferPageState extends State<TreasuryTransferPage> {
     final defaults = _treasuriesList;
     final first = defaults.isNotEmpty ? defaults.first : '';
     final second = defaults.length > 1 ? defaults[1] : first;
-    final untouched = _fromTreasury == first && _toTreasury == second;
+    final untouched = _fromTreasury == (_defaultFrom ?? first) &&
+        _toTreasury == (_defaultTo ?? second);
     final dateValue = transferDateValue(_transferDate);
     final dateUntouched = dateValue == transferDateValue(DateTime.now());
     if (amount.isEmpty && statement.isEmpty && untouched && dateUntouched)

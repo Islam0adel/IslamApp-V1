@@ -1,6 +1,7 @@
 // frontend/lib/views/dashboard/commercial/sales_history_page.dart
 import '../../widgets/glass_card.dart';
 import '../../../services/cache_partitions.dart';
+import '../../widgets/date_range_field.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -25,6 +26,17 @@ class SalesHistoryPage extends StatefulWidget {
 class _SalesHistoryPageState extends State<SalesHistoryPage> {
   final _service = CommercialService();
   List<JMap> _records = [];
+  // فلتر التاريخ: آخر سبعة أيام افتراضيًا
+  DateTime _from = DateRangeField.defaultFrom();
+  DateTime _to = DateRangeField.defaultTo();
+
+  // السجلات داخل نطاق التاريخ المختار
+  List<JMap> get _visibleRecords => _records.where((row) {
+        final date = DateTime.tryParse(row['date']?.toString() ?? '');
+        if (date == null) return true;
+        final day = DateTime(date.year, date.month, date.day);
+        return !day.isBefore(_from) && !day.isAfter(_to);
+      }).toList();
   bool _busy = true;
   StreamSubscription<BoxEvent>? _salesSubscription;
 
@@ -98,7 +110,15 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
               onRefresh: _refreshFromServer,
               child: ListView(
                 padding: const EdgeInsets.all(14),
-                children: _records
+                children: [
+                  DateRangeField(
+                    from: _from,
+                    to: _to,
+                    onFromChanged: (value) => setState(() => _from = value),
+                    onToChanged: (value) => setState(() => _to = value),
+                  ),
+                  const SizedBox(height: 10),
+                  ..._visibleRecords
                     .map<Widget>((r) => GlassCard(
                           margin: const EdgeInsets.all(4),
                           padding: EdgeInsets.zero,
@@ -140,5 +160,6 @@ class _SalesHistoryPageState extends State<SalesHistoryPage> {
                           ),
                         ))
                     .toList(),
+                ],
               )));
 }

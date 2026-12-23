@@ -318,6 +318,9 @@ class HRReportService {
         month: month,
         baseSalary: baseSalary,
         branchCode: branchCode,
+        // ⭐ فترة العمل: لا يُحسب غياب قبل التعيين ولا بعد ترك العمل
+        hireDate: employeeData['hire_date']?.toString(),
+        endDate: employeeData['end_date']?.toString(),
         employeeSettings: settings,
         attendanceByDate: attendanceMap,
         vacations: vacations,

@@ -15,6 +15,9 @@ import '../../../services/commercial_service.dart';
 import '../../../services/permissions_service.dart';
 import '../../../services/stock_balance_service.dart';
 import '../../../services/form_draft_store.dart';
+import '../../../services/page_defaults_service.dart';
+import '../../widgets/transaction_date_field.dart';
+import '../../../services/item_code_reader.dart';
 import 'commercial_shared.dart';
 
 // صفحة فاتورة المبيعات
@@ -58,6 +61,8 @@ class _SalesPageState extends State<SalesPage> {
       _people = [];
   String? _branch, _store, _customer;
   String _cashier = '', _seller = '';
+  // تاريخ الحركة: بيتقفل على النهاردة لو مفيش صلاحية تغييره
+  DateTime _date = DateTime.now();
   bool _busy = false, _loading = true;
 
   /// فاتورة آجل؟ الافتراضي: لا (الفاتورة نقدية).
@@ -313,6 +318,7 @@ class _SalesPageState extends State<SalesPage> {
   Future<void> _load() async {
     return CachePartitions.run(() async {
       final company = widget.companyCode;
+      await PageDefaultsService().ensureLoaded(company);
       _branches = catalog(company, 'branches');
       _customers = catalog(company, 'customers');
       _products = catalog(company, 'items');
@@ -347,18 +353,27 @@ class _SalesPageState extends State<SalesPage> {
           .where((b) => PermissionsService().canAccessBranch('${b['code']}'))
           .toList();
       _branches = allowed;
+      final defaults = PageDefaultsService();
+      final defaultBranch = defaults.pick(company, 'sales', 'branch', allowed, 'code');
       _branch = widget.editItem?['branch_code']?.toString() ??
+          defaultBranch ??
           (allowed.any((b) => '${b['code']}' == widget.selectedBranchCode)
               ? widget.selectedBranchCode
               : allowed.firstOrNull?['code']?.toString());
       _stores = storesForBranch(company, _branch);
       _store = widget.editItem?['store_code']?.toString() ??
+          defaults.pick(company, 'sales', 'store', _stores, 'code') ??
           _stores.firstOrNull?['code']?.toString();
       _customer = widget.editItem?['customer_code']?.toString() ??
+          defaults.pick(company, 'sales', 'customer', _customers, 'code') ??
           _customers.firstOrNull?['code']?.toString();
-      _cashier =
-          widget.editItem?['cashier']?.toString() ?? widget.userName ?? '';
-      _seller = widget.editItem?['seller']?.toString() ?? '';
+      _cashier = widget.editItem?['cashier']?.toString() ??
+          defaults.pick(company, 'sales', 'cashier', _people, 'name') ??
+          widget.userName ??
+          '';
+      _seller = widget.editItem?['seller']?.toString() ??
+          defaults.pick(company, 'sales', 'seller', _people, 'name') ??
+          '';
       if (_cashier.isNotEmpty &&
           !_people.any((u) =>
               (u['name'] ?? u['user_name'] ?? u['email'])?.toString() ==
@@ -377,10 +392,15 @@ class _SalesPageState extends State<SalesPage> {
         ];
       if (_methods.isNotEmpty && _safes.isNotEmpty)
         _payments.add(PayLine(
-            method: '${_methods.first['name']}',
-            treasury: '${_safes.first['name']}'));
+            method: defaults.pick(company, 'sales', 'method', _methods, 'name') ??
+                '${_methods.first['name']}',
+            treasury:
+                defaults.pick(company, 'sales', 'safe', _safes, 'name') ??
+                    '${_safes.first['name']}'));
       if (widget.editItem != null) {
         final d = widget.editItem!;
+        final editDate = DateTime.tryParse(d['date']?.toString() ?? '');
+        if (editDate != null) _date = editDate;
         _credit = n(d['due']) > 0.009;
         _discount.text = '${d['discount'] ?? 0}';
         if (d['items'] is List)
@@ -602,12 +622,12 @@ class _SalesPageState extends State<SalesPage> {
 
   // يختار الصنف للسطر
   void _selectSaleProduct(SaleLine line, JMap product,
-      {double? quantity, bool focusQty = true}) {
+      {double? quantity, bool focusQty = true, bool setCode = true}) {
     final sameProduct =
         line.product['code']?.toString() == product['code']?.toString();
     final oldPrice = line.price.text.trim();
     line.product = product;
-    line.code.text = '${product['code'] ?? ''}';
+    if (setCode) line.code.text = '${product['code'] ?? ''}';
     line.name.text = '${product['name'] ?? ''}';
     if (quantity != null) line.qty.text = plain(quantity);
     if (!sameProduct || oldPrice.isEmpty) {
@@ -622,31 +642,75 @@ class _SalesPageState extends State<SalesPage> {
     }
   }
 
+  // يقرأ الكود بالشكل الجديد: الكود كما هو، أو ملصق داخلي فيه الوزن
+  ResolvedItemCode<JMap> _resolveCode(String raw) => resolveItemCode<JMap>(
+        raw,
+        PageDefaultsService().codeDefaults(widget.companyCode),
+        _productIndex.byCodeOrBarcode,
+      );
+
+  // يقرأ الكود أثناء الكتابة: الاسم يظهر أول ما كود الصنف يكتمل،
+  // والكمية تظهر لما أرقام الوزن تكتمل. نفس سلوك فاتورة المشتريات.
+  void _onCodeChanged(SaleLine line, String value) {
+    final resolved = _resolveCode(value);
+    final product = resolved.item;
+    if (product == null) {
+      if (line.product.isNotEmpty) {
+        setState(() {
+          line.product = {};
+          line.name.clear();
+          line.price.text = '';
+        });
+      }
+      return;
+    }
+    final same =
+        line.product['code']?.toString() == product['code']?.toString();
+    if (same) {
+      if (resolved.fromLabel) {
+        setState(() => line.qty.text = plain(resolved.quantity));
+      }
+      return;
+    }
+    _selectSaleProduct(
+      line,
+      product,
+      quantity: resolved.fromLabel ? resolved.quantity : null,
+      focusQty: false,
+      setCode: false,
+    );
+  }
+
   // يعالج إدخال كود الصنف
   void _submitSaleCode(SaleLine line) {
     final value = line.code.text.trim();
-    final product = value.isEmpty ? null : _productIndex.byCodeOrBarcode(value);
+    final resolved = value.isEmpty
+        ? const ResolvedItemCode<JMap>()
+        : _resolveCode(value);
+    final product = resolved.item;
     if (product == null) {
       line.nameFocus.requestFocus();
       return;
     }
     _selectSaleProduct(line, product,
-        quantity: n(line.qty.text) == 0 ? 1.0 : null);
+        quantity:
+            n(line.qty.text) == 0 ? resolved.quantity : null);
   }
 
   // يضيف صنفًا من المسح
   /// إضافة صنف من مسح الكاميرا: لو موجود تزيد كميته، وإلا يُدخل في صف الإدخال وينزل تحته.
-  void _addProduct(JMap p) {
+  void _addProduct(JMap p, {double quantity = 1.0}) {
     final existing = _lines
         .where((x) => '${x.product['code']}' == '${p['code']}')
         .firstOrNull;
     if (existing != null) {
-      existing.qty.text = plain(n(existing.qty.text) + 1);
+      existing.qty.text = plain(n(existing.qty.text) + quantity);
       _message('زادت كمية ${p['name']} إلى ${existing.qty.text}');
       return;
     }
     setState(_ensureEntryRow);
-    _selectSaleProduct(_lines.first, p, quantity: 1.0, focusQty: false);
+    _selectSaleProduct(_lines.first, p,
+        quantity: quantity, focusQty: false);
     setState(_ensureEntryRow);
     _message('تمت إضافة ${p['name']}');
   }
@@ -687,9 +751,10 @@ class _SalesPageState extends State<SalesPage> {
         ),
       );
       if (value == null || !mounted) return;
-      final p = _productIndex.byCodeOrBarcode(value);
+      final resolved = _resolveCode(value);
+      final p = resolved.item;
       if (p != null) {
-        _addProduct(p);
+        _addProduct(p, quantity: resolved.quantity);
       } else {
         _message('الكود غير موجود في التكويد');
       }
@@ -904,15 +969,7 @@ class _SalesPageState extends State<SalesPage> {
       compact: compact,
       controller: line.code,
       focusNode: line.codeFocus,
-      onChanged: (value) {
-        if (line.product.isNotEmpty &&
-            line.product['code']?.toString() != value.trim()) {
-          line.product = {};
-          line.name.clear();
-          line.price.text = '';
-          setState(() {});
-        }
-      },
+      onChanged: (value) => _onCodeChanged(line, value),
       onSubmitted: (_) => _submitSaleCode(line));
 
   // يبني حقل اسم الصنف
@@ -1560,7 +1617,6 @@ class _SalesPageState extends State<SalesPage> {
       setState(() => _busy = true);
       try {
         // لقطة من القيم قبل أي انتظار حتى لا تتغير أثناء الحفظ.
-        final now = DateFormat('yyyy-MM-dd').format(DateTime.now());
         final customer = _customers.firstWhere(
             (e) => '${e['code']}' == _customer,
             orElse: () => {'name': 'عميل نقدي'});
@@ -1573,7 +1629,8 @@ class _SalesPageState extends State<SalesPage> {
           if (widget.editItem != null)
             'base_updated_at': widget.editItem!['updated_at'],
           'serial': widget.editItem?['serial'] ?? 0,
-          'date': widget.editItem?['date'] ?? now,
+          'date': widget.editItem?['date'] ??
+              DateFormat('yyyy-MM-dd').format(_date),
           'customer_code': _customer ?? '',
           'customer_name': customer['name'] ?? 'عميل نقدي',
           'cashier': _cashier,
@@ -1891,6 +1948,10 @@ class _SalesPageState extends State<SalesPage> {
     final seller = _peopleDrop('البائع', _seller,
                                     (v) => setState(() => _seller = v ?? ''));
     final scan = _scanButton();
+    final dateField = TransactionDateField(
+      value: _date,
+      onChanged: (value) => setState(() => _date = value),
+    );
     _mini = prevMini;
     if (mobile) {
       Widget row(List<Widget> w) => Row(children: [
@@ -1903,6 +1964,8 @@ class _SalesPageState extends State<SalesPage> {
         row([branch, store, customer]),
         const SizedBox(height: 6),
         row([cashier, seller, scan]),
+        const SizedBox(height: 6),
+        row([dateField]),
       ];
     }
     return [
@@ -1911,6 +1974,12 @@ class _SalesPageState extends State<SalesPage> {
           Expanded(child: w),
           if (w != scan) const SizedBox(width: 6),
         ]
+      ]),
+      const SizedBox(height: 6),
+      Row(children: [
+        Expanded(child: dateField),
+        const SizedBox(width: 6),
+        const Spacer(flex: 5),
       ]),
     ];
   }

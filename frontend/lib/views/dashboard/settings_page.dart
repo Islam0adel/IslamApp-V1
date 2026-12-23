@@ -13,6 +13,7 @@ import '../../services/permissions_service.dart';
 import '../../views/dashboard/reset_page.dart';
 import '../../views/auth/forgot_password_screen.dart';
 import 'notification_settings_page.dart';
+import 'page_defaults_page.dart';
 import 'passkeys_page.dart';
 import 'sync_page.dart';
 import 'pending_ownership_page.dart';
@@ -273,6 +274,18 @@ class _SettingsPageState extends State<SettingsPage>
                                   color: GlassStyle.line10For(context),
                                   height: 20),
                             ],
+                            _buildSettingRow(
+                              icon: Icons.tune_rounded,
+                              title: 'افتراضيات الصفحات',
+                              onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                      builder: (c) => PageDefaultsPage(
+                                          companyCode: _companyCode))),
+                            ),
+                            Divider(
+                                color: GlassStyle.line10For(context),
+                                height: 20),
                             _buildSettingRow(
                               icon: Icons.translate_rounded,
                               title: 'لغة التطبيق',

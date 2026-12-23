@@ -1,5 +1,9 @@
 // frontend/lib/views/dashboard/commercial/sale_return_page.dart
 import '../../../services/cache_partitions.dart';
+import '../../../services/permissions_service.dart';
+import '../../widgets/transaction_date_field.dart';
+import '../../../services/page_defaults_service.dart';
+import '../../../services/item_code_reader.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -29,10 +33,15 @@ class SaleReturnPage extends StatefulWidget {
 // حالة الويدجت SaleReturnPage: تدير بيانات الشاشة وتفاعلاتها
 class _SaleReturnPageState extends State<SaleReturnPage> {
   final _service = CommercialService();
-  List<JMap> _sales = [], _stores = [], _methods = [], _safes = [];
+  List<JMap> _sales = [], _stores = [], _methods = [], _safes = [],
+      _customers = [], _allItems = [];
   final _lines = <ReturnLine>[];
   JMap? _sale;
   String? _store, _method, _safe;
+  // مرتجع بدون فاتورة: عميل مطلوب وصلاحية صريحة
+  String? _customerCode, _customerName;
+  // تاريخ الحركة
+  DateTime _date = DateTime.now();
   bool _busy = false;
   final List<StreamSubscription<BoxEvent>> _localSubscriptions = [];
   Timer? _catalogDebounce;
@@ -64,21 +73,33 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
           .clamp(0, double.infinity)
           .toDouble();
 
+  /// مرتجع بدون فاتورة: مسموح بالصلاحية، والعميل مطلوب
+  bool get _noInvoiceMode =>
+      _sale == null && PermissionsService().canReturnWithoutInvoice;
+
   // يعيد الأصناف المتاحة للسطر
-  List<JMap> _optionsFor(ReturnLine line) => _invoiceItems.where((item) {
-        if (_availableQuantity(item) <= 0) return false;
-        return !_lines.any((other) =>
-            !identical(other, line) &&
-            other.product?['code']?.toString() == item['code']?.toString());
-      }).toList();
+  List<JMap> _optionsFor(ReturnLine line) {
+    final source = _sale == null ? _allItems : _invoiceItems;
+    return source.where((item) {
+      if (_sale != null && _availableQuantity(item) <= 0) return false;
+      return !_lines.any((other) =>
+          !identical(other, line) &&
+          other.product?['code']?.toString() == item['code']?.toString());
+    }).toList();
+  }
 
   // يحدد هل يوجد صنف متاح للإرجاع
-  bool get _hasAvailableReturnItem =>
-      !_lines.any((line) => line.product == null) &&
-      _invoiceItems.any((item) =>
-          _availableQuantity(item) > 0 &&
-          !_lines.any((line) =>
-              line.product?['code']?.toString() == item['code']?.toString()));
+  bool get _hasAvailableReturnItem {
+    if (_lines.any((line) => line.product == null)) return false;
+    if (_sale == null) {
+      // بدون فاتورة: أي صنف من التكويد متاح
+      return PermissionsService().canReturnWithoutInvoice && _allItems.isNotEmpty;
+    }
+    return _invoiceItems.any((item) =>
+        _availableQuantity(item) > 0 &&
+        !_lines.any((line) =>
+            line.product?['code']?.toString() == item['code']?.toString()));
+  }
 
   // يحسب إجمالي المرتجع
   double get _returnTotal => _lines.fold<double>(
@@ -286,8 +307,15 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
       _stores = storesForBranch(widget.companyCode, branch);
       _methods = catalog(widget.companyCode, 'payment_methods');
       _safes = catalog(widget.companyCode, 'safes');
+      _customers = catalog(widget.companyCode, 'customers');
+      _allItems = catalog(widget.companyCode, 'items');
       _method = _methods.firstOrNull?['name']?.toString();
       _safe = _safes.firstOrNull?['name']?.toString();
+      if (widget.editItem == null && _store == null) {
+        await PageDefaultsService().ensureLoaded(widget.companyCode);
+        _store = PageDefaultsService().pick(widget.companyCode, 'returns',
+            'store', _stores, 'code');
+      }
       if (widget.editItem != null) {
         _store = widget.editItem!['store_code']?.toString();
         _settlementMode =
@@ -362,7 +390,8 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
 
   // يضيف سطر مرتجع جديدًا
   void _addReturnLine() {
-    if (_sale == null || !_hasAvailableReturnItem) return;
+    if (_sale == null && !PermissionsService().canReturnWithoutInvoice) return;
+    if (!_hasAvailableReturnItem) return;
     final line = ReturnLine();
     setState(() => _lines.add(line));
     _draft.bind(_draftControllers());
@@ -372,16 +401,23 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
   }
 
   // يختار صنف المرتجع للسطر
-  void _selectReturnProduct(ReturnLine line, JMap product) {
+  void _selectReturnProduct(ReturnLine line, JMap product,
+      {double? quantity, bool setCode = true}) {
     if (_lines.any((other) =>
         !identical(other, line) &&
         other.product?['code']?.toString() == product['code']?.toString())) {
       return;
     }
     line.product = product;
-    line.code.text = '${product['code'] ?? ''}';
+    if (setCode) line.code.text = '${product['code'] ?? ''}';
     line.name.text = '${product['name'] ?? ''}';
-    if (n(line.qty.text) <= 0) line.qty.text = '1';
+    if (quantity != null && quantity > 0) {
+      line.qty.text = quantity == quantity.roundToDouble()
+          ? quantity.toInt().toString()
+          : quantity.toString();
+    } else if (n(line.qty.text) <= 0) {
+      line.qty.text = '1';
+    }
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) line.qtyFocus.requestFocus();
@@ -389,15 +425,59 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
   }
 
   // يعالج إدخال كود صنف المرتجع
+  // يقرأ الكود أثناء الكتابة: الصنف يظهر أول ما الكود يكتمل،
+  // والكمية تظهر لما أرقام الوزن تكتمل.
+  void _onReturnCodeChanged(ReturnLine line, String value) {
+    final options = _optionsFor(line);
+    final resolved = resolveItemCode<JMap>(
+      value.trim(),
+      PageDefaultsService().codeDefaults(widget.companyCode),
+      (code) => options
+          .where((item) =>
+              item['code']?.toString().toLowerCase() == code.toLowerCase())
+          .firstOrNull,
+    );
+    final product = resolved.item;
+    if (product == null) {
+      if (line.product != null) setState(() => line.product = null);
+      return;
+    }
+    if (line.product?['code']?.toString() == product['code']?.toString()) {
+      if (resolved.fromLabel) {
+        setState(() => line.qty.text = resolved.quantity ==
+                resolved.quantity.roundToDouble()
+            ? resolved.quantity.toInt().toString()
+            : resolved.quantity.toString());
+      }
+      return;
+    }
+    _selectReturnProduct(line, product,
+        quantity: resolved.fromLabel ? resolved.quantity : null,
+        setCode: false);
+  }
+
   void _submitReturnProduct(ReturnLine line, String value) {
     final query = value.trim().toLowerCase();
-    final product = _optionsFor(line)
-        .where((item) =>
-            item['code']?.toString().toLowerCase() == query ||
-            item['name']?.toString().toLowerCase() == query)
-        .firstOrNull;
+    final options = _optionsFor(line);
+    // الكود ممكن يكون ملصق وزن: نطابق جزء الصنف والكمية تيجي من الوزن
+    final resolved = resolveItemCode<JMap>(
+      value.trim(),
+      PageDefaultsService().codeDefaults(widget.companyCode),
+      (code) => options
+          .where((item) =>
+              item['code']?.toString().toLowerCase() == code.toLowerCase())
+          .firstOrNull,
+    );
+    final product = resolved.item ??
+        options
+            .where((item) =>
+                item['code']?.toString().toLowerCase() == query ||
+                item['name']?.toString().toLowerCase() == query)
+            .firstOrNull;
     if (product != null) {
-      _selectReturnProduct(line, product);
+      _selectReturnProduct(line, product,
+          quantity: resolved.fromLabel ? resolved.quantity : null,
+          setCode: true);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('اختر صنفًا من أصناف فاتورة البيع'),
@@ -443,7 +523,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
 
   // يبني جدول أصناف المرتجع
   Widget _buildReturnItemsTable() {
-    if (_sale == null) return const SizedBox.shrink();
+    if (_sale == null && !_noInvoiceMode) return const SizedBox.shrink();
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: SizedBox(
@@ -479,8 +559,10 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
                     width: 100,
                     child: TextField(
                       controller: line.code,
-                      readOnly: true,
                       textAlign: TextAlign.center,
+                      textInputAction: TextInputAction.next,
+                      onChanged: (value) => _onReturnCodeChanged(line, value),
+                      onSubmitted: (value) => _submitReturnProduct(line, value),
                       decoration: const InputDecoration(
                           hintText: 'الكود', isDense: true),
                     )),
@@ -547,7 +629,9 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
                     child: Text(
                       line.product == null
                           ? '—'
-                          : money(_availableQuantity(line.product!)),
+                          : (_sale == null
+                              ? '—'
+                              : money(_availableQuantity(line.product!))),
                       textAlign: TextAlign.center,
                     )),
                 const SizedBox(width: 5),
@@ -617,10 +701,15 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
       final selectedLines = _lines
           .where((line) => line.product != null && n(line.qty.text) > 0)
           .toList();
-      if (_sale == null ||
-          _store == null ||
-          _returnTotal <= 0 ||
-          selectedLines.isEmpty) return;
+      if (_store == null || _returnTotal <= 0 || selectedLines.isEmpty) return;
+      if (_sale == null) {
+        if (!PermissionsService().canReturnWithoutInvoice) return;
+        if (_customerCode == null || _customerCode!.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('اختر العميل قبل حفظ مرتجع بدون فاتورة')));
+          return;
+        }
+      }
       if (_lines.any(
           (line) => line.product == null && line.name.text.trim().isNotEmpty)) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -634,6 +723,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
         return;
       }
       for (final line in selectedLines) {
+        if (_sale == null) break;
         final item = line.product!;
         if (n(line.qty.text) > _availableQuantity(item) + .0001) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -649,24 +739,29 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
                   'code': line.product!['code'],
                   'name': line.product!['name'],
                   'quantity': n(line.qty.text),
-                  'price': n(line.product!['price']),
+                  'price': n(line.product!['selling_price'] ??
+                      line.product!['price']),
                   'total': line.amount,
                 })
             .toList();
         await _service.save('returns', {
           'id': widget.editItem?['id']?.toString() ?? _service.newId(),
           'company_code': widget.companyCode,
-          'branch_code': _sale!['branch_code'],
+          'branch_code':
+              _sale?['branch_code']?.toString() ??
+                  widget.selectedBranchCode ??
+                  '',
           'store_code': _store,
           if (widget.editItem != null)
             'base_updated_at': widget.editItem!['updated_at'],
           'serial': widget.editItem?['serial'] ?? 0,
           'date': widget.editItem?['date'] ??
-              DateFormat('yyyy-MM-dd').format(DateTime.now()),
-          'sale_id': _sale!['id'],
-          'invoice_serial': _sale!['serial'],
-          'customer_code': _sale!['customer_code'],
-          'customer_name': _sale!['customer_name'],
+              DateFormat('yyyy-MM-dd').format(_date),
+          'sale_id': _sale?['id'] ?? '',
+          'invoice_serial': _sale?['serial'] ?? 0,
+          'customer_code': _sale?['customer_code'] ?? _customerCode ?? '',
+          'customer_name':
+              _sale?['customer_name'] ?? _customerName ?? 'عميل نقدي',
           'items': items,
           'total': _returnTotal,
           'settlement_mode': _settlementMode,
@@ -730,6 +825,62 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
                     ))
                 .toList(),
             onChanged: _selectSale,
+          ),
+          if (PermissionsService().canReturnWithoutInvoice &&
+              widget.editItem == null) ...[
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed: () => setState(() {
+                  _sale = null;
+                  _customerCode = null;
+                  _customerName = null;
+                  for (final line in _lines) {
+                    line.dispose();
+                  }
+                  _lines.clear();
+                  _lines.add(ReturnLine());
+                }),
+                icon: const Icon(Icons.receipt_long_rounded, size: 16),
+                label: const Text('مرتجع بدون فاتورة',
+                    style: TextStyle(fontFamily: 'Cairo', fontSize: 12)),
+              ),
+            ),
+            if (_sale == null) ...[
+              DropdownButtonFormField<String>(
+                initialValue: _customers
+                        .any((c) => '${c['code']}' == _customerCode)
+                    ? _customerCode
+                    : null,
+                decoration: const InputDecoration(labelText: 'العميل'),
+                items: _customers
+                    .map((customer) => DropdownMenuItem<String>(
+                          value: '${customer['code']}',
+                          child: Text('${customer['name']}'),
+                        ))
+                    .toList(),
+                onChanged: (value) => setState(() {
+                  _customerCode = value;
+                  _customerName = _customers
+                      .firstWhere((c) => '${c['code']}' == value,
+                          orElse: () => <String, dynamic>{})['name']
+                      ?.toString();
+                }),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'بدون فاتورة: العميل مطلوب، والتسوية بتتحسب على رصيده.',
+                style: TextStyle(
+                    color: AppTheme.textHintFor(context),
+                    fontSize: 11,
+                    fontFamily: 'Cairo'),
+              ),
+            ],
+          ],
+          const SizedBox(height: 10),
+          TransactionDateField(
+            value: _date,
+            onChanged: (value) => setState(() => _date = value),
           ),
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(

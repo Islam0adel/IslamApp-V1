@@ -1,6 +1,7 @@
 // frontend/lib/views/dashboard/transfers/transfers_history_page.dart
 import '../../widgets/glass_card.dart';
 import '../../../services/cache_partitions.dart';
+import '../../widgets/date_range_field.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -28,6 +29,17 @@ class TransfersHistoryPage extends StatefulWidget {
 class _TransfersHistoryPageState extends State<TransfersHistoryPage> {
   final _service = TransfersService();
   List<JMap> _rows = [];
+  // فلتر التاريخ: آخر سبعة أيام افتراضيًا
+  DateTime _from = DateRangeField.defaultFrom();
+  DateTime _to = DateRangeField.defaultTo();
+
+  // الصفوف داخل نطاق التاريخ المختار
+  List<JMap> get _visibleRows => _rows.where((row) {
+        final date = DateTime.tryParse(row['date']?.toString() ?? '');
+        if (date == null) return true;
+        final day = DateTime(date.year, date.month, date.day);
+        return !day.isBefore(_from) && !day.isAfter(_to);
+      }).toList();
   bool _busy = true;
   StreamSubscription<BoxEvent>? _recordsSubscription;
 
@@ -102,7 +114,15 @@ class _TransfersHistoryPageState extends State<TransfersHistoryPage> {
                 onRefresh: _refreshFromServer,
                 child: ListView(
                   padding: const EdgeInsets.all(14),
-                  children: _rows.map((r) {
+                  children: [
+                    DateRangeField(
+                      from: _from,
+                      to: _to,
+                      onFromChanged: (value) => setState(() => _from = value),
+                      onToChanged: (value) => setState(() => _to = value),
+                    ),
+                    const SizedBox(height: 10),
+                    ..._visibleRows.map((r) {
                     final title =
                         'تحويل ${r['serial']} · ${r['from_branch_code']}/${r['from_store_code']} ← ${r['to_branch_code']}/${r['to_store_code']}';
                     final amount = n(r['total'] ??
@@ -152,6 +172,7 @@ class _TransfersHistoryPageState extends State<TransfersHistoryPage> {
                       ),
                     );
                   }).toList(),
+                  ],
                 ),
               ),
       );
