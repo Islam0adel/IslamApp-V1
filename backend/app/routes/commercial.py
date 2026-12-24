@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth_middleware import allowed_branches_for_profile
 from app.core.permissions import has_section_permission
 from app.core.database import get_db
-from app.core.models import CodingRecord, SaleRecord, SaleReturnRecord, CustomerPaymentRecord, StockTransferRecord
+from app.core.models import Item, SaleRecord, SaleReturnRecord, CustomerPaymentRecord, StockTransferRecord
 from app.core.schemas import SaleModel, SaleReturnModel, CustomerPaymentModel, StockTransferModel
 from app.core.sync import manager
 from app.core.save_locks import lock_save
@@ -197,7 +197,7 @@ async def save_kind(kind: str, request: Request, db: AsyncSession):
             if old_sale:
                 previous_prices = {str(item.get("code", "")): float(item.get("price", 0) or 0) for item in old_sale.items or []}
             item_codes = {str(item.get("code", "")) for item in data.items}
-            catalog_rows = (await db.execute(select(CodingRecord).where(CodingRecord.company_code == data.company_code, CodingRecord.category == "items", CodingRecord.code.in_(item_codes), CodingRecord.is_deleted.is_(False)))).scalars().all() if item_codes else []
+            catalog_rows = (await db.execute(select(Item).where(Item.company_code == data.company_code, Item.code.in_(item_codes), Item.is_deleted.is_(False)))).scalars().all() if item_codes else []
             catalog_prices = {row.code: float(row.selling_price or 0) for row in catalog_rows}
             for item in data.items:
                 code = str(item.get("code", ""))
@@ -244,12 +244,43 @@ async def save_kind(kind: str, request: Request, db: AsyncSession):
             data.refund_amount = data.total
         if abs(sum(float(p.get("amount", 0) or 0) for p in data.payments) - data.refund_amount) > 0.02:
             raise HTTPException(status_code=400, detail="توزيع المبلغ المصروف من الخزينة غير صحيح")
+        # سعر المرتجع: من لا يملك «تغيير سعر البيع» لا يغيّر سعر البند
+        # — سواء كان المرتجع مربوطًا بفاتورة أو بدون فاتورة
+        return_perms = preflight.get("permissions") if isinstance(preflight.get("permissions"), dict) else {}
+        sales_section_return = return_perms.get("المبيعات") if isinstance(return_perms.get("المبيعات"), dict) else {}
+        can_change_return_price = can_bypass_permissions(preflight) or sales_section_return.get("تغيير سعر البيع") is True
+        if not can_change_return_price and not data.sale_id:
+            # مرتجع بدون فاتورة: السعر المرجعي هو سعر الصنف الحالي في
+            # جدول الأصناف (سعر البيع) — نفس قاعدة فاتورة البيع الجديدة
+            _return_codes = [str(i.get("code", "")) for i in data.items]
+            _catalog_prices = {}
+            if _return_codes:
+                _rows = (await db.execute(
+                    select(Item.code, Item.selling_price).where(
+                        Item.company_code == data.company_code,
+                        Item.code.in_(_return_codes),
+                        Item.is_deleted.is_(False),
+                    )
+                )).all()
+                _catalog_prices = {str(c): float(p or 0.0) for c, p in _rows}
+            for item in data.items:
+                _expected = _catalog_prices.get(str(item.get("code", "")))
+                if _expected is not None and abs(float(item.get("price", 0) or 0) - _expected) > 0.001:
+                    raise HTTPException(status_code=403, detail="ليس لديك صلاحية تغيير سعر البيع")
         if data.sale_id:
             sale = await db.get(SaleRecord, data.sale_id)
             if not sale or sale.company_code != data.company_code or sale.is_deleted:
                 raise HTTPException(status_code=400, detail="فاتورة البيع الأصلية غير موجودة")
             if sale.branch_code != data.branch_code or sale.customer_code != data.customer_code:
                 raise HTTPException(status_code=400, detail="يجب أن يتبع المرتجع فرع وعميل فاتورة البيع الأصلية")
+            # من لا يملك «تغيير سعر البيع» لا يغيّر سعر البند عن سعر
+            # الفاتورة الأصلية (نفس صلاحية البيع)
+            if not can_change_return_price:
+                sale_prices = {str(item.get("code", "")): float(item.get("price", 0) or 0) for item in sale.items or []}
+                for item in data.items:
+                    expected = sale_prices.get(str(item.get("code", "")))
+                    if expected is not None and abs(float(item.get("price", 0) or 0) - expected) > 0.001:
+                        raise HTTPException(status_code=403, detail="ليس لديك صلاحية تغيير سعر البيع")
             previous_q = select(SaleReturnRecord).where(
                 SaleReturnRecord.company_code == data.company_code,
                 SaleReturnRecord.sale_id == data.sale_id,

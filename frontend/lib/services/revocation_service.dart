@@ -67,7 +67,7 @@ class RevocationService {
   /// مسودات الكتابة المملوكة لكل قسم: تُمسح مع سحب الصلاحية.
   static const Map<String, List<String>> _sectionDrafts = {
     'حركة الجرد': [DraftPages.inventory],
-    'حسابات الموردين': [DraftPages.purchase],
+    'المشتريات': [DraftPages.purchase],
     'تسويات الموردين': [DraftPages.supplierSettlement],
     'المبيعات': [DraftPages.sales],
     'المرتجعات': [DraftPages.saleReturn],
@@ -85,7 +85,7 @@ class RevocationService {
 
   static const Map<String, List<String>> _sectionBoxes = {
     'حركة الجرد': ['inventory_box'],
-    'حسابات الموردين': ['supplier_box'],
+    'المشتريات': ['supplier_box'],
     'تسويات الموردين': ['supplier_settlement_box'],
     'المبيعات': ['sales_box', 'commercial_stock_events_box'],
     'المرتجعات': ['sales_returns_box'],
@@ -112,18 +112,37 @@ class RevocationService {
   /// حقوق التكلفة الحقلية (سحب أي منها يطهر حقول التكلفة).
   static const Map<String, List<String>> _costRights = {
     'التكويد': ['سعر الشراء'],
-    'المبيعات': ['عرض سعر الجملة'],
+    'المبيعات': ['عرض سعر الجملة', 'عرض نص الجملة', 'عرض سعر خاص'],
     'رصيد المخزون': ['عرض سعر الجملة'],
   };
 
   static const List<String> _costFieldsSnake = [
     'wholesale_price',
+    'half_wholesale_price',
+    'offer_price',
     'profit_margin',
     'profit_percent',
+    'price_diff',
+    'margin_percent',
+    // الفروق والنسب المشتقة من الأسعار الأربعة (تسريب الجملة من فرقها)
+    'half_wholesale_diff',
+    'half_wholesale_pct',
+    'offer_diff',
+    'offer_pct',
   ];
   static const List<String> _costFieldsCamel = [
     'wholesalePrice',
     'wholesaleValue',
+    'halfWholesalePrice',
+    'halfWholesaleDiff',
+    'halfWholesalePct',
+    'offerPrice',
+    'offerDiff',
+    'offerPct',
+    'priceDiff',
+    'marginPercent',
+    'profitMargin',
+    'profitPercent',
   ];
 
   // يحدد هل القسم مسموح بالصلاحيات المعطاة

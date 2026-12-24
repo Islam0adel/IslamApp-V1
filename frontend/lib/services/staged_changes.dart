@@ -126,8 +126,34 @@ class StagedChanges {
   static DateTime? stamp(Object? v) {
     if (v == null) return null;
     final text = v.toString();
+    // DateTime.parse بتلفّ الأرقام المستحيلة بدل ما ترفضها
+    // (2026-13-45 تطلع تاريخ صالح في 2027)، فبنرفضها هنا قبل التحويل
+    // بدل ما تاريخ غلط يدخل المزامنة.
+    if (!_isRealStamp(text)) return null;
     final hasZone = RegExp(r'(Z|[+-]\d\d:?\d\d)$').hasMatch(text);
     return DateTime.tryParse(hasZone ? text : '${text}Z')?.toUtc();
+  }
+
+  // شكل التاريخ كما بيكتبه الخادم: yyyy-mm-dd مع وقت اختياري ومنطقة اختيارية.
+  static final RegExp _stampShape = RegExp(
+      r'^\s*(\d{4})-(\d{1,2})-(\d{1,2})'
+      r'(?:[T ](\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:[.,]\d+)?)?)?'
+      r'\s*(?:Z|[+-]\d{2}:?\d{2})?\s*$');
+
+  // يتحقق أن أجزاء التاريخ في مداها الطبيعي؛ أي صيغة تانية بيسيبها
+  // لـ DateTime.tryParse تحكم عليها.
+  static bool _isRealStamp(String text) {
+    final m = _stampShape.firstMatch(text);
+    if (m == null) return true;
+    final year = int.parse(m.group(1)!);
+    final month = int.parse(m.group(2)!);
+    final day = int.parse(m.group(3)!);
+    if (month < 1 || month > 12) return false;
+    if (day < 1 || day > DateTime.utc(year, month + 1, 0).day) return false;
+    final hour = m.group(4) == null ? 0 : int.parse(m.group(4)!);
+    final minute = m.group(5) == null ? 0 : int.parse(m.group(5)!);
+    final second = m.group(6) == null ? 0 : int.parse(m.group(6)!);
+    return hour <= 23 && minute <= 59 && second <= 59;
   }
 
   // يدمج الدفعات المرحلية المحفوظة

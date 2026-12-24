@@ -89,7 +89,7 @@ _PUBLIC_PATHS = {
 }
 
 _COMPANY_PATH_PREFIXES = (
-    "/transactions/", "/coding/", "/inventory/", "/supplier/",
+    "/transactions/", "/coding/", "/items/", "/inventory/", "/supplier/",
     "/supplier-settlement/", "/sync/", "/employees/", "/hr/", "/commercial/",
 )
 
@@ -363,7 +363,7 @@ async def _authenticate_http_request(request: Request, call_next):
         # فحص URL
         parts = [part for part in request.url.path.split("/") if part]
         if parts and parts[0] in {
-            "transactions", "coding", "inventory", "supplier",
+            "transactions", "coding", "items", "inventory", "supplier",
             "supplier-settlement", "sync", "employees", "hr",
             "commercial",
         }:

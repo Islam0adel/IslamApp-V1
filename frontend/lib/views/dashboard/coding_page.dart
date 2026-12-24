@@ -9,6 +9,7 @@ import '../../services/coding_service.dart';
 import '../../models/coding_model.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../services/permissions_service.dart';
+import '../../services/page_defaults_service.dart';
 import '../../services/form_draft_store.dart';
 
 // امتداد يعيد أول عنصر أو null
@@ -54,6 +55,16 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
       TextEditingController(text: "0.00");
   final TextEditingController _profitPercentController =
       TextEditingController(text: "0.00 %");
+  // الأصناف: سعر نص الجملة وسعر العرض الخاص (فارغ = غير محدد)
+  // حقول أسعار طلب المستخدم مسحها بالزرار (نص الجملة/عرض خاص)
+  final Set<String> _clearedPrices = <String>{};
+
+  final TextEditingController _halfWholesalePriceController =
+      TextEditingController();
+  final TextEditingController _offerPriceController = TextEditingController();
+
+  // وحدة قياس الصنف: قيمتان فقط
+  String _unitValue = "قطعة";
 
   String _selectedCategory = "items";
   String? _selectedType;
@@ -235,6 +246,9 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     bool canView = PermissionsService().canViewCoding;
     bool canAdd = _canAddSelectedCategory();
+    // الأسعار اللي يحق للمستخدم رؤيتها، وصلاحية تعديل الأسعار
+    final visiblePrices = PermissionsService().visibleItemPrices;
+    final canEditPrices = PermissionsService().canEditItemPrices;
     bool canOpenAny = canView ||
         PermissionsService().canAddCodingItem ||
         PermissionsService().canAddStore ||
@@ -470,23 +484,32 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                   _buildField("الباركود", _barcodeController,
                                       Icons.barcode_reader),
                                   const SizedBox(height: 10),
+                                  _buildUnitField(),
+                                  const SizedBox(height: 10),
                                   // حقول التكلفة (الجملة/الربح): تُخفى كلياً
                                   // لمن لا يملك حقها — الخادم لا يقبلها منه
                                   // أصلاً، وإظهار حقل يُتجاهَل إدخاله تضليل.
                                   if (PermissionsService()
-                                      .canViewCostPrices) ...[
-                                    Row(children: [
+                                      .visiblePricesFor('coding')
+                                      .contains('wholesale_price')) ...[
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
                                       Expanded(
-                                          child: _buildField(
+                                          child: _priceColumn(
                                               "سعر الجملة",
                                               _wholesalePriceController,
-                                              Icons.money)),
+                                              Icons.money,
+                                              readOnly: !canEditPrices,
+                                              derived: false)),
                                       const SizedBox(width: 10),
                                       Expanded(
-                                          child: _buildField(
+                                          child: _priceColumn(
                                               "سعر البيع",
                                               _sellingPriceController,
-                                              Icons.sell)),
+                                              Icons.sell,
+                                              readOnly: !canEditPrices)),
                                     ]),
                                     if (_editingCostPending)
                                       Padding(
@@ -502,7 +525,8 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                       ),
                                   ] else
                                     _buildField("سعر البيع",
-                                        _sellingPriceController, Icons.sell),
+                                        _sellingPriceController, Icons.sell,
+                                        readOnly: !canEditPrices),
                                   if (PermissionsService()
                                       .canViewCostPrices) ...[
                                     const SizedBox(height: 10),
@@ -520,6 +544,39 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                               _profitPercentController,
                                               Icons.percent,
                                               enabled: false)),
+                                    ]),
+                                  ],
+                                  if (visiblePrices
+                                          .contains('half_wholesale_price') ||
+                                      visiblePrices.contains('offer_price')) ...[
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                      if (visiblePrices
+                                          .contains('half_wholesale_price'))
+                                        Expanded(
+                                            child: _priceColumn(
+                                                "سعر نص الجملة",
+                                                _halfWholesalePriceController,
+                                                Icons.money,
+                                                readOnly: !canEditPrices,
+                                                clearField:
+                                                    'half_wholesale_price')),
+                                      if (visiblePrices
+                                              .contains('half_wholesale_price') &&
+                                          visiblePrices
+                                              .contains('offer_price'))
+                                        const SizedBox(width: 10),
+                                      if (visiblePrices.contains('offer_price'))
+                                        Expanded(
+                                            child: _priceColumn(
+                                                "سعر عرض خاص",
+                                                _offerPriceController,
+                                                Icons.local_offer,
+                                                readOnly: !canEditPrices,
+                                                clearField: 'offer_price')),
                                     ]),
                                   ],
                                 ],
@@ -597,9 +654,66 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     );
   }
 
+  // يبني قائمة وحدة القياس (قطعة / كيلو)
+  Widget _buildUnitField() {
+    return DropdownButtonFormField<String>(
+      initialValue: _unitValue,
+      dropdownColor: AppTheme.dropdownBackground(context),
+      style: TextStyle(
+        color: AppTheme.textMainFor(context),
+        fontSize: 14,
+        fontFamily: 'Cairo',
+      ),
+      decoration: InputDecoration(
+        labelText: "الوحدة",
+        labelStyle: TextStyle(color: AppTheme.textSoftFor(context), fontSize: 12),
+        prefixIcon:
+            Icon(Icons.straighten, color: AppTheme.warningFor(context), size: 18),
+        filled: true,
+        fillColor: GlassStyle.fill03For(context),
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide.none),
+        contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+      ),
+      items: const [
+        DropdownMenuItem(
+            value: "قطعة",
+            child: Text("قطعة", style: TextStyle(fontFamily: 'Cairo'))),
+        DropdownMenuItem(
+            value: "كيلو",
+            child: Text("كيلو", style: TextStyle(fontFamily: 'Cairo'))),
+      ],
+      onChanged: (val) {
+        setState(() {
+          _unitValue = val ?? "قطعة";
+        });
+      },
+    );
+  }
+
+  // يحوّل نص السعر إلى رقم أو null (الفارغ = غير محدد، لا صفر)
+  double? _nullIfEmpty(String text) {
+    final value = text.trim();
+    if (value.isEmpty) return null;
+    return double.tryParse(value);
+  }
+
+  // متحكم السعر حسب مفتاحه (لزرار المسح)
+  TextEditingController? _controllerForPrice(String field) {
+    switch (field) {
+      case 'half_wholesale_price':
+        return _halfWholesalePriceController;
+      case 'offer_price':
+        return _offerPriceController;
+      default:
+        return null;
+    }
+  }
+
   // يبني حقل إدخال بعنوان وأيقونة
   Widget _buildField(String lbl, TextEditingController ctrl, IconData ico,
-      {bool enabled = true, bool readOnly = false}) {
+      {bool enabled = true, bool readOnly = false, Widget? suffix}) {
     return TextField(
       controller: ctrl,
       enabled: enabled,
@@ -616,7 +730,86 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
             borderRadius: BorderRadius.circular(10),
             borderSide: BorderSide.none),
         contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+        suffixIcon: suffix,
       ),
+    );
+  }
+
+  // نص الفرق والنسبة لسعر مقابل سعر الجملة (الأساس)، محسوب لحظيًا
+  // من الحقول نفسها — مش معتمد على إن حد عدّل الحقل ده تحديدًا.
+  Widget _derivedText(TextEditingController ctrl) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        ctrl,
+        _wholesalePriceController,
+        _sellingPriceController,
+        _halfWholesalePriceController,
+        _offerPriceController,
+      ]),
+      builder: (context, _) {
+        final base = double.tryParse(_wholesalePriceController.text.trim());
+        final value = double.tryParse(ctrl.text.trim());
+        String text;
+        if (base == null || value == null) {
+          text = 'الفرق: — · النسبة: —';
+        } else {
+          final diff = value - base;
+          final pct = value == 0 ? null : diff / value * 100.0;
+          text = 'الفرق: ${diff.toStringAsFixed(2)} · '
+              'النسبة: ${pct == null ? '—' : '${pct.toStringAsFixed(2)}%'}';
+        }
+        return Padding(
+          padding: const EdgeInsetsDirectional.only(top: 2, start: 4),
+          child: Text(
+            text,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 11,
+              color: AppTheme.textSoftFor(context),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // زرار مسح صريح لسعر: NULL لوحده معناه "مش مرسل" مش "امسح"
+  Widget? _clearPriceButton(
+      String field, TextEditingController ctrl) {
+    if (!PermissionsService().canEditItemPrices) return null;
+    return IconButton(
+      tooltip: 'مسح السعر',
+      icon: const Icon(Icons.backspace_outlined, size: 16),
+      onPressed: () => setState(() {
+        ctrl.clear();
+        _clearedPrices.add(field);
+      }),
+    );
+  }
+
+  // حقل سعر + الفرق والنسبة تحته (سعر الجملة هو الأساس: بلا مشتقات)
+  Widget _priceColumn(
+    String label,
+    TextEditingController ctrl,
+    IconData icon, {
+    required bool readOnly,
+    String? clearField,
+    bool derived = true,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildField(
+          label,
+          ctrl,
+          icon,
+          readOnly: readOnly,
+          suffix: clearField == null
+              ? null
+              : _clearPriceButton(clearField, ctrl),
+        ),
+        if (derived) _derivedText(ctrl),
+      ],
     );
   }
 
@@ -748,6 +941,15 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
           barcode: _barcodeController.text,
           wholesalePrice: double.tryParse(wholesaleText) ?? 0.0,
           sellingPrice: double.tryParse(_sellingPriceController.text) ?? 0.0,
+          unit: _unitValue,
+          halfWholesalePrice:
+              _nullIfEmpty(_halfWholesalePriceController.text),
+          offerPrice: _nullIfEmpty(_offerPriceController.text),
+          clearPriceFields: [
+            for (final field in _clearedPrices)
+              if (_controllerForPrice(field)?.text.trim().isEmpty ?? false)
+                field,
+          ],
           profitMargin: double.tryParse(_profitMarginController.text) ?? 0.0,
           profitPercent: cleanPercent,
           confirmZeroCost: confirmZero,
@@ -859,6 +1061,17 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                               fontSize: 12,
                             ),
                           ),
+                          if (_selectedCategory == "items") ...[
+                            const SizedBox(width: 15),
+                            Text(
+                              "الوحدة: ${initialItems[i].unit}",
+                              style: TextStyle(
+                                color: AppTheme.textMutedFor(context),
+                                fontFamily: 'Cairo',
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
                           if (_selectedCategory == "types") ...[
                             const SizedBox(width: 15),
                             Text(
@@ -935,6 +1148,16 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                     : initialItems[i].wholesalePrice.toString();
                             _sellingPriceController.text =
                                 initialItems[i].sellingPrice.toString();
+                            // «وزن» قيمة قديمة في الكاش: تُعرض «كيلو»
+                            final _rawUnit = initialItems[i].unit;
+                            _unitValue = _rawUnit.isEmpty
+                                ? "قطعة"
+                                : (_rawUnit == "وزن" ? "كيلو" : _rawUnit);
+                            _halfWholesalePriceController.text =
+                                initialItems[i].halfWholesalePrice?.toString() ??
+                                    '';
+                            _offerPriceController.text =
+                                initialItems[i].offerPrice?.toString() ?? '';
                             _profitMarginController.text =
                                 initialItems[i].profitMargin.toString();
                             _profitPercentController.text =
@@ -959,6 +1182,13 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     _barcodeController.clear();
     _wholesalePriceController.clear();
     _sellingPriceController.clear();
+    _halfWholesalePriceController.clear();
+    _offerPriceController.clear();
+    _clearedPrices.clear();
+    // وحدة الصنف الجديد من افتراضيات «الكود» (قطعة/كيلو)
+    _unitValue = PageDefaultsService()
+            .valueOf(widget.companyCode, 'code', 'unit') ??
+        "قطعة";
     _profitMarginController.text = "0.00";
     _profitPercentController.text = "0.00 %";
     _selectedType = null;
@@ -1001,6 +1231,8 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     _barcodeController.dispose();
     _wholesalePriceController.dispose();
     _sellingPriceController.dispose();
+    _halfWholesalePriceController.dispose();
+    _offerPriceController.dispose();
     _profitMarginController.dispose();
     _profitPercentController.dispose();
 

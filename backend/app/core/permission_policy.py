@@ -27,6 +27,15 @@ def validate_permission_map(value) -> None:
                 raise ValueError('permission values must be named booleans')
 
 
+# أسماء أقسام قديمة اتغيّرت: بيانات مخزّنة بالاسم القديم تتحول للجديد
+# قبل أي تقاطع/مقارنة، وإلا الحق يضيع بصمت
+SECTION_ALIASES = {"حسابات الموردين": "المشتريات"}
+
+
+def normalize_section(name: str) -> str:
+    return SECTION_ALIASES.get(name, name)
+
+
 # يحوّل الخريطة لمجموعة حقوق صريحة مع احتساب تعديل = إضافة
 def grants(value) -> frozenset[Right]:
     """Explicit true rights plus only the declared edit-to-add implications."""
@@ -36,6 +45,7 @@ def grants(value) -> frozenset[Right]:
     for category, section in value.items():
         if not isinstance(category, str) or not isinstance(section, dict):
             continue
+        category = normalize_section(category)
         result.update((category, key) for key, flag in section.items()
                       if isinstance(key, str) and key and flag is True)
         for add, edit in ADD_TO_EDIT.get(category, {}).items():

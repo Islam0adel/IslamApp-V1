@@ -15,6 +15,21 @@ from app.core.permissions import (
 from app.core.schemas import CodingModel
 from app.core.sync import manager
 from app.core.save_locks import lock_save
+from app.core.items_store import (
+    CATALOG_VIEW_CHECKS,
+    code_sort_key,
+    serialize_item,
+    COST_PERMISSION_CHECKS,
+    ITEM_ADD_PERMISSION,
+    ITEM_CATEGORY,
+    delete_item,
+    item_price_sections,
+    items_changes,
+    list_items,
+    may_view_costs,
+    save_item,
+    visible_prices,
+)
 
 # اسم تصنيف صلاحيات التكويد
 _CATEGORY = "التكويد"
@@ -84,43 +99,20 @@ def _add_permission_key(category: str) -> str:
 # صلاحيات بديلة بتخوّل رؤية سعر الشراء (الجملة) والأرباح:
 # "سعر الشراء" في التكويد، أو "عرض سعر الجملة" في المبيعات/رصيد المخزون.
 # صلاحيات بديلة بتسمح برؤية سعر الشراء (الجملة) والأرباح
-_COST_PERMISSION_CHECKS = [
-    ("التكويد", "سعر الشراء"),
-    ("المبيعات", "عرض سعر الجملة"),
-    ("رصيد المخزون", "عرض سعر الجملة"),
-]
+# القائمة المشتركة مع راوتر الأصناف في items_store (مكان واحد)
+_COST_PERMISSION_CHECKS = COST_PERMISSION_CHECKS
 
 _CODING_COST_FIELDS = ("wholesale_price", "profit_margin", "profit_percent")
 
 # الأقسام التي تستهلك كتالوج التكويد فعلاً في شاشات الإدخال والتقارير
-# (مولَّدة من مخطط صلاحيات العميل في permissions_page). من ليس له أي
-# صلاحية في أي قسم مستهلك لا يحتاج الكتالوج إطلاقاً.
-_CODING_VIEW_CHECKS = [
-    ("التكويد", "معاينة"),
-    ("حركة الخزينة", "المعاينة"), ("حركة الخزينة", "ادخال اذون"),
-    ("حسابات الموردين", "معاينة"), ("حسابات الموردين", "اضافة"),
-    ("تسويات الموردين", "معاينة"), ("تسويات الموردين", "إضافة"),
-    ("حركة الجرد", "معاينة"), ("حركة الجرد", "اضافة"),
-    ("المبيعات", "معاينة"), ("المبيعات", "إضافة"),
-    ("المرتجعات", "معاينة"), ("المرتجعات", "إضافة"),
-    ("حسابات العملاء", "معاينة"), ("حسابات العملاء", "إضافة تحصيل"),
-    ("التحويلات المخزنية", "معاينة"), ("التحويلات المخزنية", "إضافة"),
-    ("رصيد المخزون", "معاينة"),
-    ("أرصدة خزائن المبيعات", "معاينة"),
-    ("التقارير", "تقرير المبيعات"), ("التقارير", "التقرير الموسع (صافي الجرد)"),
-    ("الموارد البشرية", "canOpenAttendancePage"),
-    ("الموارد البشرية", "canViewEmployees"),
-    ("الموارد البشرية", "canManageEmployees"),
-    ("الموارد البشرية", "canViewBranchSalaryReport"),
-]
+# (القائمة المشتركة مع راوتر الأصناف في items_store — مكان واحد)
+_CODING_VIEW_CHECKS = CATALOG_VIEW_CHECKS
 
 
 # يفحص هل المستخدم يقدر يشوف التكلفة
+# (نفس الدالة المشتركة مع راوتر الأصناف)
 def _may_view_costs(profile: dict) -> bool:
-    return any(
-        has_section_permission(profile, category, key)
-        for category, key in _COST_PERMISSION_CHECKS
-    )
+    return may_view_costs(profile)
 
 
 # يتحقق إن الفرع مسموح للمستخدم
@@ -251,6 +243,12 @@ async def save_code(
                 status_code=400,
                 detail="الموظفين أصبحوا في /employees وليس /coding",
             )
+
+        # الأصناف في جدولها المستقل: المسار القديم يوجّه الكتابة هناك
+        # (توافق مؤقت للأجهزة اللي لسه ما تحدثتش — مفيش كتابة مزدوجة)
+        if data.category == ITEM_CATEGORY:
+            return await save_item(db, data, _profile)
+
         company_code = data.company_code
         category = data.category
         code = data.code
@@ -488,6 +486,15 @@ async def list_codes(
                 status_code=400,
                 detail="الموظفين أصبحوا في /employees وليس /coding",
             )
+
+        # الأصناف تُقرأ من جدولها المستقل بنفس الشكل
+        if category == ITEM_CATEGORY:
+            return await list_items(
+                db, company_code,
+                visible_prices(request.state.auth_user),
+                item_price_sections(request.state.auth_user),
+            )
+
         # ------------------------------------------------------
         # جلب البيانات غير المحذوفة فقط
         # ------------------------------------------------------
@@ -770,6 +777,11 @@ async def delete_code(
                 status_code=400,
                 detail="الموظفين أصبحوا في /employees وليس /coding",
             )
+
+        # حذف الصنف من جدوله المستقل
+        if category == ITEM_CATEGORY:
+            return await delete_item(db, company_code, code)
+
         # ------------------------------------------------------
         # البحث عن السجل
         # ------------------------------------------------------
@@ -907,7 +919,14 @@ async def get_coding_changes_v2(
         raise HTTPException(status_code=400, detail="bad cursor")
     out = await v2.fetch(db, company_code, cursor, limit,
                          lambda d: serialize_coding(d, action=("delete" if d.is_deleted else "update"),
-                                                    include_costs=include_costs))
+                                                    include_costs=include_costs),
+                         # صفوف الأصناف بتوصل في نفس الفيد من جدولها المستقل
+                         lambda d: serialize_item(
+                             d,
+                             action=("delete" if d.is_deleted else "update"),
+                             visible=visible_prices(request.state.auth_user),
+                             sections=item_price_sections(
+                                 request.state.auth_user)))
     out["scope"] = fp
     return out
 
@@ -969,6 +988,14 @@ async def get_coding_changes(
 
             since_dt = since_dt.replace(
                 tzinfo=None
+            )
+
+        # الأصناف: نفس التغييرات لكن من جدولها المستقل
+        if category == ITEM_CATEGORY:
+            return await items_changes(
+                db, company_code, since_dt,
+                visible_prices(request.state.auth_user),
+                item_price_sections(request.state.auth_user),
             )
 
         # ------------------------------------------------------

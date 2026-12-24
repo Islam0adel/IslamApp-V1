@@ -1850,6 +1850,11 @@ class PermissionsService extends ChangeNotifier {
         'معاينة': false,
         'اضافة صنف': false,
         'سعر الشراء': false,
+        // مفاتيح أسعار شاشة التكويد (سعر البيع ظاهر للجميع)
+        'عرض سعر الجملة': false,
+        'عرض نص الجملة': false,
+        'عرض سعر خاص': false,
+        'تعديل الأسعار': false,
         'اضافة فرع': false,
         'اضافة خزينة': false,
         'اضافة مورد': false,
@@ -1864,12 +1869,18 @@ class PermissionsService extends ChangeNotifier {
       // حسابات الموردين = المشتريات
       // ========================================================
 
-      'حسابات الموردين': {
+      'المشتريات': {
         'اضافة': false,
         'تعديل': false,
         'حذف': false,
         'معاينة': false,
         'تصدير': false,
+        // أسعار صفحة المشتريات (سعر البيع ظاهر للجميع)
+        'عرض سعر الجملة': false,
+        'عرض نص الجملة': false,
+        'عرض سعر خاص': false,
+        // مفتاح جديد: تعديل سعر الجملة يدويًا — يبدأ مفتوحًا
+        'تعديل سعر الجملة': true,
       },
 
       // ========================================================
@@ -1895,6 +1906,12 @@ class PermissionsService extends ChangeNotifier {
         'معاينة': false,
         'استيراد': false,
         'تصدير': false,
+        // أسعار صفحة الجرد (سعر البيع ظاهر للجميع)
+        'عرض سعر الجملة': false,
+        'عرض نص الجملة': false,
+        'عرض سعر خاص': false,
+        // مفتاح جديد: تعديل أسعار الجرد يدويًا — يبدأ مفتوحًا
+        'تعديل الأسعار': true,
       },
 
       'المبيعات': {
@@ -1903,7 +1920,10 @@ class PermissionsService extends ChangeNotifier {
         'حذف': false,
         'معاينة': false,
         'تغيير سعر البيع': false,
+        // عرض الأسعار: كل سعر بمفتاحه
         'عرض سعر الجملة': false,
+        'عرض نص الجملة': false,
+        'عرض سعر خاص': false,
         'طباعة': false,
         'مشاركة': false,
         'تصدير': false,
@@ -1945,6 +1965,8 @@ class PermissionsService extends ChangeNotifier {
       // ========================================================
 
       'التقارير': {
+        // أرقام التكلفة في التقارير — مقفول افتراضيًا (بيانات تكلفة)
+        'عرض أسعار التكلفة': false,
         'تقرير المبيعات': false,
         'تقرير فترة': false,
         'مشاركة': false,
@@ -2298,31 +2320,31 @@ class PermissionsService extends ChangeNotifier {
 
   // يحدد هل يملك المستخدم صلاحية إضافة معاملة مورد
   bool get canAddSupplierTransaction => hasPermission(
-        'حسابات الموردين',
+        'المشتريات',
         'اضافة',
       );
 
   // يحدد هل يملك المستخدم صلاحية تعديل معاملة مورد
   bool get canEditSupplierTransaction => hasPermission(
-        'حسابات الموردين',
+        'المشتريات',
         'تعديل',
       );
 
   // يحدد هل يملك المستخدم صلاحية حذف معاملة مورد
   bool get canDeleteSupplierTransaction => hasPermission(
-        'حسابات الموردين',
+        'المشتريات',
         'حذف',
       );
 
   // يحدد هل يملك المستخدم صلاحية عرض سجل الموردين
   bool get canViewSupplierHistory => hasPermission(
-        'حسابات الموردين',
+        'المشتريات',
         'معاينة',
       );
 
   // يحدد هل يملك المستخدم صلاحية تصدير بيانات الموردين
   bool get canExportSupplier => hasPermission(
-        'حسابات الموردين',
+        'المشتريات',
         'تصدير',
       );
 
@@ -2532,14 +2554,92 @@ class PermissionsService extends ChangeNotifier {
   bool get canViewWholesaleInSale =>
       hasPermission('المبيعات', 'عرض سعر الجملة');
 
-  // يحدد هل يملك المستخدم أيًّا من صلاحيات عرض التكلفة
-  /// أي من حقوق التكلفة الثلاثة (مطابق لقاعدة الخادم):
-  /// التكويد/سعر الشراء أو المبيعات/عرض سعر الجملة أو
-  /// رصيد المخزون/عرض سعر الجملة.
-  bool get canViewCostPrices =>
-      hasPermission('التكويد', 'سعر الشراء') ||
-      canViewWholesaleInSale ||
-      canViewStockWholesalePrice;
+  // القسم في الكتالوج اللي يحكم كل صفحة أسعار
+  static const Map<String, String> priceSections = {
+    'coding': 'التكويد',
+    'sales': 'المبيعات',
+    'purchases': 'المشتريات', // صفحة المشتريات
+    'inventory': 'حركة الجرد',       // صفحة الجرد
+    'reports': 'التقارير',          // أرقام التكلفة في التقارير
+  };
+
+  // مفتاح عرض كل سعر داخل القسم (سعر البيع مفتوح للجميع)
+  static const Map<String, String> priceViewKeys = {
+    'wholesale_price': 'عرض سعر الجملة',
+    'half_wholesale_price': 'عرض نص الجملة',
+    'offer_price': 'عرض سعر خاص',
+  };
+
+  // مفتاح تعديل الأسعار لكل صفحة (المفتاح معناه «تعديل السعر يدويًا»)
+  static const Map<String, String> priceEditKeys = {
+    'coding': 'تعديل الأسعار',       // موجود، ما يتغيرش
+    'sales': 'تغيير سعر البيع',      // موجود، ما يتغيرش
+    'purchases': 'تعديل سعر الجملة', // جديد، يبدأ مفتوح
+    'inventory': 'تعديل الأسعار',    // جديد، يبدأ مفتوح
+  };
+
+  /// الأسعار اللي يشوفها المستخدم في صفحة معيّنة (بمفاتيح قسمها).
+  /// 'stock' = صفحة رصيد المخزون المستقلة بمفتاحها القديم.
+  Set<String> visiblePricesFor(String section) {
+    final result = <String>{'selling_price'};
+    if (section == 'stock') {
+      if (hasPermission('رصيد المخزون', 'عرض سعر الجملة')) {
+        result.add('wholesale_price');
+      }
+      return result;
+    }
+    final category = priceSections[section];
+    if (category == null) return result;
+    if (section == 'reports') {
+      // التقارير: سعر البيع + التكلفة بمفتاحها الواحد
+      if (hasPermission(category, 'عرض أسعار التكلفة')) {
+        result.add('wholesale_price');
+      }
+      return result;
+    }
+    priceViewKeys.forEach((field, key) {
+      if (hasPermission(category, key)) result.add(field);
+    });
+    // توافق: «التكويد/سعر الشراء» كان يفتح الأسعار كلها في التكويد وحده
+    if (section == 'coding' && hasPermission('التكويد', 'سعر الشراء')) {
+      result.addAll(priceViewKeys.keys);
+    }
+    return result;
+  }
+
+  /// هل يقدر يعدّل الأسعار في صفحة معيّنة؟
+  bool canEditPricesFor(String section) {
+    final category = priceSections[section];
+    final key = priceEditKeys[section];
+    if (category == null || key == null) return canBypassPermissions;
+    return canBypassPermissions || hasPermission(category, key);
+  }
+
+  /// سويتش «تحديث التكويد» في المشتريات/الجرد: يحتاج مفتاح تعديل الصفحة
+  /// **و** مفتاح عرض سعر الجملة في نفس الصفحة — مينفعش حد يكتب سعر
+  /// مش شايفه. السيرفر بيفحص نفس الشرطين.
+  bool canToggleCodingSync(String section) =>
+      canEditPricesFor(section) &&
+      visiblePricesFor(section).contains('wholesale_price');
+
+  // تعديل الأسعار في شاشة التكويد (الافتراضي التاريخي)
+  bool get canEditItemPrices => canEditPricesFor('coding');
+
+  // أسعار شاشة التكويد (نفس الاسم القديم للتوافق)
+  Set<String> get visibleItemPrices => visiblePricesFor('coding');
+
+  /// أرقام التكلفة في التقارير (بديل canViewCostPrices على جانب التقارير)
+  bool get canViewReportCosts =>
+      canBypassPermissions ||
+      hasPermission('التقارير', 'عرض أسعار التكلفة');
+
+  // هل يشوف أي سعر تكلفة في أي صفحة؟ (اتحاد الأقسام)
+  bool get canViewCostPrices {
+    for (final section in [...priceSections.keys, 'stock']) {
+      if (visiblePricesFor(section).length > 1) return true;
+    }
+    return false;
+  }
 
   // يحدد هل يملك المستخدم صلاحية إضافة مرتجع بيع
   bool get canAddSaleReturn => hasPermission('المرتجعات', 'إضافة');

@@ -8,7 +8,8 @@ from app.core.auth_middleware import allowed_branches_for_profile
 from app.core.database import get_db
 from app.core.permissions import require_any_section_permission
 from app.core.auth_middleware import allowed_branches_for_profile
-from app.core.models import InventoryRecord
+from app.core import items_store
+from app.core.models import AuditLog, InventoryRecord
 from app.core.save_locks import lock_save
 from app.core.schemas import InventoryModel
 from app.core.sync import manager
@@ -16,6 +17,7 @@ from app.core.sync import manager
 from typing import Optional
 import datetime
 import logging
+import uuid
 
 # راوتر المخزون
 router = APIRouter()
@@ -52,13 +54,9 @@ logger = logging.getLogger(__name__)
 
 # يفحص هل المشاهد يقدر يشوف التكلفة (نفس حقوق الحفظ)
 def _viewer_may_costs(request) -> bool:
-    """نفس حقوق التكلفة الثلاثة المستخدمة عند الحفظ."""
-    from app.core.permissions import has_section_permission as _hsp
-    return (
-        _hsp(request.state.auth_user, "التكويد", "سعر الشراء")
-        or _hsp(request.state.auth_user, "المبيعات", "عرض سعر الجملة")
-        or _hsp(request.state.auth_user, "رصيد المخزون", "عرض سعر الجملة")
-    )
+    """صفحة الجرد بمفاتيح قسمها (حركة الجرد)."""
+    return "wholesale_price" in items_store.section_visible_prices(
+        "inventory", request.state.auth_user)
 
 
 # حقول التكلفة اللي بتتخفي عن اللي ملوش حق
@@ -84,6 +82,7 @@ def serialize_inventory(
         "total_retail": doc.total_retail,
         "serial": doc.serial,
         "employee": doc.employee or "غير محدد",
+        "is_add_to_coding": bool(getattr(doc, "is_add_to_coding", False)),
         "updated_at": (
             doc.updated_at.isoformat()
             if doc.updated_at
@@ -183,11 +182,8 @@ async def save_inventory(
         # - صنف غير معروف لحامل التكلفة: يُقبل فقط لو معه حق إضافة
         #   التكويد الفعلي (مسار إنشاء الأصناف القائم)، وإلا يُرفض.
         from app.core.permissions import has_section_permission as _hsp
-        _may_costs = (
-            _hsp(request.state.auth_user, "التكويد", "سعر الشراء")
-            or _hsp(request.state.auth_user, "المبيعات", "عرض سعر الجملة")
-            or _hsp(request.state.auth_user, "رصيد المخزون", "عرض سعر الجملة")
-        )
+        _may_costs = "wholesale_price" in items_store.section_visible_prices(
+            "inventory", request.state.auth_user)
         _may_add_coding = _hsp(
             request.state.auth_user, "التكويد", "اضافة صنف"
         )
@@ -216,17 +212,16 @@ async def save_inventory(
         ]
         _cost_by_code = {}
         if _codes:
-            from app.core.models import CodingRecord as _CR
+            from app.core.models import Item as _IT
             _cost_result = await db.execute(
                 select(
-                    _CR.code,
-                    _CR.wholesale_price,
-                    _CR.cost_pending,
+                    _IT.code,
+                    _IT.wholesale_price,
+                    _IT.cost_pending,
                 ).where(
-                    _CR.company_code == data.company_code,
-                    _CR.category == "items",
-                    _CR.code.in_(_codes),
-                    _CR.is_deleted.is_(False),
+                    _IT.company_code == data.company_code,
+                    _IT.code.in_(_codes),
+                    _IT.is_deleted.is_(False),
                 )
             )
             _cost_by_code = {}
@@ -370,6 +365,8 @@ async def save_inventory(
             if client_ref and not existing.client_ref:
                 existing.client_ref = client_ref
             existing.employee = data.employee
+            existing.is_add_to_coding = bool(
+                getattr(data, "is_add_to_coding", False))
 
             existing.updated_at = (
                 datetime.datetime.utcnow()
@@ -425,6 +422,8 @@ async def save_inventory(
                 updated_at=datetime.datetime.utcnow(),
                 is_deleted=False,
                 employee=data.employee,
+                is_add_to_coding=bool(
+                    getattr(data, "is_add_to_coding", False)),
             )
 
             db.add(new_record)
@@ -434,12 +433,66 @@ async def save_inventory(
             record = new_record
 
         # ------------------------------------------------------
+        # سويتش «تحديث التكويد»: صنف لكل سطر بالاسم وسعر الجملة فقط
+        # ------------------------------------------------------
+        _coding_sync = []
+        if getattr(data, "is_add_to_coding", False):
+            if not (
+                items_store.section_may_edit_prices("inventory", _profile)
+                and "wholesale_price" in items_store.section_visible_prices(
+                    "inventory", _profile)
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="ليس لديك صلاحية تعديل أسعار الأصناف",
+                )
+            _unit_default = getattr(data, "default_unit", None)
+            for _line in items_json:
+                _row, _act = await items_store.upsert_item_from_document(
+                    db,
+                    data.company_code,
+                    _line.get("code"),
+                    _line.get("name"),
+                    _line.get("wholesalePrice"),
+                    _unit_default,
+                )
+                if _row is not None:
+                    _coding_sync.append((_row, _act))
+            if _coding_sync:
+                db.add(AuditLog(
+                    event_id=str(uuid.uuid4()),
+                    company_code=data.company_code,
+                    branch_code=data.branch_code or "",
+                    actor_uid=str(_profile.get("uid") or ""),
+                    actor_email=str(_profile.get("email") or ""),
+                    actor_name=str(_profile.get("name") or ""),
+                    section="التكويد",
+                    action="update",
+                    entity_id="items",
+                    details={
+                        "source": "inventory",
+                        "codes": [r.code for r, _ in _coding_sync],
+                    },
+                ))
+
+        # ------------------------------------------------------
         # حفظ
         # ------------------------------------------------------
 
         await db.commit()
 
         await db.refresh(record)
+
+        # بث تغييرات الأصناف بعد الحفظ (نفس حدث التكويد)
+        for _row, _act in _coding_sync:
+            await manager.broadcast(
+                data.company_code,
+                {
+                    "type": "coding",
+                    "action": _act,
+                    "data": items_store.serialize_item(_row, action=_act),
+                },
+            )
 
         record_id = str(record.id)
 

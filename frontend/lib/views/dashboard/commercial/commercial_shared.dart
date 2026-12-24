@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/commercial/commercial_shared.dart
+import '../../../services/item_price.dart';
 import '../../widgets/last_updated_label.dart';
 import '../../widgets/page_refresh_button.dart';
 import '../../../services/cache_partitions.dart';
@@ -185,24 +186,31 @@ class ReturnLine {
   final TextEditingController code;
   final TextEditingController name;
   final TextEditingController qty;
+  // سعر السطر: بيبدأ من سعر الفاتورة/الكتالوج ويتعدل بصلاحية تغيير سعر البيع
+  final TextEditingController price;
   final FocusNode nameFocus = FocusNode();
   final FocusNode qtyFocus = FocusNode();
+  final FocusNode priceFocus = FocusNode();
 
   ReturnLine({this.product, double quantity = 0})
       : code = TextEditingController(text: '${product?['code'] ?? ''}'),
         name = TextEditingController(text: '${product?['name'] ?? ''}'),
-        qty = TextEditingController(text: quantity == 0 ? '' : '$quantity');
+        qty = TextEditingController(text: quantity == 0 ? '' : '$quantity'),
+        price = TextEditingController(
+            text: '${product?['price'] ?? (product == null ? '' : (catalogPriceField(product, 'selling_price', 'sales') ?? ''))}');
 
   // يحسب مبلغ سطر المرتجع
-  double get amount => n(qty.text) * n(product?['price']);
+  double get amount => n(qty.text) * n(price.text);
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   void dispose() {
     code.dispose();
     name.dispose();
     qty.dispose();
+    price.dispose();
     nameFocus.dispose();
     qtyFocus.dispose();
+    priceFocus.dispose();
   }
 }
 

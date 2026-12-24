@@ -266,6 +266,160 @@ class CodingRecord(Base):
 
 
 # ==========================================
+# 3.5 جدول الأصناف المستقل (Items)
+# ==========================================
+# الأصناف كانت قسمًا داخل coding_records، وبقيت جدولًا مستقلًا بأسعاره
+# الأربعة ووحدة القياس. نفس دلالات التكويد محفوظة: حذف ناعم، توقيت تعديل،
+# cost_pending، وفهرس فريد على (الشركة، الكود) يمنع تكرار كود الصنف.
+class Item(Base):
+    __tablename__ = "items"
+
+    id = Column(
+        Integer,
+        primary_key=True,
+        index=True,
+        autoincrement=True,
+    )
+
+    company_code = Column(
+        String(50),
+        nullable=False,
+        index=True,
+    )
+
+    code = Column(
+        String(50),
+        nullable=False,
+    )
+
+    name = Column(
+        String(255),
+        nullable=False,
+    )
+
+    barcode = Column(
+        String(100),
+        default="",
+    )
+
+    # وحدة القياس: نص حر والقيمة الافتراضية «قطعة»
+    unit = Column(
+        String(30),
+        nullable=False,
+        default="قطعة",
+        server_default="قطعة",
+    )
+
+    wholesale_price = Column(
+        Float,
+        default=0.0,
+    )
+
+    # نص جملة وعرض خاص: يبدأان NULL (غير محدد) لا صفرًا،
+    # ولا يدخلان في أي معادلة قائمة.
+    half_wholesale_price = Column(
+        Float,
+        nullable=True,
+        default=None,
+    )
+
+    offer_price = Column(
+        Float,
+        nullable=True,
+        default=None,
+    )
+
+    # True = السعر "غير محدد": سجَّل الصنفَ من لا يملك حق
+    # التكلفة فحُجب عنه حقل السعر، فالصفر المخزن غياب قيمة لا
+    # صفراً مصرَّحاً به. يُزال فقط عند حفظ سعر صراحةً من مستخدم
+    # يملك الحق (بما فيه صفر صريح مقصود).
+    cost_pending = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
+
+    selling_price = Column(
+        Float,
+        default=0.0,
+    )
+
+    profit_margin = Column(
+        Float,
+        default=0.0,
+    )
+
+    profit_percent = Column(
+        Float,
+        default=0.0,
+    )
+
+    # الفرق والنسبة: محسوبان ومخزنان، يتحدثان مع أي تغيير في أي سعر.
+    # الفرق = سعر البيع − سعر الجملة.
+    # النسبة = الفرق ÷ سعر البيع × 100، وNULL لو سعر البيع صفر أو أي سعر غير محدد.
+    price_diff = Column(
+        Float,
+        nullable=True,
+        default=None,
+    )
+
+    margin_percent = Column(
+        Float,
+        nullable=True,
+        default=None,
+    )
+
+    # نفس الحساب لكل سعر من الأسعار الأخرى مقابل سعر الجملة
+    half_wholesale_diff = Column(Float, nullable=True, default=None)
+    half_wholesale_pct = Column(Float, nullable=True, default=None)
+    offer_diff = Column(Float, nullable=True, default=None)
+    offer_pct = Column(Float, nullable=True, default=None)
+
+    # وقت آخر تعديل
+    updated_at = Column(
+        DateTime,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    # Soft Delete
+    #
+    # False = الصنف طبيعي ويظهر للمستخدم
+    # True  = الصنف محذوف ويجب حذفه من Hive
+    is_deleted = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
+
+    __table_args__ = (
+        # كود الصنف واحد لكل شركة: تكراره معناه رصيد متفرق على صنفين
+        Index(
+            'idx_items_company_code_unique',
+            'company_code',
+            'code',
+            unique=True,
+        ),
+
+        # تسريع /items/changes
+        Index(
+            'idx_items_changes',
+            'company_code',
+            'updated_at',
+        ),
+
+        # تسريع /items/list التي تستبعد المحذوف
+        Index(
+            'idx_items_active',
+            'company_code',
+            'is_deleted',
+        ),
+    )
+
+
+# ==========================================
 # 4. جدول اليوميات (Transactions)
 # ==========================================
 # جدول المعاملات اليومية (اليوميات)
@@ -457,6 +611,14 @@ class InventoryRecord(Base):
     serial = Column(
         Integer,
         nullable=True,
+    )
+
+    # سويتش «تحديث التكويد» على الإذن (تحديث/إنشاء صنف بالاسم وسعر الجملة)
+    is_add_to_coding = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
     )
 
     employee = Column(

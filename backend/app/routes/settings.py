@@ -5,6 +5,12 @@ from sqlalchemy import select
 
 from app.core.database import get_db
 from app.core.models import CodingRecord
+from app.core.items_store import (
+    ITEM_CATEGORY,
+    add_or_reactivate_item,
+    list_items,
+    visible_prices,
+)
 from app.core.permissions import (
     require_any_section_permission,
     require_section_permission,
@@ -15,7 +21,7 @@ from app.core.permissions import (
 _GET_CODES_VIEW_CHECKS = [
     ("التكويد", "معاينة"),
     ("حركة الخزينة", "المعاينة"), ("حركة الخزينة", "ادخال اذون"),
-    ("حسابات الموردين", "معاينة"), ("حسابات الموردين", "اضافة"),
+    ("المشتريات", "معاينة"), ("المشتريات", "اضافة"),
     ("تسويات الموردين", "معاينة"), ("تسويات الموردين", "إضافة"),
     ("حركة الجرد", "معاينة"), ("حركة الجرد", "اضافة"),
     ("المبيعات", "معاينة"), ("المبيعات", "إضافة"),
@@ -93,6 +99,13 @@ async def add_coding_item(
         item.category, "اضافة صنف"
     )
     require_section_permission(request, _CATEGORY, _permission_key)
+
+    # الأصناف في جدولها المستقل: نفس مسار الإعدادات يكتب هناك
+    if item.category == ITEM_CATEGORY:
+        return await add_or_reactivate_item(
+            db, item.company_code, item.code, item.name
+        )
+
     try:
         # ------------------------------------------------------
         # البحث عن الكود حتى لو كان Soft Deleted
@@ -137,8 +150,10 @@ async def add_coding_item(
                 existing.profit_percent = 0.0
                 # خط الأساس كان يصفّر السعر عند إعادة التفعيل،
                 # فالصنف العائد بلا سعر معروف: يُوسَم "غير محدد"
-                # حتى يحدده صاحب الحق (لا إبطال لسعر قائم)
-                existing.cost_pending = item.category == "items"
+                # حتى يحدده صاحب الحق (لا إبطال لسعر قائم).
+                # الأصناف بتتحوّل لجدولها قبل هنا، فمافيش قسم بيوصل
+                # للنقطة دي بعلامة تكلفة: القيمة false صريحة.
+                existing.cost_pending = False
 
                 existing.is_deleted = False
 
@@ -228,9 +243,9 @@ async def add_coding_item(
             profit_margin=0.0,
             profit_percent=0.0,
 
-            # لا مدخل سعر في هذه النقطة إطلاقاً: صنف جديد
-            # يُوسَم "غير محدد" أياً كان المنشئ
-            cost_pending=item.category == "items",
+            # لا مدخل سعر في هذه النقطة إطلاقاً (الأصناف بتتحوّل
+            # لجدولها قبل هنا) فمافيش قسم بيوصل بعلامة تكلفة.
+            cost_pending=False,
 
             updated_at=datetime.datetime.utcnow(),
 
@@ -326,6 +341,14 @@ async def get_coding_items(
     ) != str(company_code):
         raise HTTPException(status_code=403, detail="غير مصرح لهذه الشركة")
     require_any_section_permission(request, _GET_CODES_VIEW_CHECKS)
+
+    # الأصناف تُقرأ من جدولها المستقل (نفس شكل الرد: كود واسم)
+    if category == ITEM_CATEGORY:
+        rows = await list_items(
+            db, company_code, visible_prices(_profile)
+        )
+        return [{"code": row["code"], "name": row["name"]} for row in rows]
+
     try:
         stmt = (
             select(CodingRecord)

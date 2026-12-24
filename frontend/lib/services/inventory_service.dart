@@ -264,7 +264,9 @@ class InventoryService {
         // الجملة حقله مخفي، فيسجّل الصنف أولاً من شاشة التكويد.
         if (missingCodes.isNotEmpty &&
             !(PermissionsService().canAddCodingItem &&
-                PermissionsService().canViewCostPrices)) {
+                PermissionsService()
+            .visiblePricesFor('inventory')
+            .contains('wholesale_price'))) {
           return {
             'success': false,
             'error': 'الأصناف التالية غير موجودة في التكويد: '
@@ -1273,7 +1275,9 @@ class InventoryService {
 
         map['is_deleted'] = false;
         map['sync_status'] = 'pending';
-        if (!PermissionsService().canViewCostPrices) {
+        if (!PermissionsService()
+            .visiblePricesFor('inventory')
+            .contains('wholesale_price')) {
           _stripCosts(map);
         }
 

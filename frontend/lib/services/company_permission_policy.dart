@@ -44,7 +44,10 @@ class CompanyPermissionPolicy {
     if (value is! Map) return result;
     for (final section in value.entries) {
       if (section.key is! String || section.value is! Map) continue;
-      final category = section.key as String;
+      // اسم القسم القانوني: «حسابات الموردين» تتحسب «المشتريات»، وإلا
+      // تقاطع سقف الشركة مع صلاحيات المستخدم بيطلع فاضي ويقفل المستخدم
+      final category =
+          PermissionHierarchy.canonicalSection(section.key as String);
       final entries = section.value as Map;
       for (final entry in entries.entries) {
         if (entry.key is String &&

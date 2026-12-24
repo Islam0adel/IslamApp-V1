@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/theme.dart';
 import '../../services/cache_partitions.dart';
 import '../../services/page_defaults_service.dart';
+import '../../services/item_price.dart';
 import '../../services/permissions_service.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/glass_dropdown.dart';
@@ -70,15 +71,18 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
       _FieldSpec('cashier', 'الكاشير', 'people', 'name', Icons.point_of_sale_rounded),
       _FieldSpec('method', 'طريقة الدفع', 'methods', 'name', Icons.payments_rounded),
       _FieldSpec('safe', 'الخزينة', 'safes', 'name', Icons.savings_rounded),
+      _FieldSpec('price', 'السعر الافتراضي', 'prices', 'key', Icons.sell_rounded),
     ]),
     // المرتجعات: الفرع إجباري من الشاشة السابقة، والعميل بيجي من الفاتورة
     _PageSpec('returns', 'مرتجعات', Icons.assignment_return_rounded, [
       _FieldSpec('store', 'المخزن', 'stores', 'code', Icons.warehouse_rounded),
+      _FieldSpec('price', 'السعر الافتراضي', 'prices', 'key', Icons.sell_rounded),
     ]),
     _PageSpec('purchases', 'مشتريات', Icons.shopping_cart_rounded, [
       _FieldSpec('branch', 'الفرع', 'branches', 'code', Icons.account_tree_rounded),
       _FieldSpec('store', 'المخزن', 'stores', 'code', Icons.warehouse_rounded),
       _FieldSpec('supplier', 'المورد', 'suppliers', 'code', Icons.local_shipping_rounded),
+      _FieldSpec('price', 'السعر الافتراضي', 'prices', 'key', Icons.sell_rounded),
     ]),
     _PageSpec('collections', 'تحصيلات', Icons.receipt_long_rounded, [
       _FieldSpec('branch', 'الفرع', 'branches', 'code', Icons.account_tree_rounded),
@@ -107,6 +111,7 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
       _FieldSpec('branch', 'الفرع', 'branches', 'code', Icons.account_tree_rounded),
       _FieldSpec('store', 'المخزن', 'stores', 'code', Icons.warehouse_rounded),
       _FieldSpec('inventory_type', 'النوع', 'inventory_types', 'name', Icons.swap_vert_rounded),
+      _FieldSpec('price', 'السعر الافتراضي', 'prices', 'key', Icons.sell_rounded),
     ]),
     _PageSpec('journal', 'اليومية', Icons.menu_book_rounded, [
       _FieldSpec('safe', 'الخزينة', 'safes', 'name', Icons.savings_rounded),
@@ -116,6 +121,9 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
 
   bool _loading = true;
   bool _saving = false;
+
+  // الوحدة الافتراضية للأصناف الجديدة (تبويب الكود)
+  String _defaultUnit = 'قطعة';
   String _userKey = '';
   Map<String, dynamic> _data = <String, dynamic>{};
 
@@ -225,6 +233,13 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
         _weightDigitsController.text = '${code.weightDigits}';
         _reservedController.text = '${code.reservedDigits}';
         _decimalsController.text = '${code.decimals}';
+        final savedUnit = data['code'] is Map
+            ? (data['code'] as Map)['unit']?.toString()
+            : null;
+        // «وزن» قيمة قديمة محفوظة: تُقرأ «كيلو»
+        final normalized = savedUnit == 'وزن' ? 'كيلو' : savedUnit;
+        _defaultUnit =
+            (normalized == 'كيلو' || normalized == 'قطعة') ? normalized! : 'قطعة';
         _loading = false;
       });
     });
@@ -276,7 +291,10 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
     }
     setState(() => _saving = true);
     final data = Map<String, dynamic>.from(_data);
-    data['code'] = _codeFromFields().toMap();
+    data['code'] = {
+      ..._codeFromFields().toMap(),
+      'unit': _defaultUnit,
+    };
     await PageDefaultsService().save(
       companyCode: widget.companyCode,
       userKey: _userKey,
@@ -315,6 +333,29 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
 
   // خيارات الحقل حسب مصدره، مع تصفية المخازن بالفرع المختار
   List<JMap> _optionsFor(String pageKey, _FieldSpec field) {
+    // الأسعار خيارات ثابتة مصفّاة بصلاحيات العرض، مش من كتالوج
+    if (field.source == 'prices') {
+      // المشتريات والجرد تقييمهما بالتكلفة: الخيار الوحيد سعر الجملة
+      if (pageKey == 'purchases' || pageKey == 'inventory') {
+        return [
+          <String, dynamic>{
+            'key': 'wholesale_price',
+            'label': 'سعر الجملة',
+          },
+        ];
+      }
+      return [
+        for (final price in allowedItemPrices())
+          <String, dynamic>{'key': price.field, 'label': price.label},
+      ];
+    }
+    // وحدات القياس: قيمتان فقط (نفس قيم الخادم)
+    if (field.source == 'units') {
+      return [
+        <String, dynamic>{'key': 'قطعة', 'label': 'قطعة'},
+        <String, dynamic>{'key': 'وزن', 'label': 'وزن'},
+      ];
+    }
     final source = _catalogs[field.source] ?? const <JMap>[];
     if (field.source != 'stores') return source;
     final branch = _pageMap(pageKey)[field.branchKey]?.toString();
@@ -479,8 +520,7 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       children: [
         Text(
-          'الكود الداخلي ملصق: كود الصنف في التكويد، والوزن بيتقري وقت الإدخال. '
-          'الإعدادات دي بتحدد أطوال الأجزاء، ومش بتأثر على أي صفحة لحد ما نوصّلها.',
+          'الكود الداخلي ملصق: كود الصنف في التكويد، والوزن يقرأ وقت الإدخال. ',
           style: TextStyle(
             color: AppTheme.textHintFor(context),
             fontSize: 12,
@@ -549,6 +589,23 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
               _resultRow('نموذج كود الصنف', code.sampleItemCode),
               _resultRow('نموذج الملصق', code.sampleLabel),
             ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        GlassCard(
+          padding: const EdgeInsets.all(14),
+          child: DropdownButtonFormField<String>(
+            initialValue: _defaultUnit,
+            decoration: const InputDecoration(
+              labelText: 'الوحدة الافتراضية',
+              isDense: true,
+            ),
+            items: const [
+              DropdownMenuItem(value: 'قطعة', child: Text('قطعة')),
+              DropdownMenuItem(value: 'كيلو', child: Text('كيلو')),
+            ],
+            onChanged: (value) =>
+                setState(() => _defaultUnit = value ?? 'قطعة'),
           ),
         ),
         const SizedBox(height: 14),
