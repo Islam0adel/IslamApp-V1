@@ -2,9 +2,12 @@
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 import '../../services/page_defaults_service.dart';
+import '../../services/item_price.dart';
 import '../../services/item_code_reader.dart';
 
 import '../widgets/glass_dropdown.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import 'package:intl/intl.dart';
@@ -122,6 +125,11 @@ class _SupplierPageState extends State<SupplierPage> {
     restore: _draftRestore,
   );
 
+  // اشتراك صندوق المشتريات: تحديث الكتالوج/القوائم عند وصول فاتورة
+  // من جهاز آخر — بدون لمس سطور الفاتورة المدخلة
+  StreamSubscription? _supplierBoxSub;
+  Timer? _supplierBoxDebounce;
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -138,6 +146,12 @@ class _SupplierPageState extends State<SupplierPage> {
       _draft.load().then((_) {
         if (mounted) setState(() {});
       });
+    });
+    _supplierBoxSub =
+        CachePartitions.box('supplier_box').watch().listen((_) {
+      _supplierBoxDebounce?.cancel();
+      _supplierBoxDebounce = Timer(
+          const Duration(milliseconds: 400), _onSupplierBoxChanged);
     });
   }
 
@@ -176,6 +190,8 @@ class _SupplierPageState extends State<SupplierPage> {
       'add_to_store': _isAddToStore,
       'is_return': _isReturn,
       'add_to_coding': _isAddToCoding,
+      'default_unit': PageDefaultsService().valueOf(
+          widget.companyCode, 'code', 'unit'),
       'discount_pct': _discountPercentController.text,
       'discount_amount': _discountAmountController.text,
       'items': items,
@@ -481,6 +497,13 @@ class _SupplierPageState extends State<SupplierPage> {
   // تحميل قائمة الأصناف للاقتراحات (من التكويد)
   // ============================================================
   // يحمّل قائمة الأصناف للبحث
+  // يتفاعل مع تغيير صندوق المشتريات من جهاز آخر
+  void _onSupplierBoxChanged() {
+    if (!mounted || _isSaving) return;
+    // كتالوج الأصناف وقوائم الاختيار فقط؛ الإدخال الحالي ما يتلمسش
+    unawaited(_loadItemsLookup());
+  }
+
   Future<void> _loadItemsLookup() async {
     return CachePartitions.run(() async {
       try {
@@ -885,7 +908,12 @@ class _SupplierPageState extends State<SupplierPage> {
 
           final name = value['name']?.toString() ?? '';
 
-          final price = double.tryParse(
+          final price = savedPagePrice(
+                widget.companyCode,
+                'purchases',
+                Map<String, dynamic>.from(value),
+              ) ??
+              double.tryParse(
                 value['wholesale_price']?.toString() ??
                     value['wholesalePrice']?.toString() ??
                     '0',
@@ -963,7 +991,13 @@ class _SupplierPageState extends State<SupplierPage> {
 
     final code = item['code'] ?? '';
     final name = item['name'] ?? '';
-    final price = double.tryParse(item['wholesale_price'] ?? '0') ?? 0.0;
+    final price = savedPagePrice(
+          widget.companyCode,
+          'purchases',
+          Map<String, dynamic>.from(item),
+        ) ??
+        double.tryParse(item['wholesale_price'] ?? '0') ??
+        0.0;
 
     setState(() {
       _items[rowIndex].code = code;
@@ -1165,6 +1199,8 @@ class _SupplierPageState extends State<SupplierPage> {
           isAddToStore: _isAddToStore,
 
           isAddToCoding: _isAddToCoding,
+          defaultUnit: PageDefaultsService()
+              .valueOf(widget.companyCode, 'code', 'unit'),
 
           employee:
               (widget.userName != null && widget.userName!.trim().isNotEmpty)
@@ -1519,7 +1555,7 @@ class _SupplierPageState extends State<SupplierPage> {
         SizedBox(
           width: colWidth,
           child: Text(
-            PermissionsService().canViewCostPrices
+            PermissionsService().visiblePricesFor('purchases').contains('wholesale_price')
                 ? item.total.toStringAsFixed(
                     2,
                   )
@@ -1691,7 +1727,7 @@ class _SupplierPageState extends State<SupplierPage> {
           child: Text(
             // إجمالي السطر مشتق من سعر الجملة: مخفي لمن لا
             // يملك حق التكلفة (لا صفر مضلل)
-            PermissionsService().canViewCostPrices
+            PermissionsService().visiblePricesFor('purchases').contains('wholesale_price')
                 ? item.total.toStringAsFixed(
                     2,
                   )
@@ -1743,7 +1779,7 @@ class _SupplierPageState extends State<SupplierPage> {
     // سعر الجملة وإجمالي البند لا يظهران ولا يُدخَّلان لمن لا
     // يملك حق التكلفة: الخادم يحسبهما من كتالوج التكويد
     if ((field == 'price' || field == 'total') &&
-        !PermissionsService().canViewCostPrices) {
+        !(PermissionsService().visiblePricesFor('purchases').contains('wholesale_price'))) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Center(
@@ -1759,7 +1795,7 @@ class _SupplierPageState extends State<SupplierPage> {
       );
     }
 
-    return Padding(
+    final priceField = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: TextFormField(
         controller: _controllers[rowIndex][fieldIndex],
@@ -1796,6 +1832,47 @@ class _SupplierPageState extends State<SupplierPage> {
         ),
       ),
     );
+
+    // قائمة الأسعار المسموحة في المشتريات (بمفاتيح قسم المشتريات)
+    if (field != 'price') return priceField;
+    final options = allowedItemPricesFor('purchases');
+    if (options.length < 2) return priceField;
+    return Row(children: [
+      Expanded(child: priceField),
+      PopupMenuButton<String>(
+        tooltip: 'اختيار السعر',
+        padding: EdgeInsets.zero,
+        icon: const Icon(Icons.arrow_drop_down, size: 18),
+        onSelected: (picked) {
+          final item = _items[rowIndex];
+          for (final price in options) {
+            if (price.field != picked) continue;
+            final cached = _itemsLookup.firstWhere(
+              (row) => row['code'] == item.code,
+              orElse: () => const <String, String>{},
+            );
+            final value = itemPriceOf(
+                Map<String, dynamic>.from(cached), price,
+                section: 'purchases');
+            if (value != null && mounted) {
+              setState(() {
+                _controllers[rowIndex][3].text = value.toString();
+                _updateItem(rowIndex, 3, value.toString());
+              });
+            }
+            break;
+          }
+        },
+        itemBuilder: (context) => [
+          for (final price in options)
+            PopupMenuItem<String>(
+              value: price.field,
+              child: Text(price.label,
+                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 13)),
+            ),
+        ],
+      ),
+    ]);
   }
 
   // ============================================================
@@ -1943,7 +2020,7 @@ class _SupplierPageState extends State<SupplierPage> {
 
     // رصيد المورد مشتق من إجماليات الفواتير (أسعار جملة):
     // مخفي لمن لا يملك حق التكلفة
-    if (!PermissionsService().canViewCostPrices) {
+    if (!(PermissionsService().visiblePricesFor('purchases').contains('wholesale_price'))) {
       return const SizedBox.shrink();
     }
 
@@ -2134,6 +2211,11 @@ class _SupplierPageState extends State<SupplierPage> {
 
   // يبني مفتاح الإضافة للترميز
   Widget _buildAddToCodingToggle() {
+    // السويتش يحتاج مفتاح تعديل المشتريات **و** عرض سعر الجملة فيها:
+    // مينفعش حد يشغّل سويتش بيكتب سعر مش شايفه
+    if (!PermissionsService().canToggleCodingSync('purchases')) {
+      return const SizedBox.shrink();
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -2585,7 +2667,7 @@ class _SupplierPageState extends State<SupplierPage> {
                         // الخصم والإجمالي مشتقان من أسعار
                         // الجملة: يُخفيان تماماً لمن لا يملك
                         // حق التكلفة (الخادم يحسب من الكتالوج)
-                        if (PermissionsService().canViewCostPrices)
+                        if (PermissionsService().visiblePricesFor('purchases').contains('wholesale_price'))
                           GlassCard(
                             child: Container(
                               padding: const EdgeInsets.all(
@@ -2819,7 +2901,7 @@ class _SupplierPageState extends State<SupplierPage> {
   String netTotalText() {
     // سياسة الصلاحيات: الإجمالي لا يظهر لمن لا يملك حق التكلفة،
     // ولا يُعرض صفر مضلل بدلاً منه
-    if (!PermissionsService().canViewCostPrices) {
+    if (!(PermissionsService().visiblePricesFor('purchases').contains('wholesale_price'))) {
       return '—';
     }
     return (_totalAmount - _discountAmount).toStringAsFixed(
@@ -2834,6 +2916,8 @@ class _SupplierPageState extends State<SupplierPage> {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _supplierBoxSub?.cancel();
+    _supplierBoxDebounce?.cancel();
     _draft.flushNow();
     _draft.dispose();
     for (final row in _controllers) {

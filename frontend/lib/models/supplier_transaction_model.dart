@@ -83,6 +83,9 @@ class SupplierTransactionModel {
   // ✅ هل يتم تحديث / إضافة الصنف في التكويد؟
   bool isAddToCoding;
 
+  // الوحدة الافتراضية للأصناف الجديدة (من افتراضيات الصفحة)
+  String? defaultUnit;
+
   String employee;
 
   List<SupplierItem> items;
@@ -113,6 +116,7 @@ class SupplierTransactionModel {
 
     // ✅ افتراضياً لا يتم إضافة/تعديل التكويد
     this.isAddToCoding = false,
+    this.defaultUnit,
     this.employee = 'غير محدد',
     this.items = const [],
     this.totalAmount = 0.0,
@@ -146,6 +150,7 @@ class SupplierTransactionModel {
 
         // ✅ جديد
         'is_add_to_coding': isAddToCoding,
+        if (defaultUnit != null) 'default_unit': defaultUnit,
 
         'employee': employee,
 

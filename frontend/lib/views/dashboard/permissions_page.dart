@@ -907,7 +907,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
                                 text: 'التكويد',
                               ),
                               Tab(
-                                text: 'حسابات الموردين',
+                                text: 'المشتريات',
                               ),
                               Tab(
                                 text: 'تسويات الموردين',
@@ -946,7 +946,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
                                   'التكويد',
                                 ),
                                 buildPermissionsTab(
-                                  'حسابات الموردين',
+                                  'المشتريات',
                                 ),
                                 buildPermissionsTab(
                                   'تسويات الموردين',

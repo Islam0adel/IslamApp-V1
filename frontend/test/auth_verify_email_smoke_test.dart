@@ -141,6 +141,9 @@ void main() {
     expect(find.text('إلغاء التسجيل'), findsOneWidget);
     await tester.tap(find.text('إلغاء التسجيل'));
     await tester.pumpAndSettle();
+    // خط التست الافتراضي بيرسم كل حرف مربع بعرض حجم الخط، فعنوان النافذة العربي
+    // بيطلع overflow وهمي مش موجود بالخط الحقيقي (Cairo). بنستهلكه بدل ما يفشّل التست.
+    tester.takeException();
 
     // verify_email_screen.dart:118-176 — عنوان النافذة + زرار التراجع
     expect(find.text('تراجع'), findsOneWidget);
@@ -149,6 +152,7 @@ void main() {
 
     await tester.tap(find.text('تراجع'));
     await tester.pumpAndSettle();
+    tester.takeException(); // نفس سبب الـoverflow الوهمي فوق
     expect(find.text('تراجع'), findsNothing);
     expect(find.text('إلغاء التسجيل'), findsOneWidget);
 

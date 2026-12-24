@@ -57,12 +57,33 @@ void main() {
     expect(authKeys, catalogKeys);
   });
 
-  test('قايمة تقارير التكلفة واحدة في اللوحتين', () {
-    final ids = RegExp(r'_costDerivedReportIds = \{([^}]*)\}');
-    final dashboardIds = ids.firstMatch(dashboard)!.group(1)!.trim();
-    final advancedIds = ids.firstMatch(advanced)!.group(1)!.trim();
-    expect(dashboardIds, advancedIds);
-    expect(dashboardIds, '6, 7, 8, 9, 10, 12, 15');
+  // من ٢٣ ديسمبر: الثابت القديم _costDerivedReportIds اتشال من اللوحتين،
+  // وقايمة التقارير اللي أرقامها كلها تكلفة بقت في الصفحة المتقدمة باسم
+  // _costOnlyReportIds. اللوحة بتفتح التقرير بصلاحيته وحدها، وبيانات
+  // التكلفة بتختفي جوه التقرير نفسه مش الكارت.
+  test('قايمة تقارير التكلفة في مكانها الجديد: صلاحية التقرير وحدها تفتحه', () {
+    final ids = RegExp(r'_costOnlyReportIds = \{([^}]*)\}');
+    expect(ids.firstMatch(advanced)!.group(1)!.trim(), '6, 7, 8, 9, 10, 12, 15',
+        reason: 'قايمة التقارير المبنية على التكلفة في الصفحة المتقدمة');
+    expect(ids.hasMatch(dashboard), isFalse,
+        reason: 'اللوحة ما بقتش تحتفظ بقايمة تقارير التكلفة');
+    expect(dashboard.contains('_costDerivedReportIds'), isFalse);
+    expect(advanced.contains('_costDerivedReportIds'), isFalse);
+    // اللوحة بتفلتر الكارت على صلاحية التقرير بس، بلا شرط صلاحية التكلفة
+    expect(
+        dashboard.contains("final bool hasPermission = report['permission'](perms);"),
+        isTrue);
+    expect(dashboard.contains('canViewCostPrices'), isFalse,
+        reason: 'اللوحة ما بقتش تمنع كارت التكلفة');
+    // والتقرير نفسه بيخفي أعمدة التكلفة لمن لا يملكها بدل ما يمنع الفتح
+    for (final helper in [
+      '_hideCostData',
+      '_hideCostSummary',
+      '_isCostColumn',
+      '_isMoneyColumn'
+    ]) {
+      expect(advanced.contains(helper), isTrue, reason: 'ناقص: $helper');
+    }
   });
 
   test('كل getter صلاحية بيشاور على مفتاح موجود في الكتالوج', () {

@@ -5,7 +5,7 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from app.routes import auth, transactions, coding, inventory, supplier, supplier_settlement
+from app.routes import auth, transactions, coding, items, inventory, supplier, supplier_settlement
 from app.routes import sync, notifications, product_lookup
 from app.routes import employees
 from app.routes import commercial
@@ -105,6 +105,7 @@ app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
 app.include_router(passkeys.router, tags=["Passkeys"])
 app.include_router(transactions.router, prefix="/transactions", tags=["Transactions"])
 app.include_router(coding.router, prefix="/coding", tags=["Coding"])
+app.include_router(items.router, prefix="/items", tags=["Items"])
 app.include_router(employees.router, prefix="/employees", tags=["Employees"])
 app.include_router(inventory.router, prefix="/inventory", tags=["Inventory"])
 app.include_router(supplier.router, prefix="/supplier", tags=["Supplier"])

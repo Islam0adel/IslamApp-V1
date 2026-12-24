@@ -18,6 +18,7 @@ import '../../../services/form_draft_store.dart';
 import '../../../services/page_defaults_service.dart';
 import '../../widgets/transaction_date_field.dart';
 import '../../../services/item_code_reader.dart';
+import '../../../services/item_price.dart';
 import 'commercial_shared.dart';
 
 // صفحة فاتورة المبيعات
@@ -240,6 +241,10 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   // ───────────────────────── دورة الحياة ─────────────────────────
+  // اشتراك صندوق المبيعات: فاتورة من جهاز آخر تظهر بدون إعادة تحميل
+  StreamSubscription? _salesBoxSub;
+  Timer? _salesBoxDebounce;
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -247,6 +252,12 @@ class _SalesPageState extends State<SalesPage> {
     _catalogSubscription = CachePartitions.box('coding_box')
         .watch()
         .listen((_) => _onCatalogChanged());
+    _salesBoxSub =
+        CachePartitions.box('sales_box').watch().listen((_) {
+      _salesBoxDebounce?.cancel();
+      _salesBoxDebounce = Timer(
+          const Duration(milliseconds: 400), _onSalesBoxChanged);
+    });
     _load();
   }
 
@@ -295,6 +306,8 @@ class _SalesPageState extends State<SalesPage> {
     for (final p in _payments) {
       p.dispose();
     }
+    _salesBoxSub?.cancel();
+    _salesBoxDebounce?.cancel();
     super.dispose();
   }
 
@@ -315,6 +328,15 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   // يحمّل بيانات الشاشة
+  // يتفاعل مع تغيير صندوق المبيعات من جهاز آخر
+  void _onSalesBoxChanged() {
+    if (!mounted) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    // ما نعيدش التحميل لو فيه سطور مدخلة (نموذج مفتوح)
+    if (_lines.isNotEmpty) return;
+    unawaited(_load());
+  }
+
   Future<void> _load() async {
     return CachePartitions.run(() async {
       final company = widget.companyCode;
@@ -631,8 +653,13 @@ class _SalesPageState extends State<SalesPage> {
     line.name.text = '${product['name'] ?? ''}';
     if (quantity != null) line.qty.text = plain(quantity);
     if (!sameProduct || oldPrice.isEmpty) {
-      line.price.text =
-          plain(n(product['selling_price'] ?? product['sellingPrice']));
+      // السعر المختار في الافتراضيات، وإلا سعر البيع زي الأصل
+      line.price.text = plain(
+          savedPagePrice(widget.companyCode, 'sales', product) ??
+              n(catalogPriceField(
+                  Map<String, dynamic>.from(product),
+                  'selling_price',
+                  'sales')));
     }
     if (mounted) setState(() {});
     if (focusQty) {
@@ -1055,16 +1082,58 @@ class _SalesPageState extends State<SalesPage> {
           ? line.priceFocus.requestFocus()
           : _finishLine(line));
 
+  // يبني قائمة اختيار السعر (الأسعار المسموحة للمستخدم فقط)
+  Widget _pricePicker(SaleLine line) {
+    // القائمة بمفاتيح العرض وحدها: السعر اللي له صلاحية رؤيته يظهر،
+    // وقرار «تغيير سعر البيع» بيطبّقه الخادم عند الحفظ (403).
+    final options = allowedItemPricesFor('sales');
+    if (options.length < 2) return const SizedBox.shrink();
+    return PopupMenuButton<String>(
+      tooltip: 'اختيار السعر',
+      padding: EdgeInsets.zero,
+      icon: const Icon(Icons.arrow_drop_down, size: 18),
+      onSelected: (field) {
+        for (final price in options) {
+          if (price.field != field) continue;
+          final value =
+              itemPriceOf(line.product, price, section: 'sales');
+          if (value != null && mounted) {
+            setState(() {
+              line.price.text = plain(value);
+            });
+          }
+          break;
+        }
+      },
+      itemBuilder: (context) => [
+        for (final price in options)
+          PopupMenuItem<String>(
+            value: price.field,
+            child: Text(price.label,
+                style: const TextStyle(fontFamily: 'Cairo', fontSize: 13)),
+          ),
+      ],
+    );
+  }
+
   // يبني حقل السعر
-  Widget _priceField(SaleLine line, {required bool compact}) => _saleCell(
-      label: 'سعر البيع',
-      compact: compact,
-      controller: line.price,
-      focusNode: line.priceFocus,
-      keyboard: const TextInputType.numberWithOptions(decimal: true),
-      enabled: PermissionsService().canChangeSellingPrice,
-      action: TextInputAction.done,
-      onSubmitted: (_) => _finishLine(line));
+  Widget _priceField(SaleLine line, {required bool compact}) => Row(
+        children: [
+          Expanded(
+            child: _saleCell(
+                label: 'السعر',
+                compact: compact,
+                controller: line.price,
+                focusNode: line.priceFocus,
+                keyboard:
+                    const TextInputType.numberWithOptions(decimal: true),
+                enabled: PermissionsService().canChangeSellingPrice,
+                action: TextInputAction.done,
+                onSubmitted: (_) => _finishLine(line)),
+          ),
+          _pricePicker(line),
+        ],
+      );
 
   // يبني مربع إجمالي السطر
   Widget _totalBox(SaleLine line) => InputDecorator(
@@ -1135,7 +1204,8 @@ class _SalesPageState extends State<SalesPage> {
       ('الكود', 0),
       ('الصنف', 1),
       ('الكمية', 2),
-      ('سعر البيع', 3),
+      // السعر المختار من قائمة الأسعار (افتراضيًا سعر البيع)
+      ('السعر', 3),
       if (showWholesale) ('الجملة', 4),
       ('الإجمالي', 5),
     ];

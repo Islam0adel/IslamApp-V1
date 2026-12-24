@@ -50,6 +50,20 @@ from app.core.permission_hierarchy import ADD_TO_EDIT as _ADD_TO_EDIT, action_al
 
 
 # يفحص هل المستخدم عنده صلاحية على قسم ومفتاح معين
+# أسماء أقسام قديمة اتغيّرت: الفحص بيقبل الاسمين (البيانات المخزّنة
+# القديمة تُرحَّل، والاسم القديم يفضل مقبولًا كأمان إضافي).
+SECTION_NAME_ALIASES = {"حسابات الموردين": "المشتريات"}
+
+
+def _section_names(category: str) -> tuple:
+    if category in SECTION_NAME_ALIASES:
+        return (category, SECTION_NAME_ALIASES[category])
+    for old, new in SECTION_NAME_ALIASES.items():
+        if new == category:
+            return (category, old)
+    return (category,)
+
+
 def has_section_permission(
     profile: Dict[str, Any],
     category: str,
@@ -72,10 +86,11 @@ def has_section_permission(
     permissions = profile.get("permissions")
     if not isinstance(permissions, dict):
         return False
-    section = permissions.get(category)
-    if not isinstance(section, dict):
-        return False
-    return _action_allowed(section, category, key)
+    for name in _section_names(category):
+        section = permissions.get(name)
+        if isinstance(section, dict) and _action_allowed(section, name, key):
+            return True
+    return False
 
 
 # إجراءات مراجعة طلبات الانضمام في شاشة إدارة المستخدمين

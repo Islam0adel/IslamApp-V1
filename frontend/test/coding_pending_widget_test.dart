@@ -134,4 +134,19 @@ void main() {
       matchesGoldenFile('goldens/coding_pending_zero_confirm.png'),
     );
   });
+
+  testWidgets('قائمة الوحدة بتعرض «كيلو» مش «وزن»', (tester) async {
+    await _pumpPage(tester);
+    await _openPendingItemForEdit(tester);
+
+    // حقل الوحدة ظاهر في شاشة تعديل الصنف: افتح القائمة
+    await tester.ensureVisible(find.text('قطعة').first);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('قطعة').first);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    expect(find.text('كيلو'), findsWidgets);
+    expect(find.text('وزن'), findsNothing);
+  });
 }

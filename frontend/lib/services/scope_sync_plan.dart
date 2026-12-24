@@ -23,7 +23,7 @@ class ScopeSyncPlan {
     'أرصدة خزائن المبيعات': {'daily', 'treasury'},
     'تحويلات الخزائن': {'treasury'},
     'التكويد': {'coding'},
-    'حسابات الموردين': {'supplier'},
+    'المشتريات': {'supplier'},
     'تسويات الموردين': {'settlement'},
     'حركة الجرد': {'inventory'},
     'رصيد المخزون': {'coding', 'sales', 'returns', 'transfers'},

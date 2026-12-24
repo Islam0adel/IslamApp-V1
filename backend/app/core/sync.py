@@ -22,7 +22,16 @@ from app.core.permissions import has_section_permission
 
 # حقول التكلفة/الراتب التي لا تصل لمن لا يملك حقها عبر البث
 # حقول التكلفة والراتب اللي مش بتوصل لمن ملوش حق عليها
-_COST_FIELDS = ("wholesale_price", "profit_margin", "profit_percent")
+# نص جملة وعرض خاص بيتبعوا نفس حق سعر الجملة/التكلفة
+_COST_FIELDS = (
+    "wholesale_price", "half_wholesale_price", "offer_price",
+    "profit_margin", "profit_percent",
+    # الأعمدة المشتقة من الأسعار: نفس حق التكلفة، وإلا سربت الجملة
+    # عبر البث (الفرق والنسبة يكشفان سعر الجملة من سعر البيع)
+    "price_diff", "margin_percent",
+    "half_wholesale_diff", "half_wholesale_pct",
+    "offer_diff", "offer_pct",
+)
 _EMPLOYEE_PRIVATE_FIELDS = (
     "phone", "email", "national_id", "address", "gender", "birth_date",
     "salary", "contract_type", "hire_date", "end_date", "manager_uid",
@@ -46,20 +55,11 @@ def _profile_role(profile: dict) -> str:
 
 # هل مسموح للمستخدم يستقبل بيانات التكلفة عبر WebSocket
 def _ws_can_view_costs(profile: dict) -> bool:
+    """هل المستخدم يشوف أي سعر تكلفة في أي صفحة (اتحاد الأقسام)؟"""
     if can_bypass_permissions(profile):
         return True
-    permissions = profile.get("permissions")
-    if not isinstance(permissions, dict):
-        return False
-    for category, key in (
-        ("التكويد", "سعر الشراء"),
-        ("المبيعات", "عرض سعر الجملة"),
-        ("رصيد المخزون", "عرض سعر الجملة"),
-    ):
-        section = permissions.get(category)
-        if isinstance(section, dict) and section.get(key) is True:
-            return True
-    return False
+    from app.core import items_store as _items
+    return _items.may_view_costs(profile)
 
 
 # هل مسموح للمستخدم يستقبل بيانات الموارد البشرية عبر WebSocket
@@ -164,6 +164,31 @@ def _strip_payload_for_profile(
                 if isinstance(it, dict) else it
                 for it in items
             ]
+    # الحمولة المقسمة بالقسم: نشيل أقسام الأسعار اللي المستلم ما يملكهاش
+    if isinstance(data.get("prices"), dict):
+        from app.core import items_store as _items
+        allowed = _items.item_price_sections(profile)
+        data = dict(data)
+        scoped = {}
+        for section, fields in data["prices"].items():
+            ok_fields = set(allowed.get(section, ()))
+            if not ok_fields:
+                continue
+            if "wholesale_price" in ok_fields:
+                ok_fields |= set(_items.DERIVED_FOR_WHOLESALE)
+            scoped[section] = {
+                field: value for field, value in fields.items()
+                if field in ok_fields
+            }
+        data["prices"] = scoped
+        # الحقول المسطّحة (للأجهزة القديمة) تتفلتر بنفس المسموح: اتحاد
+        # حقول الأقسام اللي المستلم مالكها
+        union = set()
+        for fields in scoped.values():
+            union |= set(fields)
+        for field in _COST_FIELDS:
+            if field in data and field not in union:
+                data.pop(field, None)
     personal = own_access(profile, hr_target)
     if event_type == "employee":
         if not _ws_can_view_hr(profile) and not personal:

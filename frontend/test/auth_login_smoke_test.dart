@@ -39,9 +39,12 @@ http.Response jsonReply(Object body, [int status = 200]) => http.Response(
       headers: {'content-type': 'application/json; charset=utf-8'},
     );
 
-// شاشة عالية عشان كل الحقول والأزرار تبقى ظاهرة والضغط يشتغل
+// شاشة عالية عشان كل الحقول والأزرار تبقى ظاهرة والضغط يشتغل.
+// العرض 600 مش 420: خط التست الافتراضي بيرسم كل حرف مربع بعرض حجم الخط، فالنص
+// العربي بيطلع أعرض من الخط الحقيقي (Cairo) وسطور زي "ليس لديك حساب؟ / إنشاء
+// حساب جديد" بتطلع overflow وهمي مش موجود على الجهاز.
 void useTallScreen(WidgetTester tester) {
-  tester.view.physicalSize = const Size(420, 1600);
+  tester.view.physicalSize = const Size(600, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);

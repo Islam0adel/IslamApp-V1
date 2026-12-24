@@ -312,7 +312,8 @@ def _can_view_section(profile: Dict[str, Any], section: str, *, data_only: bool 
     # Sections عادية
     category, key, fallback_keys = {
         "daily": ("حركة الخزينة", "المعاينة", ("ادخال اذون",)),
-        "purchases": ("حركة الموردين", "المعاينة", ("معاينة",)),
+        # قسم المشتريات: الاسم الحالي «المشتريات» (والقديم مقبول عبر التطبيع)
+        "purchases": ("المشتريات", "المعاينة", ("معاينة",)),
         "settlements": ("تسويات الموردين", "معاينة", ("المعاينة",)),
         "coding": ("التكويد", "معاينة", ("المعاينة",)),
         "inventory": ("حركة الجرد", "المعاينة", ("معاينة",)),
@@ -343,6 +344,16 @@ def _can_view_section(profile: Dict[str, Any], section: str, *, data_only: bool 
         from app.core.permissions import has_section_permission
         return any(has_section_permission(profile, category, key) for category, key in _CODING_VIEW_CHECKS)
     section_permissions = permissions.get(category)
+    if not isinstance(section_permissions, dict):
+        # اسم القسم القديم (بيانات مخزّنة قبل إعادة التسمية) مقبول كمان
+        from app.core.permission_policy import SECTION_ALIASES
+        for old_name, new_name in SECTION_ALIASES.items():
+            if new_name == category:
+                section_permissions = permissions.get(old_name)
+            elif old_name == category:
+                section_permissions = permissions.get(new_name)
+            if isinstance(section_permissions, dict):
+                break
     if not isinstance(section_permissions, dict):
         # قفل افتراضي: قسم غير موجود في صلاحيات الموظف = لا إشعار
         return False

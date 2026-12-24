@@ -83,6 +83,10 @@ class InventoryModel {
   // الموظف الذي قام بإدخال الإذن
   String employee;
 
+  // سويتش «تحديث التكويد» على الإذن + الوحدة الافتراضية للأصناف الجديدة
+  bool isAddToCoding;
+  String? defaultUnit;
+
   // Soft Delete
   bool isDeleted;
 
@@ -99,6 +103,8 @@ class InventoryModel {
     this.docId,
     this.serial,
     this.employee = 'غير محدد',
+    this.isAddToCoding = false,
+    this.defaultUnit,
     this.isDeleted = false,
   }) : updatedAt = updatedAt ?? DateTime.now();
 
@@ -117,6 +123,8 @@ class InventoryModel {
         'total_wholesale': totalWholesale,
         'total_retail': totalRetail,
         'employee': employee,
+        'is_add_to_coding': isAddToCoding,
+        if (defaultUnit != null) 'default_unit': defaultUnit,
         'updated_at': updatedAt.toUtc().toIso8601String(),
         'is_deleted': isDeleted,
         if (serial != null) 'serial': serial,
@@ -172,6 +180,8 @@ class InventoryModel {
       docId: map['doc_id']?.toString(),
       serial: _toIntNullable(map['serial']),
       employee: map['employee']?.toString() ?? 'غير محدد',
+      isAddToCoding: map['is_add_to_coding'] == true,
+      defaultUnit: map['default_unit']?.toString(),
       isDeleted: _toBool(map['is_deleted']),
     );
   }

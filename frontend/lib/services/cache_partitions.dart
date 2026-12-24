@@ -53,12 +53,20 @@ class CachePartitions {
   static _CacheSession? _active;
   static Future<void> _tail = Future<void>.value();
   static int _generation = 0;
+  // جيل الهوية: بيزيد بس لما صاحب الجلسة أو الشركة يتغيّروا (مش مع كل
+  // تفعيل/تعليق) — عشان سوكت الجلسة القديمة ما يكتبش في جلسة تانية
+  static int _identityEpoch = 0;
+  static String? _epochUid;
+  static String? _epochCompany;
 
   // يحدد هل عزل الأقسام مفعّل
   static bool get enabled => _enabled;
 
   // يعيد رقم جيل الجلسة الحالية
   static int get generation => _generation;
+
+  // يعيد جيل الهوية (بيتغيّر مع تغيّر الحساب/الشركة فقط)
+  static int get identityEpoch => _identityEpoch;
 
   // يعيد معرّف مالك الجلسة النشطة
   static String? get ownerUid => _active?.uid;
@@ -88,11 +96,30 @@ class CachePartitions {
     return LocalSession.sessionUidSync();
   }
 
+  // مستمعون لتغيّر جلسة الكاش (تفعيل/تعليق): خدمات تعتمد على الجيل
+  // (زي WebSocket) بتزامن حالتها فورًا بدل ما تكتشفها بالصدفة
+  static final List<void Function()> _sessionListeners = <void Function()>[];
+
+  // يسجّل مستمعًا لتغيّر الجلسة
+  static void addSessionListener(void Function() listener) {
+    if (!_sessionListeners.contains(listener)) _sessionListeners.add(listener);
+  }
+
+  // يبلّغ المستمعين بتغيّر الجلسة (بدون رمي استثناء منهم)
+  static void notifySessionChanged() {
+    for (final listener in List<void Function()>.from(_sessionListeners)) {
+      try {
+        listener();
+      } catch (_) {}
+    }
+  }
+
   // يعلّق الجلسة النشطة ويغلق نافذة العمل
   /// Synchronous invalidation also closes the window before signOut completes.
   static void suspend() {
     _active = null;
     _generation++;
+    notifySessionChanged();
   }
 
   // يحدد هل الجلسة جاهزة
@@ -184,7 +211,13 @@ class CachePartitions {
         throw StateError('Account changed while preserving its pending work');
       }
       _active = _CacheSession(uid, company, prefs, opened);
+      if (_epochUid != uid || _epochCompany != company) {
+        _identityEpoch++;
+        _epochUid = uid;
+        _epochCompany = company;
+      }
       _generation++;
+      notifySessionChanged();
     });
     _tail = result.catchError((Object _) {});
     return result;

@@ -136,6 +136,12 @@ void main() {
     );
   }
 
+  // Hive بيكتب على الملف بشكل حقيقي. جوه testWidgets الوقت وهمي والـawait على
+  // كتابة ملف بيفضل معلّق للأبد، فلازم runAsync. من غيرها التست بيهنج.
+  Future<void> seed(
+          WidgetTester tester, String boxName, dynamic key, dynamic value) =>
+      tester.runAsync(() => Hive.box(boxName).put(key, value));
+
   Future<void> pumpApp(WidgetTester tester) async {
     await tester.pumpWidget(MaterialApp(
       navigatorKey: appNavigatorKey,
@@ -197,7 +203,7 @@ void main() {
     PermissionsService().debugSetPermissionsForTest(dailyAllowed,
         role: 'employee', loaded: true);
     expect(PermissionsService().allowedBranches, isNull);
-    await Hive.box('daily_transactions_box').put('2026-12-08', [
+    await seed(tester, 'daily_transactions_box', '2026-12-08', [
       {
         'id': 'T1',
         'company_code': 'C1',
@@ -327,6 +333,8 @@ void main() {
     await NotificationRouter.openNotification({'section': 'daily', 'entity_id': 'T1'});
     // سطر 287: popUntil أول route قبل الرسالة
     await expectSnack(tester, sectionDenied);
+    // الصفحة بتتشال من الشجرة بعد ما حركة الخروج (300ms) تخلص، مش في نفس الفريم
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('opened-page'), findsNothing);
     expect(find.text('home'), findsOneWidget);
   });
@@ -363,7 +371,7 @@ void main() {
       (tester) async {
     await pumpApp(tester);
     rights(dailyAllowed, branches: ['B1']);
-    await Hive.box('daily_transactions_box').put('2026-12-08', [
+    await seed(tester, 'daily_transactions_box', '2026-12-08', [
       {
         'id': 'T1',
         'company_code': 'C1',
@@ -384,7 +392,7 @@ void main() {
     rights(dailyAllowed, branches: ['B1']);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('company_code'), 'C1'); // سطر 72: نفس المفتاح
-    await Hive.box('daily_transactions_box').put('2026-12-08', [
+    await seed(tester, 'daily_transactions_box', '2026-12-08', [
       {'id': 'T1', 'company_code': 'C1', 'branch_code': 'B1', 'date': '2026-12-08'}
     ]);
     // لو كود الشركة كان ناقص كان هيطلع رسالة noCompany بدل ما يكمّل
@@ -396,13 +404,13 @@ void main() {
     await pumpApp(tester);
     rights(dailyAllowed, branches: ['B1']);
     // الإشعار الجاي من الـpush فيه event_id بس (سطور 99-100)
-    await Hive.box('notifications_box').put('E1', {
+    await seed(tester, 'notifications_box', 'E1', {
       'entity_id': 'T1',
       'branch_code': 'B2',
       'date': '2026-12-08',
       'action': 'edit',
     });
-    await Hive.box('daily_transactions_box').put('2026-12-08', [
+    await seed(tester, 'daily_transactions_box', '2026-12-08', [
       {'id': 'T1', 'company_code': 'C1', 'branch_code': 'B2'}
     ]);
     await NotificationRouter.openNotification({'section': 'daily', 'event_id': 'E1'});
@@ -415,7 +423,7 @@ void main() {
       (tester) async {
     await pumpApp(tester);
     rights(dailyAllowed);
-    await Hive.box('daily_transactions_box').put('k1', [
+    await seed(tester, 'daily_transactions_box', 'k1', [
       {'id': 'T1', 'company_code': 'C1', 'branch_code': 'B1', 'is_deleted': true}
     ]);
     final pending =

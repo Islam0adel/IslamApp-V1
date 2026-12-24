@@ -116,6 +116,10 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
         (d['statement']?.toString().trim().isNotEmpty ?? false),
   );
 
+  // اشتراك صندوق اليومية: إذن جديد من جهاز آخر يظهر بدون إعادة تحميل
+  StreamSubscription? _journalSub;
+  Timer? _journalDebounce;
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -130,6 +134,12 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
     _draft.bind([_amountController, _statementController, _dateController]);
 
     _loadInitialData();
+    _journalSub =
+        CachePartitions.box('daily_transactions_box').watch().listen((_) {
+      _journalDebounce?.cancel();
+      _journalDebounce = Timer(
+          const Duration(milliseconds: 400), _onJournalBoxChanged);
+    });
     _draft.load().then((_) {
       if (mounted) setState(() {});
     });
@@ -187,8 +197,21 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
+  // يحدّث قائمة اليومية بعد تغيير من جهاز آخر: نفس الفرع/التاريخ،
+  // وما يعيدش التحميل لو فيه إدخال في النموذج أو حوار مفتوح
+  void _onJournalBoxChanged() {
+    if (!mounted) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final formBusy = _amountController.text.trim().isNotEmpty ||
+        _statementController.text.trim().isNotEmpty;
+    if (formBusy) return;
+    _loadInitialData();
+  }
+
   @override
   void dispose() {
+    _journalSub?.cancel();
+    _journalDebounce?.cancel();
     _draft.flushNow();
     _draft.dispose();
     _treasuryEffectsSubscription?.cancel();

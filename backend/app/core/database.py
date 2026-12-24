@@ -89,6 +89,11 @@ async def create_tables():
         await conn.execute(text("ALTER TABLE supplier_settlements ADD COLUMN IF NOT EXISTS link_id VARCHAR(100) NULL"))
         # مرجع العملية من العميل: لو ضاع رد الحفظ وأُعيد رفع نفس العملية
         # يُطابق السجل بدل إنشاء نسخة ثانية (فريد لكل شركة).
+        # سويتش «تحديث التكويد» على إذن الجرد: عمود جديد يُضاف عند
+        # الإقلاع (نفس نمط بقية الأعمدة المضافة).
+        await conn.execute(text(
+            "ALTER TABLE inventory_records ADD COLUMN IF NOT EXISTS "
+            "is_add_to_coding BOOLEAN NOT NULL DEFAULT FALSE"))
         for _t in ("supplier_records", "inventory_records", "supplier_settlements"):
             await conn.execute(text(
                 f"ALTER TABLE {_t} ADD COLUMN IF NOT EXISTS client_ref VARCHAR(120) NULL"
@@ -109,4 +114,31 @@ async def create_tables():
         await conn.execute(text(
             "ALTER TABLE hr_employee_settings ADD COLUMN IF NOT EXISTS weekly_vacation_from DATE NULL"
         ))
+        # جدول الأصناف المستقل: عمود الفيد المرحلي (tx) ثم نسخ أصناف التكويد.
+        # النسخ مش النقل (صفوف التكويد تفضل كما هي)، وآمن لو اتعاد:
+        # أي كود موجود في items بيتخطى، فمفيش تكرار ولا دهس لتعديل أحدث.
+        from app.core import items_migration
+        await items_migration.ensure_items_tx(conn)
+        _copied_items = await items_migration.migrate_items_from_coding(conn)
+        _renamed_units = await items_migration.migrate_unit_rename(conn)
+        if _renamed_units:
+            print(
+                f"✅ تسمية الوحدة: حُوّل {_renamed_units} صنفًا "
+                "من «وزن» إلى «كيلو»"
+            )
+        if _copied_items:
+            print(
+                f"✅ ترحيل الأصناف: نُسخ {_copied_items} صنفًا "
+                "من التكويد إلى جدول الأصناف"
+            )
         print("✅ تم إنشاء الجداول في قاعدة البيانات بنجاح (أو تأكيد وجودها)")
+
+    # ترحيل صلاحيات الأسعار (لكل صفحة مفاتيحها) — بعد إنشاء الجداول،
+    # وآمن لو اتعاد: بيكتب بس اللي بيتغير.
+    try:
+        from app.core import price_permissions_migration as ppm
+        from app.core.firebase_setup import db as _firestore
+        async with AsyncSessionLocal() as _session:
+            await ppm.run_price_permissions_migration(_session, _firestore)
+    except Exception as _exc:  # noqa: BLE001 - الترحيل ما يوقفش الباك إند
+        print(f"⚠️ ترحيل صلاحيات الأسعار لم يكتمل: {_exc}")

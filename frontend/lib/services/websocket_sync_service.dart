@@ -35,6 +35,10 @@ class WebSocketSyncService {
   String? _connectionUid;
   int _connectGeneration = 0;
   int _cacheGeneration = -1;
+  // جيل الهوية وقت الاتصال: لو الحساب/الشركة اتغيّروا، السوكت ده بقى قديم
+  int _connectionEpoch = -1;
+  // هل اتسجّل مستمع تغيّر جلسة الكاش (مرة واحدة لكل عملية)
+  static bool _sessionListenerRegistered = false;
   Timer? _authTimeout;
   Future<void> _permissionRefresh = Future<void>.value();
   bool _authorizationReady = false;
@@ -135,10 +139,16 @@ class WebSocketSyncService {
         }
         disconnect();
       }
+      if (!_sessionListenerRegistered) {
+        _sessionListenerRegistered = true;
+        // أي تفعيل/تعليق لجلسة الكاش يزامن جيل السوكت قبل أي رسالة
+        CachePartitions.addSessionListener(onCacheSessionChanged);
+      }
       NotificationsService.instance.bindCompany(companyCode);
       final generation = ++_connectGeneration;
       _connectionUid = ownerUid;
       _cacheGeneration = CachePartitions.generation;
+      _connectionEpoch = CachePartitions.identityEpoch;
       _permissionRefresh = Future<void>.value();
       _authorizationReady = false;
       _isConnecting = true;
@@ -439,9 +449,7 @@ class WebSocketSyncService {
 
   // يعالج الرسالة الواردة
   void _handleMessage(dynamic message) {
-    if (CachePartitions.enabled &&
-        (_cacheGeneration != CachePartitions.generation ||
-            !CachePartitions.isReady)) return;
+    if (!_acceptInbound()) return;
     try {
       final dynamic decoded = jsonDecode(message);
 
@@ -717,6 +725,66 @@ class WebSocketSyncService {
   }
 
   // يعالج تغيّر الصلاحيات ويعيد المزامنة عند الحاجة
+  /// بوابة قبول الرسائل الواردة: لو جيل الكاش اتغيّر (تفعيل/تعليق جلسة)
+  /// بنزامن الجيل ونكمّل معالجة الرسالة عادي — الرسالة ما تترميش عشان
+  /// الجيل اتغيّر. لو الكاش مش جاهز: نسجّل ونستنى مزامنة الجلسة
+  /// (بدون أي سحب بيانات إضافي).
+  bool _acceptInbound() {
+    if (!CachePartitions.enabled) return true;
+    // جلسة الكاش اتحوّلت لحساب/شركة تانية: سوكت الجلسة القديمة ما يكتبش
+    if (_connectionEpoch != CachePartitions.identityEpoch) {
+      print('⛔ سوكت جلسة قديمة — الرسالة اتخطت '
+          '(الحساب/الشركة اتغيّروا)');
+      return false;
+    }
+    if (_cacheGeneration != CachePartitions.generation) {
+      final previous = _cacheGeneration;
+      _cacheGeneration = CachePartitions.generation;
+      print('♻️ جيل الكاش اتغيّر ($previous → $_cacheGeneration) — '
+          'مزامنة جيل السوكت ومتابعة الرسالة');
+    }
+    if (!CachePartitions.isReady) {
+      print('⏸️ الكاش مش جاهز — الرسالة اتخطت لحد ما الجلسة تجهز '
+          '(بدون سحب بيانات)');
+      return false;
+    }
+    return true;
+  }
+
+  /// يزامن جيل السوكت مع الكاش فورًا (بيتنادى عند تفعيل/تعليق الجلسة)
+  /// عشان أول رسالة بعد التغيّر تتعالج مش تترمي.
+  void onCacheSessionChanged() {
+    if (!CachePartitions.enabled) return;
+    // مزامنة صامتة: الجيل بس، من غير أي سحب بيانات أو لوج متكرر
+    if (_cacheGeneration != CachePartitions.generation) {
+      _cacheGeneration = CachePartitions.generation;
+    }
+  }
+
+  // للاختبار: بوابة القبول كما هي
+  @visibleForTesting
+  bool acceptInboundForTest() => _acceptInbound();
+
+  // للاختبار: تمرير رسالة واردة كما تصل من السوكت
+  @visibleForTesting
+  void handleMessageForTest(dynamic message) => _handleMessage(message);
+
+  // للاختبار: ربط شركة بدون اتصال حقيقي (connect بيربطها من FirebaseAuth)
+  @visibleForTesting
+  void debugBindCompanyForTest(String company) => _companyCode = company;
+
+  // للاختبار: ضبط الجيل الحالي للسوكت
+  @visibleForTesting
+  void debugSetCacheGeneration(int generation) => _cacheGeneration = generation;
+
+  // للاختبار: ضبط جيل الهوية للسوكت (connect بيضبطه من الكاش)
+  @visibleForTesting
+  void debugSetIdentityEpochForTest(int epoch) => _connectionEpoch = epoch;
+
+  // للاختبار: الجيل الحالي للسوكت
+  @visibleForTesting
+  int get debugCacheGeneration => _cacheGeneration;
+
   Future<void> _handlePermissionsChanged(bool resync) {
     final company = _companyCode;
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';

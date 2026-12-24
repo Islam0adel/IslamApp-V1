@@ -66,7 +66,9 @@ class SupplierService {
     String supplierName,
   ) async {
     return CachePartitions.run(() async {
-      if (!PermissionsService().canViewCostPrices) {
+      if (!PermissionsService()
+            .visiblePricesFor('purchases')
+            .contains('wholesale_price')) {
         return null;
       }
 
@@ -264,7 +266,9 @@ class SupplierService {
         // الأصناف المعروفة محفوظة بالفعل بأسعار الكتالوج من الخادم.
         if (model.isAddToCoding &&
             PermissionsService().canAddCodingItem &&
-            PermissionsService().canViewCostPrices) {
+            PermissionsService()
+            .visiblePricesFor('purchases')
+            .contains('wholesale_price')) {
           await _updateCodingFromPurchase(
             companyCode: model.companyCode,
             items: model.items,
@@ -387,7 +391,9 @@ class SupplierService {
         // من لا يملك حق التكلفة: لا تُخزَّن أسعار ولا إجماليات على
         // الجهاز (الخادم يحفظ القيم الصحيحة ويزوّد بها أصحاب الحق
         // فقط). تخزينها هنا محلياً كان سيسرّبها للكاش.
-        if (!PermissionsService().canViewCostPrices) {
+        if (!PermissionsService()
+            .visiblePricesFor('purchases')
+            .contains('wholesale_price')) {
           localItem.remove('total_amount');
           localItem.remove('totalAmount');
           final rawItems = localItem['items'];
@@ -1641,7 +1647,9 @@ class SupplierService {
 
         map['is_deleted'] = false;
         map['sync_status'] = 'pending';
-        if (!PermissionsService().canViewCostPrices) {
+        if (!PermissionsService()
+            .visiblePricesFor('purchases')
+            .contains('wholesale_price')) {
           map.remove('total_amount');
           map.remove('totalAmount');
           final rawItems = map['items'];

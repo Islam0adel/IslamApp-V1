@@ -43,8 +43,8 @@ async def _db(tmp_path, monkeypatch):
     async with engine.begin() as conn:
         await conn.run_sync(models.Base.metadata.create_all)
     async with factory() as db:
-        db.add(models.CodingRecord(company_code='C1', branch_code='B1', category='items',
-                                   code='P1', name='Fixture', selling_price=10, cost_pending=False))
+        db.add(models.Item(company_code='C1',
+                           code='P1', name='Fixture', selling_price=10, cost_pending=False))
         await db.commit()
 
     async def broadcast(*args):

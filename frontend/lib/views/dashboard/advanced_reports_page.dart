@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/advanced_reports_page.dart
+import '../../services/item_price.dart';
 import '../../services/cache_partitions.dart';
 import 'dart:async';
 import '../../services/treasury_transfer_service.dart';
@@ -722,7 +723,7 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
             final code = item['code']?.toString() ?? '';
             if (code.isEmpty) continue;
             names[code] = item['name']?.toString() ?? code;
-            costs[code] = _num(item['wholesale_price'] ?? item['wholesalePrice']);
+            costs[code] = _num(catalogPriceField(item, 'wholesale_price', 'reports'));
           }
           // كمية الجرد: مجموع آخر مستند لكل مخزن
           final quantities = <String, double>{};
@@ -736,7 +737,10 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
               names.putIfAbsent(code, () => item['name']?.toString() ?? code);
               costs.putIfAbsent(
                   code,
-                  () => _num(item['wholesalePrice'] ?? item['wholesale_price']));
+                  () => _num(catalogPriceField(
+                      Map<String, dynamic>.from(item),
+                      'wholesale_price',
+                      'reports')));
             }
           }
           // الكمية المباعة في آخر 180 يوم قبل نهاية الفترة (عمود معلوماتي).
@@ -837,7 +841,10 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
                 if (code.isEmpty) continue;
                 actualByCode[code] =
                     (actualByCode[code] ?? 0) + _num(item['quantity']);
-                final cost = _num(item['wholesalePrice'] ?? item['wholesale_price']);
+                final cost = _num(catalogPriceField(
+                    Map<String, dynamic>.from(item),
+                    'wholesale_price',
+                    'reports'));
                 if (cost > 0) costByCode[code] = cost;
               }
             }
@@ -928,15 +935,21 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
               (s, i) =>
                   s +
                   _num(i['quantity']) *
-                      _num(i['wholesalePrice'] ?? i['wholesale_price']));
+                      _num(catalogPriceField(
+                          Map<String, dynamic>.from(i),
+                          'wholesale_price',
+                          'reports')));
           var cumulative = 0.0;
           items.sort((a, b) => (_num(b['quantity']) *
-                  _num(b['wholesalePrice'] ?? b['wholesale_price']))
+                  _num(catalogPriceField(Map<String, dynamic>.from(b),
+                      'wholesale_price', 'reports')))
               .compareTo(_num(a['quantity']) *
-                  _num(a['wholesalePrice'] ?? a['wholesale_price'])));
+                  _num(catalogPriceField(Map<String, dynamic>.from(a),
+                      'wholesale_price', 'reports'))));
           for (final i in items) {
             final value = _num(i['quantity']) *
-                _num(i['wholesalePrice'] ?? i['wholesale_price']);
+                _num(catalogPriceField(Map<String, dynamic>.from(i),
+                    'wholesale_price', 'reports'));
             cumulative += value;
             rows.add({
               'الكود': i['code'],
@@ -1024,8 +1037,10 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
           final coding = _codingItems();
           for (final i in coding) {
             final c = i['code']?.toString() ?? '';
-            final cost = _num(i['wholesale_price'] ?? i['wholesalePrice']);
-            final sell = _num(i['selling_price'] ?? i['sellingPrice']);
+            final cost = _num(catalogPriceField(
+                Map<String, dynamic>.from(i), 'wholesale_price', 'reports'));
+            final sell = _num(catalogPriceField(
+                Map<String, dynamic>.from(i), 'selling_price', 'reports'));
             if (c.isNotEmpty && sell > 0) {
               rows.add({
                 'الكود': c,
@@ -1297,7 +1312,7 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
   // يخفي أعمدة التكلفة/سعر الجملة/الهامش لمن لا يملك صلاحيتها،
   // مع إبقاء التقرير نفسه مفتوحًا حسب صلاحية التقرير وحدها.
   List<Map<String, dynamic>> _hideCostData(List<Map<String, dynamic>> rows) {
-    if (PermissionsService().canViewCostPrices) return rows;
+    if (PermissionsService().canViewReportCosts) return rows;
     final costOnly = _costOnlyReportIds.contains(widget.reportId);
     return rows
         .map((row) => Map<String, dynamic>.from(row)
@@ -1318,7 +1333,7 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
 
   // يخفي مفاتيح التكلفة من ملخص التقرير لمن لا يملك صلاحيتها
   Map<String, dynamic> _hideCostSummary(Map<String, dynamic> summary) {
-    if (PermissionsService().canViewCostPrices) return summary;
+    if (PermissionsService().canViewReportCosts) return summary;
     return Map<String, dynamic>.from(summary)
       ..removeWhere((key, value) => _isCostColumn(key));
   }

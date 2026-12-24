@@ -11,7 +11,13 @@ void main() {
             File('../contracts/permission_hierarchy.json').readAsStringSync())
         as Map;
     expect(contract['schema_version'], 1);
-    expect(PermissionHierarchy.addToEdit, contract['edit_includes_add']);
+    // العقد فيه الأسماء القانونية بس؛ الواجهة بتحتفظ بالاسم القديم كـ alias
+    // لبيانات مخزّنة قديمة، فبنقارن بعد استبعاد مفاتيح الأسماء القديمة.
+    final canonical = Map<String, dynamic>.from(
+        PermissionHierarchy.addToEdit as Map<String, dynamic>)
+      ..removeWhere(
+          (key, _) => PermissionHierarchy.sectionAliases.containsKey(key));
+    expect(canonical, contract['edit_includes_add']);
   });
   for (final section in PermissionHierarchy.addToEdit.entries) {
     for (final pair in section.value.entries) {
@@ -29,10 +35,13 @@ void main() {
                 final result = CompanyPermissionPolicy.grants(
                     CompanyPermissionPolicy.effectivePermissions(
                         company, user));
-                expect(result.contains((category: section.key, key: pair.key)),
+                // الإدخال ممكن بالاسم القديم، والنتيجة دايمًا بالاسم القانوني.
+                final category =
+                    PermissionHierarchy.canonicalSection(section.key);
+                expect(result.contains((category: category, key: pair.key)),
                     (ca || ce) && (ua || ue));
                 expect(
-                    result.contains((category: section.key, key: pair.value)),
+                    result.contains((category: category, key: pair.value)),
                     ce && ue);
                 expect(
                     result

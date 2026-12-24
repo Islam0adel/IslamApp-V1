@@ -175,7 +175,10 @@ void main() {
 
       await tester.enterText(find.byType(TextField), 'user@example.com');
       await tester.tap(find.text('متابعة'));
-      await tester.pumpAndSettle();
+      // pumpAndSettle بيستنى الشاشة تهدى، وفيه أنيميشن شغال باستمرار فبيرمي timeout.
+      // بنقدّم الوقت يدوياً لحد ما النافذة تظهر.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
       // phone_entry_screen.dart:72-123
       expect(find.text('غير مسجل في النظام'), findsOneWidget);
@@ -183,7 +186,8 @@ void main() {
           findsOneWidget);
 
       await tester.tap(find.text('إلغاء'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('غير مسجل في النظام'), findsNothing);
 
       await tester.pumpWidget(const SizedBox());

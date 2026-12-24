@@ -23,7 +23,7 @@ def case(kind):
         return inventory.save_inventory,schemas.InventoryModel(**common,store_code='S1',inventory_type='عام',items=[item],total_wholesale=10,total_retail=20),models.InventoryRecord,'حركة الجرد','اضافة','تعديل'
     if kind=='supplier':
         item=schemas.SupplierItemModel(code='P1',name='Product',quantity=1,price=10,type='وارد',discountRate=0,discountAmount=0,total=10)
-        return supplier.save_supplier_transaction,schemas.SupplierTransactionModel(**common,store_code='S1',supplier_name='Supplier',payment_method='نقدي',treasury='A',is_add_to_store=False,items=[item],total_amount=10,paid_amount=0),models.SupplierRecord,'حسابات الموردين','اضافة','تعديل'
+        return supplier.save_supplier_transaction,schemas.SupplierTransactionModel(**common,store_code='S1',supplier_name='Supplier',payment_method='نقدي',treasury='A',is_add_to_store=False,items=[item],total_amount=10,paid_amount=0),models.SupplierRecord,'المشتريات','اضافة','تعديل'
     return supplier_settlement.save_settlement,schemas.SupplierSettlementModel(**common,supplier_name='Supplier',payment_method='نقدي',treasury='A',amount=10,statement='initial'),models.SupplierSettlementRecord,'تسويات الموردين','إضافة','تعديل'
 
 
@@ -38,7 +38,7 @@ def test_create_and_edit_rights_use_resolved_server_action(kind,create_with_edit
         async with engine.begin() as conn:await conn.run_sync(Base.metadata.create_all)
         try:
             async with factory() as db:
-                db.add(models.CodingRecord(company_code='C1',category='items',code='P1',name='Product',wholesale_price=10,cost_pending=False))
+                db.add(models.Item(company_code='C1',code='P1',name='Product',wholesale_price=10,cost_pending=False))
                 await db.commit()
                 save,data,model,category,add,edit=case(kind)
                 from fastapi import HTTPException

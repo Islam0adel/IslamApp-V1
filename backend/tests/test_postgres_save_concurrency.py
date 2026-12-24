@@ -169,7 +169,7 @@ def test_add_only_owner_can_retry_its_unchanged_sale_without_edit_grant(can_view
     monkeypatch.setattr(commercial.manager,'broadcast',quiet)
     async def work(factory):
         async with factory() as db:
-            db.add(models.CodingRecord(company_code='C1',branch_code='B1',category='items',code='P1',name='fixture',selling_price=10,cost_pending=False))
+            db.add(models.Item(company_code='C1',code='P1',name='fixture',selling_price=10,cost_pending=False))
             await db.commit()
         async def save():
             payload=sale('add-only-sale')

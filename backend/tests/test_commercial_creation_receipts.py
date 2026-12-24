@@ -42,7 +42,7 @@ async def fixture(tmp_path,monkeypatch):
     factory=async_sessionmaker(engine,expire_on_commit=False)
     async with engine.begin() as conn: await conn.run_sync(models.Base.metadata.create_all)
     async with factory() as db:
-        db.add(models.CodingRecord(company_code='C1',branch_code='B1',category='items',code='P1',name='Fixture',selling_price=10,cost_pending=False))
+        db.add(models.Item(company_code='C1',code='P1',name='Fixture',selling_price=10,cost_pending=False))
         await db.commit()
     broadcasts=[]
     async def broadcast(*args): broadcasts.append(args)
@@ -106,7 +106,7 @@ def test_serial_ack_number_representation_and_catalog_change_do_not_break_origin
             data=payload()
             async with factory() as db: first=await commercial.save_kind('sales',request(data),db)
             async with factory() as db:
-                item=await db.scalar(select(models.CodingRecord)); item.selling_price=20; await db.commit()
+                item=await db.scalar(select(models.Item)); item.selling_price=20; await db.commit()
             data['serial']=first['serial']; data['items'][0].update(quantity=1.0,price=10.0,total=10.0)
             data['payments'][0]['amount']=10.0
             async with factory() as db: again=await commercial.save_kind('sales',request(data),db)

@@ -2,8 +2,10 @@
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 import '../../services/page_defaults_service.dart';
+import '../../services/item_price.dart';
 import '../../services/item_code_reader.dart';
 
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
@@ -53,6 +55,9 @@ class _InventoryPageState extends State<InventoryPage> {
   List<InventoryItem> _items = [];
   bool _isLoading = false;
   bool _isSaving = false;
+
+  // سويتش «تحديث التكويد»: تحديث/إنشاء صنف بالاسم وسعر الجملة
+  bool _isAddToCoding = false;
   int? _currentSerial;
 
   List<Map<String, String>> _stores = [];
@@ -78,6 +83,10 @@ class _InventoryPageState extends State<InventoryPage> {
     restore: _draftRestore,
   );
 
+  // اشتراك صندوق الجرد: تحديث الكتالوج/القوائم عند وصول إذن من جهاز آخر
+  StreamSubscription? _inventoryBoxSub;
+  Timer? _inventoryBoxDebounce;
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -89,6 +98,12 @@ class _InventoryPageState extends State<InventoryPage> {
       _draft.load().then((_) {
         if (mounted) setState(() {});
       });
+    });
+    _inventoryBoxSub =
+        CachePartitions.box('inventory_box').watch().listen((_) {
+      _inventoryBoxDebounce?.cancel();
+      _inventoryBoxDebounce = Timer(
+          const Duration(milliseconds: 400), _onInventoryBoxChanged);
     });
   }
 
@@ -120,6 +135,7 @@ class _InventoryPageState extends State<InventoryPage> {
       'store': _selectedStoreCode,
       'date': _selectedDate,
       'type': _inventoryType,
+      'add_to_coding': _isAddToCoding,
       'items': items,
     };
   }
@@ -136,6 +152,7 @@ class _InventoryPageState extends State<InventoryPage> {
       if (date != null && date.isNotEmpty) _selectedDate = date;
       final type = data['type']?.toString();
       if (type != null && type.isNotEmpty) _inventoryType = type;
+      _isAddToCoding = data['add_to_coding'] == true;
       _items = [
         for (final row in (data['items'] as List? ?? const []))
           if (row is Map)
@@ -325,6 +342,12 @@ class _InventoryPageState extends State<InventoryPage> {
 // تحميل قائمة الأصناف للاقتراحات (من التكويد)
 // ============================================================
 // يحمّل قائمة الأصناف للبحث
+  // يتفاعل مع تغيير صندوق الجرد من جهاز آخر
+  void _onInventoryBoxChanged() {
+    if (!mounted || _isSaving) return;
+    unawaited(_loadItemsLookup());
+  }
+
   Future<void> _loadItemsLookup() async {
     return CachePartitions.run(() async {
       try {
@@ -347,10 +370,12 @@ class _InventoryPageState extends State<InventoryPage> {
               'code': code,
               'name': name,
               'wholesale_price':
-                  (e['wholesale_price'] ?? e['wholesalePrice'] ?? '0')
+                  (catalogPriceField(Map<String, dynamic>.from(e), 'wholesale_price', 'inventory') ??
+                      '0')
                       .toString(),
               'selling_price':
-                  (e['selling_price'] ?? e['sellingPrice'] ?? '0').toString(),
+                  (catalogPriceField(Map<String, dynamic>.from(e), 'selling_price', 'inventory') ?? '0')
+                      .toString(),
             });
           }
         }
@@ -715,13 +740,22 @@ class _InventoryPageState extends State<InventoryPage> {
 
           final name = rawItem['name']?.toString() ?? '';
 
-          final wholesale = double.tryParse(
-                rawItem['wholesale_price']?.toString() ?? '0',
+          final wholesale = savedPagePrice(
+                widget.companyCode,
+                'inventory',
+                Map<String, dynamic>.from(rawItem),
+              ) ??
+              double.tryParse(
+                catalogPriceField(Map<String, dynamic>.from(rawItem), 'wholesale_price', 'inventory')
+                        ?.toString() ??
+                    '0',
               ) ??
               0.0;
 
           final retail = double.tryParse(
-                rawItem['selling_price']?.toString() ?? '0',
+                catalogPriceField(Map<String, dynamic>.from(rawItem), 'selling_price', 'inventory')
+                        ?.toString() ??
+                    '0',
               ) ??
               0.0;
 
@@ -796,8 +830,21 @@ class _InventoryPageState extends State<InventoryPage> {
 
     final code = item['code'] ?? '';
     final name = item['name'] ?? '';
-    final wholesale = double.tryParse(item['wholesale_price'] ?? '0') ?? 0.0;
-    final retail = double.tryParse(item['selling_price'] ?? '0') ?? 0.0;
+    final wholesale = savedPagePrice(
+          widget.companyCode,
+          'inventory',
+          Map<String, dynamic>.from(item),
+        ) ??
+        double.tryParse(
+                catalogPriceField(item, 'wholesale_price', 'inventory')
+                        ?.toString() ??
+                    '0') ??
+        0.0;
+    final retail = double.tryParse(
+            catalogPriceField(item, 'selling_price', 'inventory')
+                    ?.toString() ??
+                '0') ??
+        0.0;
 
     setState(() {
       _items[rowIndex].code = code;
@@ -964,6 +1011,9 @@ class _InventoryPageState extends State<InventoryPage> {
           totalRetail: totalRetail,
           serial: widget.editItem?.serial ?? _currentSerial,
           docId: widget.editItem?.docId,
+          isAddToCoding: _isAddToCoding,
+          defaultUnit:
+              PageDefaultsService().valueOf(widget.companyCode, 'code', 'unit'),
         );
 
         final result = await _inventoryService.saveInventory(
@@ -1673,6 +1723,10 @@ class _InventoryPageState extends State<InventoryPage> {
                                 const SizedBox(
                                   width: 8,
                                 ),
+                                _buildAddToCodingToggle(),
+                                const SizedBox(
+                                  width: 6,
+                                ),
                                 _buildSmallSaveButton(),
                               ],
                             ),
@@ -1943,6 +1997,9 @@ class _InventoryPageState extends State<InventoryPage> {
               ),
             ],
           ),
+          // إجمالي الجملة مشتق من أسعار التكلفة: نفس قفل خلية سعر
+          // الجملة في الصف (— بدل رقم مخفي)
+          if (PermissionsService().visiblePricesFor('inventory').contains('wholesale_price'))
           Row(
             children: [
               Text(
@@ -1999,6 +2056,35 @@ class _InventoryPageState extends State<InventoryPage> {
   // ============================================================
   // زر الحفظ
   // ============================================================
+
+  // سويتش «تحديث التكويد»: مفتاح تعديل الجرد **و** عرض سعر الجملة فيه
+  Widget _buildAddToCodingToggle() {
+    if (!PermissionsService().canToggleCodingSync('inventory')) {
+      return const SizedBox.shrink();
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'تحديث التكويد',
+          style: TextStyle(
+            color: _isAddToCoding
+                ? AppTheme.accentFor(context)
+                : AppTheme.textHintFor(context),
+            fontSize: 10,
+            fontFamily: 'Cairo',
+          ),
+        ),
+        Switch(
+          value: _isAddToCoding,
+          onChanged: (value) => setState(() => _isAddToCoding = value),
+          activeThumbColor: AppTheme.accentFor(context),
+          inactiveThumbColor: AppTheme.neutralFor(context),
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+      ],
+    );
+  }
 
   // يبني زر الحفظ الصغير
   Widget _buildSmallSaveButton() {
@@ -2562,7 +2648,7 @@ class _InventoryPageState extends State<InventoryPage> {
 
     // سعر الجملة لا يظهر ولا يُدخَّل لمن لا يملك حق التكلفة:
     // الخادم يحسبه من كتالوج التكويد
-    if (field == 'wholesalePrice' && !PermissionsService().canViewCostPrices) {
+    if (field == 'wholesalePrice' && !(PermissionsService().visiblePricesFor('inventory').contains('wholesale_price'))) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Center(
@@ -2794,6 +2880,8 @@ class _InventoryPageState extends State<InventoryPage> {
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
   @override
   void dispose() {
+    _inventoryBoxSub?.cancel();
+    _inventoryBoxDebounce?.cancel();
     _draft.flushNow();
     _draft.dispose();
     for (final row in _controllers) {

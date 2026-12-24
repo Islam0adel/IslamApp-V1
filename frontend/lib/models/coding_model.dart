@@ -14,6 +14,12 @@ class CodingModel {
   final double wholesalePrice;
   final double sellingPrice;
 
+  // الأصناف فقط: وحدة القياس (قطعة/كيلو) وسعران إضافيان.
+  // NULL = غير محدد، ويُعرض الحقل فارغًا لا صفرًا.
+  final String unit;
+  final double? halfWholesalePrice;
+  final double? offerPrice;
+
   final double profitMargin;
   final double profitPercent;
 
@@ -24,6 +30,10 @@ class CodingModel {
   // تأكيد صريح أن صفر التكلفة مقصود — يُرسل فقط عند
   // تأكيد المستخدم، والخادم يشترط حق سعر الشراء له.
   final bool confirmZeroCost;
+
+  // حقول أسعار طلب المستخدم مسحها صراحةً (نص الجملة/العرض الخاص).
+  // NULL في الحقل = "مش مرسل"، فالمسح محتاج إشارة صريحة زي دي.
+  final List<String> clearPriceFields;
 
   // Soft Delete
   //
@@ -39,10 +49,14 @@ class CodingModel {
     this.barcode = "",
     this.wholesalePrice = 0.0,
     this.sellingPrice = 0.0,
+    this.unit = 'قطعة',
+    this.halfWholesalePrice,
+    this.offerPrice,
     this.profitMargin = 0.0,
     this.profitPercent = 0.0,
     this.costPending = false,
     this.confirmZeroCost = false,
+    this.clearPriceFields = const <String>[],
     this.isDeleted = false,
   });
 
@@ -54,6 +68,16 @@ class CodingModel {
   factory CodingModel.fromMap(
     Map<String, dynamic> map,
   ) {
+    // الحمولة المقسمة بالقسم: أسعار التكويد من خريطتها لو موجودة
+    final prices = map['prices'];
+    final codingPrices =
+        (prices is Map && prices['coding'] is Map)
+            ? Map<String, dynamic>.from(prices['coding'] as Map)
+            : const <String, dynamic>{};
+    dynamic price(String flat, String camel) =>
+        codingPrices.containsKey(flat)
+            ? codingPrices[flat]
+            : (map[flat] ?? map[camel]);
     return CodingModel(
       code: map['code']?.toString() ?? '',
       name: map['name']?.toString() ?? '',
@@ -61,16 +85,25 @@ class CodingModel {
       type: map['type']?.toString() ?? 'وارد',
       barcode: map['barcode']?.toString() ?? '',
       wholesalePrice: _toDouble(
-        map['wholesale_price'] ?? map['wholesalePrice'],
+        price('wholesale_price', 'wholesalePrice'),
       ),
       sellingPrice: _toDouble(
-        map['selling_price'] ?? map['sellingPrice'],
+        price('selling_price', 'sellingPrice'),
+      ),
+      unit: (map['unit']?.toString() == 'وزن')
+          ? 'كيلو'
+          : (map['unit']?.toString() ?? 'قطعة'),
+      halfWholesalePrice: _toNullableDouble(
+        price('half_wholesale_price', 'halfWholesalePrice'),
+      ),
+      offerPrice: _toNullableDouble(
+        price('offer_price', 'offerPrice'),
       ),
       profitMargin: _toDouble(
-        map['profit_margin'] ?? map['profitMargin'],
+        price('profit_margin', 'profitMargin'),
       ),
       profitPercent: _toDouble(
-        map['profit_percent'] ?? map['profitPercent'],
+        price('profit_percent', 'profitPercent'),
       ),
       costPending: _toBool(
         map['cost_pending'] ?? map['costPending'],
@@ -95,9 +128,14 @@ class CodingModel {
       'barcode': barcode,
       'wholesale_price': wholesalePrice,
       'selling_price': sellingPrice,
+      'unit': unit,
+      'half_wholesale_price': halfWholesalePrice,
+      'offer_price': offerPrice,
       'profit_margin': profitMargin,
       'profit_percent': profitPercent,
       if (confirmZeroCost) 'confirm_zero_cost': true,
+      if (clearPriceFields.isNotEmpty)
+        'clear_price_fields': clearPriceFields,
       'is_deleted': isDeleted,
     };
   }
@@ -119,6 +157,23 @@ double _toDouble(
         value?.toString() ?? '',
       ) ??
       0.0;
+}
+
+// يحوّل قيمة ديناميكية إلى عدد عشري أو null (للسعر غير المحدد)
+double? _toNullableDouble(
+  dynamic value,
+) {
+  if (value == null) {
+    return null;
+  }
+
+  if (value is num) {
+    return value.toDouble();
+  }
+
+  return double.tryParse(
+    value.toString(),
+  );
 }
 
 // يحوّل قيمة ديناميكية إلى قيمة منطقية بأمان

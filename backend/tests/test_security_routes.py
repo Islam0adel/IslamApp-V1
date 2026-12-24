@@ -596,7 +596,7 @@ def test_coding_save_preserves_stored_cost_without_right(make_request, monkeypat
     data = SimpleNamespace(
         company_code="01", category="items", code="5", name="جديد",
         branch_code="B1", type="وارد", barcode="",
-        wholesale_price=0.0, selling_price=160.0,
+        wholesale_price=0.0, selling_price=150.0,
         profit_margin=0.0, profit_percent=0.0,
     )
     req = make_request(_emp(
@@ -607,8 +607,11 @@ def test_coding_save_preserves_stored_cost_without_right(make_request, monkeypat
     assert existing.wholesale_price == 100.0
     assert existing.profit_margin == 50.0
     assert existing.profit_percent == 0.5
-    assert existing.selling_price == 160.0
+    assert existing.selling_price == 150.0
     assert existing.name == "جديد"
+
+    # تغيير سعر البيع نفسه محكوم بصلاحية «تعديل الأسعار»
+    # (مغطّى في tests/test_items_table.py)
 
 
 def test_coding_save_with_cost_right_updates_cost(make_request, monkeypatch):
@@ -634,7 +637,8 @@ def test_coding_save_with_cost_right_updates_cost(make_request, monkeypatch):
         profit_margin=50.0, profit_percent=0.42,
     )
     req = make_request(_emp(
-        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True}},
+        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True,
+                        "تعديل الأسعار": True}},
         branches=["all"], company_code="01",
     ))
     asyncio.run(coding.save_code(data=data, request=req, db=db))
@@ -883,6 +887,7 @@ def test_inventory_serializer_cost_strip():
         total_retail = 30.0
         serial = 7
         employee = "احمد"
+        client_ref = None
         updated_at = None
         is_deleted = False
 
@@ -923,7 +928,8 @@ def test_ws_strip_inventory_cost_payload():
 
     privileged = {
         "role": "employee",
-        "permissions": {"التكويد": {"سعر الشراء": True}},
+        "permissions": {"التكويد": {"سعر الشراء": True,
+                                    "تعديل الأسعار": True}},
     }
     out2 = _strip_payload_for_profile(privileged, "inventory", payload)
     assert out2.get("total_wholesale") == 100.0
@@ -1018,11 +1024,13 @@ class _FakeSaveDB:
 
 
 def _inv_profile(cost_right=False, edit_right=False):
+    # صلاحيات الأسعار بقت لكل صفحة: حق التكلفة في الجرد من قسمه
     perms = {"حركة الجرد": {"اضافة": True}}
     if edit_right:
         perms["حركة الجرد"]["تعديل"] = True
+        perms["حركة الجرد"]["تعديل الأسعار"] = True
     if cost_right:
-        perms["التكويد"] = {"سعر الشراء": True}
+        perms["حركة الجرد"]["عرض سعر الجملة"] = True
     return _emp(perms, branches=["all"])
 
 
@@ -1165,7 +1173,7 @@ def test_supplier_save_catalog_price_and_unknown_rejected(
 
     monkeypatch.setattr(sup.manager, "broadcast", fake_broadcast)
     profile = _emp(
-        {"حسابات الموردين": {"اضافة": True}}, branches=["all"]
+        {"المشتريات": {"اضافة": True}}, branches=["all"]
     )
     req = make_request(profile)
 
@@ -1185,8 +1193,7 @@ def test_supplier_save_catalog_price_and_unknown_rejected(
 
     # حامل حق التكلفة: سعره المدخل محفوظ (لا إعادة تسعير)
     req_cost = make_request(_emp(
-        {"حسابات الموردين": {"اضافة": True},
-         "التكويد": {"سعر الشراء": True}},
+        {"المشتريات": {"اضافة": True, "عرض سعر الجملة": True}},
         branches=["all"],
     ))
     db_cost = _FakeSaveDB([
@@ -1255,7 +1262,7 @@ def test_supplier_unknown_code_grant_without_cost_right_rejected(
 
     monkeypatch.setattr(sup.manager, "broadcast", fake_broadcast)
     profile = _emp(
-        {"حسابات الموردين": {"اضافة": True},
+        {"المشتريات": {"اضافة": True},
          "التكويد": {"اضافة صنف": True}},
         branches=["all"],
     )
@@ -1281,7 +1288,7 @@ def test_supplier_unknown_code_cost_and_grant_accepted(
 
     monkeypatch.setattr(sup.manager, "broadcast", fake_broadcast)
     profile = _emp(
-        {"حسابات الموردين": {"اضافة": True},
+        {"المشتريات": {"اضافة": True, "عرض سعر الجملة": True},
          "التكويد": {"اضافة صنف": True, "سعر الشراء": True}},
         branches=["all"],
     )
@@ -1331,7 +1338,7 @@ def test_supplier_restricted_edit_preserves_stored_discount_and_total(
     ]
     existing = _existing_supplier(stored_items)
     existing.total_amount = 170.0
-    profile = _emp({"حسابات الموردين": {"تعديل": True}}, branches=["all"])
+    profile = _emp({"المشتريات": {"تعديل": True}}, branches=["all"])
     req = make_request(profile)
     db = _FakeSaveDB([
         _FakeSaveResult([stored_items]),      # السطور المخزنة
@@ -1369,7 +1376,7 @@ def test_supplier_restricted_edit_repeated_code_matched_in_order(
     ]
     existing = _existing_supplier(stored_items)
     existing.total_amount = 130.0
-    profile = _emp({"حسابات الموردين": {"تعديل": True}}, branches=["all"])
+    profile = _emp({"المشتريات": {"تعديل": True}}, branches=["all"])
     req = make_request(profile)
     db = _FakeSaveDB([
         _FakeSaveResult([stored_items]),
@@ -1407,7 +1414,7 @@ def test_supplier_delete_broadcast_stripped_for_no_cost_recipient(
          "discountAmount": 30.0, "discountRate": 15.0, "total": 170.0},
     ])
     existing.total_amount = 170.0
-    profile = _emp({"حسابات الموردين": {"حذف": True}}, branches=["all"])
+    profile = _emp({"المشتريات": {"حذف": True}}, branches=["all"])
     req = make_request(profile)
     db = _FakeSaveDB([_FakeSaveResult([existing])])
     out = asyncio.run(sup.delete_supplier_transaction(
@@ -1419,7 +1426,7 @@ def test_supplier_delete_broadcast_stripped_for_no_cost_recipient(
     message = sent[0]
     assert message["type"] == "supplier" and message["action"] == "delete"
     stripped = _strip_payload_for_profile(
-        _emp({"حسابات الموردين": {"اضافة": True}}),
+        _emp({"المشتريات": {"اضافة": True}}),
         message["type"], message["data"],
     )
     assert "total_amount" not in stripped
@@ -1428,7 +1435,7 @@ def test_supplier_delete_broadcast_stripped_for_no_cost_recipient(
     assert "discountAmount" not in stripped["items"][0]
     # المخوَّل: لا تغيير في الشكل
     full = _strip_payload_for_profile(
-        _emp({"حسابات الموردين": {"اضافة": True},
+        _emp({"المشتريات": {"اضافة": True},
               "التكويد": {"سعر الشراء": True}}),
         message["type"], message["data"],
     )
@@ -1449,7 +1456,7 @@ def test_supplier_unset_cost_rejected_atomic_no_partial_save(
 
     monkeypatch.setattr(sup.manager, "broadcast", fake_broadcast)
     profile = _emp(
-        {"حسابات الموردين": {"اضافة": True}},
+        {"المشتريات": {"اضافة": True}},
         branches=["all"],
     )
     req = make_request(profile)
@@ -1480,7 +1487,7 @@ def test_supplier_explicit_zero_cost_allowed_for_no_cost_editor(
 
     monkeypatch.setattr(sup.manager, "broadcast", fake_broadcast)
     profile = _emp(
-        {"حسابات الموردين": {"اضافة": True}},
+        {"المشتريات": {"اضافة": True}},
         branches=["all"],
     )
     req = make_request(profile)
@@ -1511,7 +1518,7 @@ def test_supplier_zero_catalog_price_stored_line_still_editable(
     ]
     existing = _existing_supplier(stored_items)
     existing.total_amount = 0.0
-    profile = _emp({"حسابات الموردين": {"تعديل": True}}, branches=["all"])
+    profile = _emp({"المشتريات": {"تعديل": True}}, branches=["all"])
     req = make_request(profile)
     db = _FakeSaveDB([
         _FakeSaveResult([stored_items]),
@@ -1600,7 +1607,7 @@ def test_ws_strip_supplier_cost_payload():
 
     profile = {
         "role": "employee",
-        "permissions": {"حسابات الموردين": {"اضافة": True}},
+        "permissions": {"المشتريات": {"اضافة": True}},
     }
     payload = {
         "doc_id": "1", "total_amount": 20.0, "paid_amount": 5.0,
@@ -1617,7 +1624,8 @@ def test_ws_strip_supplier_cost_payload():
 
     privileged = {
         "role": "employee",
-        "permissions": {"التكويد": {"سعر الشراء": True}},
+        "permissions": {"التكويد": {"سعر الشراء": True,
+                                    "تعديل الأسعار": True}},
     }
     out2 = _strip_payload_for_profile(privileged, "supplier", payload)
     assert out2.get("total_amount") == 20.0
@@ -1701,7 +1709,8 @@ def test_coding_create_by_cost_holder_is_explicit(make_request, monkeypatch):
 
     monkeypatch.setattr(cod.manager, "broadcast", fake_broadcast)
     req = make_request(_emp(
-        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True}},
+        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True,
+                        "تعديل الأسعار": True}},
         branches=["B1"],
     ))
     db = _FakeCodingDB(existing=None)
@@ -1726,7 +1735,8 @@ def _pending_item():
 
 def _holder_request(make_request):
     return make_request(_emp(
-        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True}},
+        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True,
+                        "تعديل الأسعار": True}},
         branches=["B1"],
     ))
 
@@ -1853,6 +1863,7 @@ def test_settings_add_code_marks_pending_then_invoice_rejected(
         {"التكويد": {
             "اضافة صنف": True, "اضافة فرع": True,
             "سعر الشراء": True,
+            "تعديل الأسعار": True,
         }},
         branches=["B1"],
     ))
@@ -1875,7 +1886,7 @@ def test_settings_add_code_marks_pending_then_invoice_rejected(
 
     # الفاتورة على الصنف غير المحدد تترفض قبل أي كتابة
     sup_req = make_request(_emp(
-        {"حسابات الموردين": {"اضافة": True}}, branches=["all"]
+        {"المشتريات": {"اضافة": True}}, branches=["all"]
     ))
     sup_db = _FakeSaveDB([
         _FakeSaveResult([("Z9", 0.0, created.cost_pending)]),
@@ -1901,7 +1912,8 @@ def test_settings_reactivation_zeroes_and_marks_pending(
 
     monkeypatch.setattr(st.manager, "broadcast", fake_broadcast)
     holder_req = make_request(_emp(
-        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True}},
+        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True,
+                        "تعديل الأسعار": True}},
         branches=["B1"],
     ))
 

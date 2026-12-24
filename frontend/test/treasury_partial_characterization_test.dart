@@ -18,6 +18,15 @@ import 'package:islam_app/views/dashboard/treasury_transfer_page.dart';
 import 'package:islam_app/views/dashboard/treasury_transfers_page.dart';
 import 'commercial_queue_regression_test.dart' as f;
 
+// تاريخ اليوم بصيغة yyyy-mm-dd: صفحة الحركة بتفتح على آخر سبعة أيام،
+// فسطر الفيكست لازم يكون النهارده وإلا بيتفلتر برّه النطاق.
+String _today() {
+  final d = DateTime.now();
+  final m = d.month.toString().padLeft(2, '0');
+  final day = d.day.toString().padLeft(2, '0');
+  return '${d.year}-$m-$day';
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   FirebasePlatform.instance = f.FakeCore();
@@ -32,7 +41,7 @@ void main() {
     'from_treasury': 'الرئيسية',
     'to_treasury': 'الفرعية',
     'amount': 1250.5,
-    'date': '2026-11-22',
+    'date': _today(),
     'statement': 'نقل سيولة للفرع',
     'employee': 'أحمد',
     'updated_at': '2026-11-22T10:00:00'
@@ -284,13 +293,8 @@ void main() {
   });
 
   testWidgets('treasury form mobile pixels', (tester) async {
-    // الفورم بيعرض تاريخ اليوم (DateTime.now) فبيتغيّر حرف أو اتنين كل يوم:
-    // نسمح بفرق لا يتعدى 0.1% بس لده، وباقي الصورة لازم تتطابق.
-    final previousComparator = goldenFileComparator;
-    goldenFileComparator = _DateTolerantComparator(
-        Uri.file('${Directory.current.path}/test/treasury_partial_characterization_test.dart'),
-        0.001);
-    addTearDown(() => goldenFileComparator = previousComparator);
+    // السماحية البيكسل بقت في مكان واحد (test/flutter_test_config.dart)
+    // لكل اللقطات، فمفيش مقارن خاص هنا.
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -349,16 +353,3 @@ void main() {
 
 http.Client treasuryClient(Future<http.Response> Function(http.Request) handler) =>
     MockClient((request) async => treasuryProtocol(request, await handler(request)));
-
-// مقارن صور يسمح بفرق صغير (تاريخ اليوم)
-class _DateTolerantComparator extends LocalFileComparator {
-  _DateTolerantComparator(super.testFile, this.tolerance);
-  final double tolerance;
-
-  @override
-  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
-    final result = await GoldenFileComparator.compareLists(
-        imageBytes, await getGoldenBytes(golden));
-    return result.passed || result.diffPercent <= tolerance;
-  }
-}

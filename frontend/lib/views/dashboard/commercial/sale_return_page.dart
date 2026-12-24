@@ -1,6 +1,7 @@
 // frontend/lib/views/dashboard/commercial/sale_return_page.dart
 import '../../../services/cache_partitions.dart';
 import '../../../services/permissions_service.dart';
+import '../../../services/item_price.dart';
 import '../../widgets/transaction_date_field.dart';
 import '../../../services/page_defaults_service.dart';
 import '../../../services/item_code_reader.dart';
@@ -400,6 +401,39 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
     });
   }
 
+  // قائمة الأسعار المسموحة للمستخدم في المرتجع: نفس منطق البيع،
+  // بمفاتيح العرض وحدها (وقرار «تغيير سعر البيع» على الخادم).
+  Widget _pricePicker(ReturnLine line) {
+    final options = allowedItemPricesFor('sales');
+    if (options.length < 2) return const SizedBox.shrink();
+    return PopupMenuButton<String>(
+      tooltip: 'اختيار السعر',
+      padding: EdgeInsets.zero,
+      icon: const Icon(Icons.arrow_drop_down, size: 18),
+      onSelected: (field) {
+        final product = line.product;
+        if (product == null) return;
+        for (final price in options) {
+          if (price.field != field) continue;
+          final value = itemPriceOf(Map<String, dynamic>.from(product), price,
+              section: 'sales');
+          if (value != null && mounted) {
+            setState(() => line.price.text = plain(value));
+          }
+          break;
+        }
+      },
+      itemBuilder: (context) => [
+        for (final price in options)
+          PopupMenuItem<String>(
+            value: price.field,
+            child: Text(price.label,
+                style: const TextStyle(fontFamily: 'Cairo', fontSize: 13)),
+          ),
+      ],
+    );
+  }
+
   // يختار صنف المرتجع للسطر
   void _selectReturnProduct(ReturnLine line, JMap product,
       {double? quantity, bool setCode = true}) {
@@ -418,6 +452,11 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
     } else if (n(line.qty.text) <= 0) {
       line.qty.text = '1';
     }
+    // السعر: المختار في الافتراضيات لو موجود، وإلا سعر الفاتورة/الكتالوج
+    final chosen = savedPagePrice(widget.companyCode, 'returns', product);
+    line.price.text = chosen == null
+        ? '${product['price'] ?? product['selling_price'] ?? ''}'
+        : plain(chosen);
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) line.qtyFocus.requestFocus();
@@ -652,13 +691,24 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
                     )),
                 const SizedBox(width: 5),
                 SizedBox(
-                    width: 90,
-                    child: Text(
-                      line.product == null
-                          ? '—'
-                          : money(n(line.product!['price'])),
-                      textAlign: TextAlign.center,
-                    )),
+                    width: 118,
+                    child: Row(children: [
+                      Expanded(
+                        child: TextField(
+                          controller: line.price,
+                          focusNode: line.priceFocus,
+                          enabled:
+                              PermissionsService().canChangeSellingPrice,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          textAlign: TextAlign.center,
+                          onChanged: (_) => _totals.value++,
+                          decoration: const InputDecoration(
+                              hintText: 'السعر', isDense: true),
+                        ),
+                      ),
+                      _pricePicker(line),
+                    ])),
                 const SizedBox(width: 5),
                 SizedBox(
                     width: 100,
@@ -739,8 +789,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
                   'code': line.product!['code'],
                   'name': line.product!['name'],
                   'quantity': n(line.qty.text),
-                  'price': n(line.product!['selling_price'] ??
-                      line.product!['price']),
+                  'price': n(line.price.text),
                   'total': line.amount,
                 })
             .toList();

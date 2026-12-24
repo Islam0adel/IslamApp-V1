@@ -28,10 +28,50 @@ class CodingModel(BaseModel):
 
     profit_margin: Optional[float] = 0.0
     profit_percent: Optional[float] = 0.0
+    # الأصناف فقط: الوحدة والأسعار الجديدة. حقول غير مبعوتة لا تمسح المخزَّن.
+    unit: Optional[str] = None
+    half_wholesale_price: Optional[float] = None
+    offer_price: Optional[float] = None
     # تأكيد صريح من المستخدم أن سعر الشراء صفر عن قصد.
     # مطلوب لإزالة علامة "غير محدد" عند حفظ صفر — الحفظ
     # العادي وحده لا يُعتبر موافقة على الصفر.
     confirm_zero_cost: Optional[bool] = False
+
+    # حقول أسعار طلب المستخدم مسحها صراحةً (نص الجملة/العرض الخاص).
+    # NULL في الحقل = "مش مرسل" مش "امسح"، فالمسح له إشارة صريحة.
+    clear_price_fields: List[str] = Field(default_factory=list)
+
+
+# ============================================================
+# الأصناف (جدول مستقل)
+# ============================================================
+
+
+# نموذج بيانات الصنف في جدوله المستقل
+class ItemModel(BaseModel):
+    company_code: str
+    code: str
+    # الأصناف كودها يدخله المستخدم: العلم موجود للتوافق فقط
+    provisional_code: bool = False
+    name: str
+    barcode: Optional[str] = ""
+    # وحدة القياس: نص حر والافتراضي «قطعة» على الخادم
+    unit: Optional[str] = None
+
+    wholesale_price: Optional[float] = 0.0
+    selling_price: Optional[float] = 0.0
+    # نص جملة وعرض خاص: NULL = غير محدد (مش صفر)
+    half_wholesale_price: Optional[float] = None
+    offer_price: Optional[float] = None
+
+    profit_margin: Optional[float] = 0.0
+    profit_percent: Optional[float] = 0.0
+
+    confirm_zero_cost: Optional[bool] = False
+
+    # حقول أسعار طلب المستخدم مسحها صراحةً (نص الجملة/العرض الخاص).
+    # NULL في الحقل = "مش مرسل" مش "امسح"، فالمسح له إشارة صريحة.
+    clear_price_fields: List[str] = Field(default_factory=list)
 
 
 # ============================================================
@@ -144,6 +184,12 @@ class InventoryModel(BaseModel):
 
     serial: Optional[int] = None
 
+    # سويتش «تحديث التكويد»: تحديث/إنشاء صنف بالاسم وسعر الجملة
+    # من سطور الإذن (يحتاج «تعديل الأسعار»).
+    is_add_to_coding: Optional[bool] = False
+    # الوحدة الافتراضية للأصناف الجديدة (من افتراضيات الصفحة عند العميل)
+    default_unit: Optional[str] = None
+
     employee: Optional[str] = "غير محدد"
 
 
@@ -217,6 +263,8 @@ class SupplierTransactionModel(BaseModel):
 
     is_add_to_store: bool
     is_add_to_coding: Optional[bool] = False
+    # الوحدة الافتراضية للأصناف الجديدة (من افتراضيات الصفحة عند العميل)
+    default_unit: Optional[str] = None
 
     employee: str
 

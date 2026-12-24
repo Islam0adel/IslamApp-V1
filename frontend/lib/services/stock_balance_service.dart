@@ -1,4 +1,5 @@
 // frontend/lib/services/stock_balance_service.dart
+import '../services/item_price.dart';
 import 'cache_partitions.dart';
 
 import 'package:hive_flutter/hive_flutter.dart';
@@ -543,7 +544,7 @@ class StockBalanceService {
         // سعر الجملة التاريخي، أو من التكويد
         final wholesalePrice = wholesalePrices[code] ??
             _toDouble(
-              codingItem['wholesale_price'] ??
+              catalogPriceField(codingItem, 'wholesale_price', 'stock') ??
                   codingItem['wholesalePrice'] ??
                   0,
             );
@@ -551,7 +552,7 @@ class StockBalanceService {
         // سعر البيع التاريخي، أو من التكويد
         final sellingPrice = retailPrices[code] ??
             _toDouble(
-              codingItem['selling_price'] ?? codingItem['sellingPrice'] ?? 0,
+              catalogPriceField(codingItem, 'selling_price', 'stock') ?? 0,
             );
 
         itemsData.add({

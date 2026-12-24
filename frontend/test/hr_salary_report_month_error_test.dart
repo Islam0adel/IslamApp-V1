@@ -26,7 +26,9 @@ void main() {
   FirebaseAuthPlatform.instance = fake.FakeAuth();
 
   late Directory dir;
-  const goodMonth = '2026-12';
+  // شهر ماضي كامل عشان التست يبقى مستقل عن تاريخ اليوم: الحاسبة بتحسب الأيام
+  // اللي عدّت من الشهر الحالي، فبتتغير نتيجتها مع كل يوم.
+  const goodMonth = '2026-11';
   const badMonth = '2025-13';
 
   setUpAll(() async {
@@ -68,7 +70,7 @@ void main() {
       {'employee_code': 'E1', 'company_code': 'C1'}
     ]);
     await box.put('C1_hr_attendance', <dynamic>[
-      for (var day = 1; day <= 9; day++)
+      for (var day = 1; day <= 30; day++)
         {
           'employee_code': 'E1',
           'branch_code': '01',
@@ -90,8 +92,12 @@ void main() {
         includePending: false,
       );
       expect(report, isNotNull);
-      // 9 أيام × (6000 ÷ 30) ومفيش أي خصم
-      expect(report!.netSalary, 1800.0);
+      final r = report!;
+      // الشهر كله عدّى وكل أيامه حضور: الأساس كامل (6000) ومفيش أي خصم غياب
+      expect(r.presentDays, 30);
+      expect(r.absentDays, 0);
+      expect(r.absenceDeduction, 0.0);
+      expect(r.netSalary, 6000.0);
     }, () => MockClient((_) async => http.Response('[]', 200,
         headers: {'content-type': 'application/json'})));
   });

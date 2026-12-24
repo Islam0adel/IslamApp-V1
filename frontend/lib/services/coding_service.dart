@@ -757,8 +757,16 @@ class CodingService {
 
   static const _costFields = [
     'wholesale_price',
+    'half_wholesale_price',
+    'offer_price',
     'profit_margin',
-    'profit_percent'
+    'profit_percent',
+    'price_diff',
+    'margin_percent',
+    'half_wholesale_diff',
+    'half_wholesale_pct',
+    'offer_diff',
+    'offer_pct',
   ];
 
   // يحدد هل يحق للمستخدم عرض التكاليف
