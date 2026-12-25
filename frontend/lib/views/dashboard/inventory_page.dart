@@ -1013,8 +1013,8 @@ class _InventoryPageState extends State<InventoryPage> {
           serial: widget.editItem?.serial ?? _currentSerial,
           docId: widget.editItem?.docId,
           isAddToCoding: _isAddToCoding,
-          defaultUnit:
-              PageDefaultsService().valueOf(widget.companyCode, 'code', 'unit'),
+          defaultUnit: CodeDefaultsService.instance
+              .defaultUnit(widget.companyCode),
         );
 
         final result = await _inventoryService.saveInventory(

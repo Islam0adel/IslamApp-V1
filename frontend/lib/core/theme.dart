@@ -598,6 +598,42 @@ class AppTheme {
         labelStyle: const TextStyle(color: lightText),
         secondaryLabelStyle: const TextStyle(color: lightText),
         side: const BorderSide(color: lightBorder)),
+    // القوائم المنسدلة والمنبثقة والكالندر: نفس هوية الكروت (مش أسود افتراضي)
+    popupMenuTheme: PopupMenuThemeData(
+        color: lightSurface,
+        surfaceTintColor: Colors.transparent,
+        textStyle: const TextStyle(color: lightText, fontFamily: 'Cairo'),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: lightBorder))),
+    dropdownMenuTheme: DropdownMenuThemeData(
+        textStyle: const TextStyle(color: lightText, fontFamily: 'Cairo'),
+        menuStyle: MenuStyle(
+            backgroundColor: const WidgetStatePropertyAll(lightSurface),
+            surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+            shape: WidgetStatePropertyAll(RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: const BorderSide(color: lightBorder))))),
+    dialogTheme: const DialogThemeData(
+        backgroundColor: lightSurface,
+        surfaceTintColor: Colors.transparent,
+        titleTextStyle: TextStyle(
+            color: lightText, fontFamily: 'Cairo', fontSize: 18),
+        contentTextStyle: TextStyle(color: lightText, fontFamily: 'Cairo')),
+    datePickerTheme: DatePickerThemeData(
+        backgroundColor: lightSurface,
+        surfaceTintColor: Colors.transparent,
+        headerBackgroundColor: primaryLight,
+        headerForegroundColor: Colors.white,
+        weekdayStyle: const TextStyle(color: lightTextSecondary, fontFamily: 'Cairo'),
+        dayStyle: const TextStyle(color: lightText, fontFamily: 'Cairo'),
+        yearStyle: const TextStyle(color: lightText, fontFamily: 'Cairo'),
+        dividerColor: lightBorder,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
+    timePickerTheme: TimePickerThemeData(
+        backgroundColor: lightSurface,
+        dialBackgroundColor: lightSurfaceAlt,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
   );
 
   /// الثيم الداكن للتطبيق.
@@ -624,9 +660,47 @@ class AppTheme {
             foregroundColor: accent,
             side: const BorderSide(color: darkBorder))),
     scaffoldBackgroundColor: darkBackground,
+    // خلفية القوائم المنسدلة/الأسطح الافتراضية: كحلي بدل الأسود
+    canvasColor: dropdownBgNavy,
     fontFamily: 'Cairo',
     inputDecorationTheme: _inputTheme(
         Colors.white, Colors.white.withValues(alpha: 0.05), Colors.transparent),
+    // القوائم المنسدلة والمنبثقة والكالندر في الداكن: كحلي/جلاس بدل الأسود
+    popupMenuTheme: PopupMenuThemeData(
+        color: dropdownBgNavy,
+        surfaceTintColor: Colors.transparent,
+        textStyle: const TextStyle(color: darkText, fontFamily: 'Cairo'),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: darkBorder))),
+    dropdownMenuTheme: DropdownMenuThemeData(
+        textStyle: const TextStyle(color: darkText, fontFamily: 'Cairo'),
+        menuStyle: MenuStyle(
+            backgroundColor: const WidgetStatePropertyAll(dropdownBgNavy),
+            surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+            shape: WidgetStatePropertyAll(RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: const BorderSide(color: darkBorder))))),
+    dialogTheme: const DialogThemeData(
+        backgroundColor: dialogBg,
+        surfaceTintColor: Colors.transparent,
+        titleTextStyle: TextStyle(
+            color: darkText, fontFamily: 'Cairo', fontSize: 18),
+        contentTextStyle: TextStyle(color: darkText, fontFamily: 'Cairo')),
+    datePickerTheme: DatePickerThemeData(
+        backgroundColor: dropdownBgNavy,
+        surfaceTintColor: Colors.transparent,
+        headerBackgroundColor: primaryDark,
+        headerForegroundColor: Colors.white,
+        weekdayStyle: const TextStyle(color: Colors.white70, fontFamily: 'Cairo'),
+        dayStyle: const TextStyle(color: darkText, fontFamily: 'Cairo'),
+        yearStyle: const TextStyle(color: darkText, fontFamily: 'Cairo'),
+        dividerColor: darkBorder,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
+    timePickerTheme: TimePickerThemeData(
+        backgroundColor: dropdownBgNavy,
+        dialBackgroundColor: darkSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
     elevatedButtonTheme: _buttonTheme(primaryDark, Colors.white, elevation: 10),
   );
 

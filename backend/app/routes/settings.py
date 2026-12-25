@@ -404,7 +404,19 @@ _CODE_DEFAULTS_FALLBACK = {
     "weight_digits": 5,
     "reserved_digits": 1,
     "decimals": 3,
+    "default_unit": "قطعة",
 }
+
+# الوحدة الافتراضية المسموح بها: قطعة/كيلو فقط، وأي قيمة تانية ترجع لـ«قطعة»
+VALID_UNITS = ("قطعة", "كيلو")
+
+
+def normalize_default_unit(raw) -> str:
+    """يرجّع الوحدة من قيمة محفوظة: «كيلو»/«وزن» ← كيلو، وغير كده ← قطعة."""
+    value = str(raw or "").strip()
+    if value in ("كيلو", "وزن"):
+        return "كيلو"
+    return "قطعة"
 
 
 # نموذج الكتابة: نفس الحقول الخمسة
@@ -414,6 +426,7 @@ class CodeDefaultsPayload(BaseModel):
     weight_digits: int
     reserved_digits: int
     decimals: int
+    default_unit: str = "قطعة"
 
 
 # يتحقق من الشركة المطلوبة مقابل حساب المستخدم
@@ -436,6 +449,8 @@ def _code_defaults_response(row) -> dict:
         "weight_digits": row.weight_digits,
         "reserved_digits": row.reserved_digits,
         "decimals": row.decimals,
+        "default_unit": normalize_default_unit(
+            getattr(row, "default_unit", None)),
         "exists": True,
         "updated_by": row.updated_by or "",
     }
@@ -490,6 +505,8 @@ async def put_code_defaults(
     row.weight_digits = int(body.weight_digits)
     row.reserved_digits = int(body.reserved_digits)
     row.decimals = int(body.decimals)
+    row.default_unit = normalize_default_unit(
+        getattr(body, "default_unit", None))
     row.updated_by = str(profile.get("email", "") or "")
     await db.commit()
     await db.refresh(row)
@@ -514,6 +531,7 @@ async def put_code_defaults(
                     "weight_digits": row.weight_digits,
                     "reserved_digits": row.reserved_digits,
                     "decimals": row.decimals,
+                    "default_unit": row.default_unit,
                 },
             },
         ))

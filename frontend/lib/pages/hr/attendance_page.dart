@@ -1312,6 +1312,7 @@ class _AttendancePageState extends State<AttendancePage> {
           GlassCard(
             padding: const EdgeInsets.all(8),
             child: DropdownButtonFormField<EmployeeModel>(
+              dropdownColor: AppTheme.dropdownBackground(context),
               initialValue: _selectedEmployee,
               isExpanded: true,
               decoration: InputDecoration(
@@ -3138,6 +3139,7 @@ class _EditAttendanceDialogState extends State<_EditAttendanceDialog> {
             // الحالة
             // ============================================
             DropdownButtonFormField<String>(
+              dropdownColor: AppTheme.dropdownBackground(context),
               initialValue: _status,
               decoration: InputDecoration(
                 labelText: 'الحالة',

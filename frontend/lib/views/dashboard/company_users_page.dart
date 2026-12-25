@@ -677,6 +677,7 @@ class _CompanyUsersPageState extends State<CompanyUsersPage> {
                       const SizedBox(height: 10),
                     ],
                     DropdownButtonFormField<String>(
+                      dropdownColor: AppTheme.dropdownBackground(context),
                       initialValue: role,
                       decoration:
                           const InputDecoration(labelText: 'نوع المستخدم'),
@@ -693,6 +694,7 @@ class _CompanyUsersPageState extends State<CompanyUsersPage> {
                     const SizedBox(height: 10),
                     if (branchesWithAll.isNotEmpty)
                       DropdownButtonFormField<String>(
+                        dropdownColor: AppTheme.dropdownBackground(context),
                         initialValue: branch,
                         decoration: const InputDecoration(labelText: 'الفرع'),
                         items: branchesWithAll

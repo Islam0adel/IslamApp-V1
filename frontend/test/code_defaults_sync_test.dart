@@ -79,6 +79,93 @@ void main() {
     expect(true, isTrue);
   });
 
+  test('حمولة مقلمة (company_code بس) ما بتمسحش القيم المحفوظة', () async {
+    // جهاز عليه قيم صحيحة
+    CodeDefaultsService.instance.applyBroadcast({
+      'company_code': 'C1',
+      'prefix': '3002',
+      'item_digits': 4,
+      'weight_digits': 6,
+      'reserved_digits': 1,
+      'decimals': 3,
+      'default_unit': 'كيلو',
+    });
+    expect(CodeDefaultsService.instance.value('C1').prefix, '3002');
+
+    // البث للي مش معاه مفتاح الظهور: الحمولة بتوصله مقلمة
+    CodeDefaultsService.instance.applyBroadcast({'company_code': 'C1'});
+    final after = CodeDefaultsService.instance.value('C1');
+    expect(after.prefix, '3002');
+    expect(after.itemDigits, 4);
+    expect(after.weightDigits, 6);
+    expect(after.reservedDigits, 1);
+    expect(after.decimals, 3);
+    expect(after.unit, 'كيلو');
+    expect(CodeDefaultsService.instance.defaultUnit('C1'), 'كيلو');
+
+    // ونفس الحاجة بعد تصفير الذاكرة: الكاش المحفوظ سليم
+    CodeDefaultsService.instance.clearMemoryForTest();
+    expect(CodeDefaultsService.instance.value('C1').prefix, '3002');
+  });
+
+  test('حمولة ناقصة لأي سبب: بتحدّث الموجود بس وما بتمسحش الباقي', () async {
+    CodeDefaultsService.instance.applyBroadcast({
+      'company_code': 'C1',
+      'prefix': '3002',
+      'item_digits': 4,
+      'weight_digits': 6,
+      'reserved_digits': 1,
+      'decimals': 3,
+      'default_unit': 'قطعة',
+    });
+    // حدث قديم/رد ناقص فيه حقل واحد
+    CodeDefaultsService.instance.applyBroadcast({
+      'company_code': 'C1',
+      'decimals': 4,
+    });
+    final after = CodeDefaultsService.instance.value('C1');
+    expect(after.prefix, '3002');
+    expect(after.itemDigits, 4);
+    expect(after.decimals, 4);
+    expect(after.unit, 'قطعة');
+  });
+
+  test('حمولة من غير أي حقل قيمة ما بتكتبش صف جديد', () async {
+    CodeDefaultsService.instance.applyBroadcast({'company_code': 'C9'});
+    final value = CodeDefaultsService.instance.value('C9');
+    // الافتراضي المعروف، مش صف فاضي بيدّعي إنه محفوظ
+    expect(value.prefix, '2001');
+    expect(value.itemDigits, 5);
+  });
+
+  test('حفظ كامل (من صفحة الكود الافتراضى) لسه بيستبدل القيم', () async {
+    CodeDefaultsService.instance.applyBroadcast({
+      'company_code': 'C1',
+      'prefix': '3002',
+      'item_digits': 4,
+      'weight_digits': 6,
+      'reserved_digits': 1,
+      'decimals': 3,
+      'default_unit': 'كيلو',
+    });
+    CodeDefaultsService.instance.applyBroadcast({
+      'company_code': 'C1',
+      'prefix': '4004',
+      'item_digits': 6,
+      'weight_digits': 5,
+      'reserved_digits': 2,
+      'decimals': 2,
+      'default_unit': 'قطعة',
+    });
+    final after = CodeDefaultsService.instance.value('C1');
+    expect(after.prefix, '4004');
+    expect(after.itemDigits, 6);
+    expect(after.weightDigits, 5);
+    expect(after.reservedDigits, 2);
+    expect(after.decimals, 2);
+    expect(after.unit, 'قطعة');
+  });
+
   test('شركة مالهاش قيمة سحابية: القيمة المحلية القديمة هي البديل', () async {
     await PageDefaultsService().save(
       companyCode: 'C2',

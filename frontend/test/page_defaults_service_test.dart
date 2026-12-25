@@ -43,10 +43,11 @@ void main() {
         'reservedDigits': 9,
         'decimals': 9,
       });
+      // نفس حدود السيرفر (routes/settings.py): الأرقام 1..8 والعشرية 0..6
       expect(code.itemDigits, 1);
-      expect(code.weightDigits, 10);
-      expect(code.reservedDigits, 5);
-      expect(code.decimals, 5);
+      expect(code.weightDigits, 8);
+      expect(code.reservedDigits, 8);
+      expect(code.decimals, 6);
     });
 
     test('بادئة مش أرقام بترجع للافتراضي', () {
@@ -113,7 +114,9 @@ void main() {
       expect(code.prefix, '30');
       expect(code.itemDigits, 4);
       expect(code.weightDigits, 6);
-      expect(code.labelLength, 12);
+      // reservedDigits المحفوظ 0 مرفوض عند السيرفر فيتقص لـ1: 6 + 6 + 1 = 13
+      expect(code.reservedDigits, 1);
+      expect(code.labelLength, 13);
     });
   });
 }

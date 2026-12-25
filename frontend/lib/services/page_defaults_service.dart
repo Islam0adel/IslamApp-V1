@@ -24,13 +24,29 @@ class CodeDefaults {
   /// عدد الخانات العشرية للوزن، والوحدة كيلوجرام.
   final int decimals;
 
+  /// الوحدة الافتراضية للصنف الجديد: «قطعة» أو «كيلو»، وnull لو مش محددة.
+  final String? unit;
+
   const CodeDefaults({
     this.prefix = '2001',
     this.itemDigits = 5,
     this.weightDigits = 5,
     this.reservedDigits = 1,
     this.decimals = 3,
+    this.unit,
   });
+
+  /// يرجّع الوحدة المسموح بها، أو null لو القيمة غايبة أو غير صالحة.
+  static String? normalizeUnitValue(dynamic raw) {
+    final value = (raw ?? '').toString().trim();
+    // «وزن» قيمة قديمة محفوظة معناها كيلو
+    if (value == 'كيلو' || value == 'وزن') return 'كيلو';
+    if (value == 'قطعة') return 'قطعة';
+    return null;
+  }
+
+  /// الوحدة الفعلية: «قطعة» لو مفيش قيمة صالحة.
+  String get unitOrDefault => unit ?? 'قطعة';
 
   /// طول كود الصنف الذي يُكتب في التكويد.
   int get itemCodeLength => prefix.length + itemDigits;
@@ -68,10 +84,13 @@ class CodeDefaults {
 
     return CodeDefaults(
       prefix: prefix,
-      itemDigits: readInt('itemDigits', 5, 1, 10),
-      weightDigits: readInt('weightDigits', 5, 1, 10),
-      reservedDigits: readInt('reservedDigits', 1, 0, 5),
-      decimals: readInt('decimals', 3, 0, 5),
+      // نفس حدود السيرفر (routes/settings.py) عشان مفيش قيمة
+      // تتقبل في الشاشة ويترفضها الخادم
+      itemDigits: readInt('itemDigits', 5, 1, 8),
+      weightDigits: readInt('weightDigits', 5, 1, 8),
+      reservedDigits: readInt('reservedDigits', 1, 1, 8),
+      decimals: readInt('decimals', 3, 0, 6),
+      unit: normalizeUnitValue(map['unit'] ?? map['default_unit']),
     );
   }
 
@@ -82,6 +101,7 @@ class CodeDefaults {
         'weightDigits': weightDigits,
         'reservedDigits': reservedDigits,
         'decimals': decimals,
+        if (unit != null) 'unit': unit,
       };
 
   /// نموذج توضيحي لكود الصنف كما يُكتب في التكويد.

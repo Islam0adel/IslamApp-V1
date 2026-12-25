@@ -62,20 +62,51 @@ class CodeDefaultsService extends ChangeNotifier {
     move('item_digits', 'itemDigits');
     move('weight_digits', 'weightDigits');
     move('reserved_digits', 'reservedDigits');
+    move('default_unit', 'unit');
     return map;
   }
 
-  // يكتب في الكاش والذاكرة ويبلّغ الصفحات
+  // حقول القيم اللي بتيجي في الحمولة (حمولة مقلمة من غيرها مالهاش قيمة)
+  static const List<String> _valueFields = [
+    'prefix',
+    'itemDigits',
+    'weightDigits',
+    'reservedDigits',
+    'decimals',
+    'unit',
+  ];
+
+  // يكتب في الكاش والذاكرة ويبلّغ الصفحات.
+  // الباك بيبعت للي مش معاه مفتاح «إظهار الكود الافتراضى» حمولة مقلمة
+  // (company_code بس)، فأي حمولة ناقصة بتتدمج مع المحفوظ بدل ما تمسحه،
+  // وحمولة من غير أي حقل قيمة ما بتكتبش صف جديد خالص.
   void _store(String companyCode, Map<String, dynamic> raw) {
-    final parsed = CodeDefaults.fromMap(_normalize(raw));
-    _memory[companyCode] = parsed;
+    final incoming = _normalize(raw);
+    if (!_valueFields.any(incoming.containsKey)) return;
+    final base = _readCache(companyCode) ?? _memory[companyCode]?.toMap();
+    final merged = <String, dynamic>{
+      if (base != null) ...base,
+      ...incoming,
+    }..remove('exists');
+    _memory[companyCode] = CodeDefaults.fromMap(merged);
     if (CachePartitions.enabled) {
       try {
-        CachePartitions.box(_boxName)
-            .put(_key(companyCode), _normalize(raw));
+        CachePartitions.box(_boxName).put(_key(companyCode), merged);
       } catch (_) {}
     }
     notifyListeners();
+  }
+
+  /// الوحدة الافتراضية للأصناف الجديدة بالترتيب:
+  /// إعداد الشركة من الكاش ← افتراضي الصفحة المحلي ← «قطعة».
+  String defaultUnit(String companyCode) {
+    final companyUnit = value(companyCode).unit;
+    if (companyUnit != null) return companyUnit;
+    try {
+      final localUnit = PageDefaultsService().codeDefaults(companyCode).unit;
+      if (localUnit != null) return localUnit;
+    } catch (_) {}
+    return 'قطعة';
   }
 
   // رسالة السوكت: أي جهاز يعدّل، الباقي ياخد نفس القيمة
@@ -120,8 +151,9 @@ class CodeDefaultsService extends ChangeNotifier {
     }
   }
 
-  // حفظ على السيرفر ثم تحديث الكاش
-  Future<bool> save(String companyCode, CodeDefaults code) async {
+  // حفظ على السيرفر ثم تحديث الكاش.
+  // يرجّع null لو نجح، أو نص الخطأ (رسالة السيرفر لو موجودة).
+  Future<String?> save(String companyCode, CodeDefaults code) async {
     try {
       final user = FirebaseAuth.instance.currentUser;
       final token = await user?.getIdToken();
@@ -137,14 +169,31 @@ class CodeDefaultsService extends ChangeNotifier {
           'weight_digits': code.weightDigits,
           'reserved_digits': code.reservedDigits,
           'decimals': code.decimals,
+          'default_unit': code.unitOrDefault,
         }),
       ).timeout(const Duration(seconds: 8));
-      if (response.statusCode != 200) return false;
+      if (response.statusCode != 200) {
+        // سبب الرفض من السيرفر (400 مدى غير مسموح، 403 بدون صلاحية…)
+        try {
+          final body = jsonDecode(response.body);
+          if (body is Map && body['detail'] != null) {
+            final detail = body['detail'];
+            final text = detail is List
+                ? detail
+                    .map((item) =>
+                        item is Map ? '${item['msg'] ?? item}' : '$item')
+                    .join('، ')
+                : '$detail';
+            if (text.trim().isNotEmpty) return text.trim();
+          }
+        } catch (_) {}
+        return 'رفض السيرفر الحفظ (${response.statusCode})';
+      }
       final body = jsonDecode(response.body);
       if (body is Map) _store(companyCode, Map<String, dynamic>.from(body));
-      return true;
+      return null;
     } catch (_) {
-      return false;
+      return 'تعذر الوصول للسيرفر — جرّب تاني';
     }
   }
 

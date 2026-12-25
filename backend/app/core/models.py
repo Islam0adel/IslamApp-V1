@@ -72,6 +72,8 @@ class CompanyCodeDefaults(Base):
     weight_digits = Column(Integer, nullable=False, default=5)
     reserved_digits = Column(Integer, nullable=False, default=1)
     decimals = Column(Integer, nullable=False, default=3)
+    # الوحدة الافتراضية للأصناف الجديدة: «قطعة» أو «كيلو» (تخص الشركة كلها)
+    default_unit = Column(String(10), nullable=False, default="قطعة")
     updated_by = Column(String(255), nullable=True)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 

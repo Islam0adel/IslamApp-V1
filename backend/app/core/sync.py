@@ -122,7 +122,7 @@ def _strip_payload_for_profile(
             data = dict(data)
             for field in (
                 "prefix", "item_digits", "weight_digits",
-                "reserved_digits", "decimals", "updated_by",
+                "reserved_digits", "decimals", "default_unit", "updated_by",
             ):
                 data.pop(field, None)
     if not _ws_can_view_costs(profile):

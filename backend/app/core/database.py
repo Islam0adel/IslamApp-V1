@@ -80,6 +80,11 @@ async def create_tables():
         await conn.execute(text("ALTER TABLE sale_returns ADD COLUMN IF NOT EXISTS refund_amount FLOAT NOT NULL DEFAULT 0.0"))
         await conn.execute(text("ALTER TABLE sale_returns ADD COLUMN IF NOT EXISTS settlement_mode VARCHAR(30) NOT NULL DEFAULT 'credit_first'"))
         await conn.execute(text("ALTER TABLE coding_records ADD COLUMN IF NOT EXISTS branch_code VARCHAR(50) NULL"))
+        # الوحدة الافتراضية للشركة (قطعة/كيلو): عمود إضافي عند الإقلاع،
+        # والصفوف القائمة تاخد «قطعة» فمحدش بيشوف فرق.
+        await conn.execute(text(
+            "ALTER TABLE company_code_defaults ADD COLUMN IF NOT EXISTS "
+            "default_unit VARCHAR(10) NOT NULL DEFAULT 'قطعة'"))
         # عمود قبل الكود: يُضاف عند إقلاع النسخة الجديدة قبل خدمة
         # أي طلب، والصفوف التاريخية تُقرأ "صريحة" (FALSE) بما فيها
         # الأصفار القديمة — لا تعبئة رجعية ولا تخمين.
