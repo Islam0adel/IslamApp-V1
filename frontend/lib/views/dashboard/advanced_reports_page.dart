@@ -1311,8 +1311,15 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
 
   // يخفي أعمدة التكلفة/سعر الجملة/الهامش لمن لا يملك صلاحيتها،
   // مع إبقاء التقرير نفسه مفتوحًا حسب صلاحية التقرير وحدها.
+  /// أرقام التكلفة في التقارير = صلاحية التقارير ∩ مفتاح العرض لصفحة
+  /// «التقارير» (نفس الدالة الواحدة المستخدمة في كل الصفحات).
+  bool get _canSeeReportCosts =>
+      PermissionsService().canViewReportCosts &&
+      priceColumnVisible('reports', 'wholesale_price',
+          companyCode: widget.companyCode);
+
   List<Map<String, dynamic>> _hideCostData(List<Map<String, dynamic>> rows) {
-    if (PermissionsService().canViewReportCosts) return rows;
+    if (_canSeeReportCosts) return rows;
     final costOnly = _costOnlyReportIds.contains(widget.reportId);
     return rows
         .map((row) => Map<String, dynamic>.from(row)
@@ -1333,7 +1340,7 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
 
   // يخفي مفاتيح التكلفة من ملخص التقرير لمن لا يملك صلاحيتها
   Map<String, dynamic> _hideCostSummary(Map<String, dynamic> summary) {
-    if (PermissionsService().canViewReportCosts) return summary;
+    if (_canSeeReportCosts) return summary;
     return Map<String, dynamic>.from(summary)
       ..removeWhere((key, value) => _isCostColumn(key));
   }

@@ -116,6 +116,24 @@ void main() {
       expect(selected, ['offer_price']);
     });
 
+    testWidgets('تحديد الكل بيختار كل الأنواع وإلغاء الكل بيفضّي', (tester) async {
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('تحديد كل الأسعار'));
+      await tester.pumpAndSettle();
+      expect(selected, kDefaultPriceTypes.map((t) => t.key).toList());
+      await tester.tap(find.text('إلغاء كل الأسعار'));
+      await tester.pumpAndSettle();
+      expect(selected, isEmpty);
+    });
+
+    testWidgets('أزرار الكل بتختفي لما المستخدم مش قادر يعدّل', (tester) async {
+      await tester.pumpWidget(harness(enabled: false));
+      await tester.pumpAndSettle();
+      expect(find.text('تحديد كل الأسعار'), findsNothing);
+      expect(find.text('إلغاء كل الأسعار'), findsNothing);
+    });
+
     testWidgets('مقفول لما المستخدم مش قادر يعدّل', (tester) async {
       await tester.pumpWidget(harness(enabled: false));
       await tester.pumpAndSettle();

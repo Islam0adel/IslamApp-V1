@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/inventory_service.dart';
 import '../../models/inventory_model.dart';
 import '../../views/widgets/glass_card.dart';
+import '../../services/item_price.dart';
 import '../../services/permissions_service.dart';
 import '../../services/export_service.dart';
 import '../../services/notification_focus.dart';
@@ -1565,7 +1566,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                         AppTheme.textSoftFor(context),
                       ),
                       _tableCell(
-                        PermissionsService().visiblePricesFor('inventory').contains('wholesale_price')
+                        priceColumnVisible('stock', 'wholesale_price')
                             ? _formatCurrency(
                                 entry.value.wholesalePrice,
                               )
@@ -1574,7 +1575,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                         AppTheme.successFor(context),
                       ),
                       _tableCell(
-                        PermissionsService().visiblePricesFor('inventory').contains('wholesale_price')
+                        priceColumnVisible('stock', 'wholesale_price')
                             ? _formatCurrency(
                                 entry.value.wholesaleValue,
                               )
@@ -1655,7 +1656,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                   ),
                   Expanded(
                     child: _tableDesktopText(
-                      PermissionsService().visiblePricesFor('inventory').contains('wholesale_price')
+                      priceColumnVisible('stock', 'wholesale_price')
                           ? _formatCurrency(
                               item.wholesalePrice,
                             )
@@ -1665,7 +1666,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                   ),
                   Expanded(
                     child: _tableDesktopText(
-                      PermissionsService().visiblePricesFor('inventory').contains('wholesale_price')
+                      priceColumnVisible('stock', 'wholesale_price')
                           ? _formatCurrency(
                               item.wholesaleValue,
                             )

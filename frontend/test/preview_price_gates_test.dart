@@ -19,6 +19,7 @@ const _gateMarkers = [
   'if (!PermissionsService()',
   'if (!_canView',
   'visiblePricesFor(',
+  'priceColumnVisible(',
 ];
 
 const _files = <String, List<String>>{

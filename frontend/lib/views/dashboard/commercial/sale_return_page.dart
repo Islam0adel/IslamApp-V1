@@ -405,7 +405,8 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
   // قائمة الأسعار المسموحة للمستخدم في المرتجع: نفس منطق البيع،
   // بمفاتيح العرض وحدها (وقرار «تغيير سعر البيع» على الخادم).
   Widget _pricePicker(ReturnLine line) {
-    final options = allowedItemPricesFor('sales', companyCode: widget.companyCode);
+    final options =
+        allowedItemPricesFor('returns', companyCode: widget.companyCode);
     if (options.length < 2) return const SizedBox.shrink();
     return PopupMenuButton<String>(
       tooltip: 'اختيار السعر',

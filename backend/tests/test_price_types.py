@@ -4,6 +4,7 @@
 import asyncio
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core import models
@@ -149,6 +150,67 @@ def test_legacy_columns_stay_the_single_source(tmp_path):
             assert pt.item_price_value(item, "offer_price") == 13.0
 
             # الترحيل تاني ما يغيّرش حاجة (idempotent)
+            assert await pt.migrate_legacy_prices(session, "C1") == 0
+
+    try:
+        asyncio.run(body())
+    finally:
+        asyncio.run(engine.dispose())
+
+
+def test_legacy_migration_moves_a_json_only_value_into_the_empty_column(tmp_path):
+    """أمان بيانات: عمود فاضي + قيمة في prices_json → تتنقل للعمود قبل الحذف."""
+    engine = _engine(tmp_path, "pt_migrate_safety.db")
+
+    async def body():
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with engine.begin() as conn:
+            await conn.run_sync(models.Base.metadata.create_all)
+        async with factory() as session:
+            # العمودين فاضيين والقيم موجودة في JSON بس
+            empty_columns = models.Item(
+                company_code="C1", code="P1", name="صنف",
+                selling_price=25.0, wholesale_price=10.0,
+                half_wholesale_price=None, offer_price=None,
+                prices_json={"half_wholesale_price": 20.0,
+                             "offer_price": 22.0,
+                             "export_price": 30.0},
+                cost_pending=False, is_deleted=False,
+            )
+            # وعمود فيه قيمة أصلًا: النسخة في JSON تتشال من غير ما تلمس العمود
+            filled_column = models.Item(
+                company_code="C1", code="P2", name="صنف 2",
+                selling_price=15.0, wholesale_price=9.0,
+                half_wholesale_price=12.0, offer_price=None,
+                prices_json={"half_wholesale_price": 99.0,
+                             "offer_price": 18.0},
+                cost_pending=False, is_deleted=False,
+            )
+            session.add_all([empty_columns, filled_column])
+            await session.commit()
+
+            moved = await pt.migrate_legacy_prices(session, "C1")
+            assert moved == 2
+
+            first = (await session.execute(
+                select(models.Item).where(models.Item.code == "P1")
+            )).scalar_one()
+            # القيم ما ضاعتش: انتقلت للعمود
+            assert first.half_wholesale_price == 20.0
+            assert first.offer_price == 22.0
+            # والنسخ اتشالت، والأنواع التانية فضلت في JSON
+            assert first.prices_json == {"export_price": 30.0}
+
+            second = (await session.execute(
+                select(models.Item).where(models.Item.code == "P2")
+            )).scalar_one()
+            # العمود اللي فيه قيمة ما اتغيّرش بالنسخة القديمة
+            assert second.half_wholesale_price == 12.0
+            # والعمود الفاضي خد قيمة JSON
+            assert second.offer_price == 18.0
+            assert second.prices_json is None
+
+            # idempotent
             assert await pt.migrate_legacy_prices(session, "C1") == 0
 
     try:
