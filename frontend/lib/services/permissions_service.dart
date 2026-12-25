@@ -1890,6 +1890,8 @@ class PermissionsService extends ChangeNotifier {
         'حذف': false,
         'معاينة': false,
         'تصدير': false,
+        // عرض المبالغ (الرصيد والمدفوعات) — يبدأ مفتوحًا زي الكتالوج
+        'عرض المبالغ': true,
       },
 
       // ========================================================
@@ -2387,6 +2389,13 @@ class PermissionsService extends ChangeNotifier {
         'تسويات الموردين',
         'معاينة',
       );
+
+  // عرض المبالغ في تسويات الموردين (الرصيد والمدفوعات).
+  // المفتاح بيتكتب صريح True في مستند كل مستخدم بالترحيل، فغيابه بعد كده
+  // معناه مقفول — وبكده إقفال المفتاح في سقف الشركة بيمنعه فعلاً.
+  bool get canViewSupplierSettlementAmounts =>
+      canBypassPermissions ||
+      hasPermission('تسويات الموردين', 'عرض المبالغ');
 
   // يحدد هل يملك المستخدم صلاحية تصدير تسويات الموردين
   bool get canExportSupplierSettlement => hasPermission(

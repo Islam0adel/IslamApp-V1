@@ -749,6 +749,10 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
     if (!PermissionsService().canShowSupplierSettlements) {
       return const SizedBox.shrink();
     }
+    // المبالغ (الرصيد والرصيد بعد الدفعة) بمفتاح «تسويات الموردين/عرض المبالغ»
+    if (!PermissionsService().canViewSupplierSettlementAmounts) {
+      return const SizedBox.shrink();
+    }
     double balance = _supplierBalance.abs() < 0.0001 ? 0.0 : _supplierBalance;
     double expected = _expectedBalance.abs() < 0.0001 ? 0.0 : _expectedBalance;
 

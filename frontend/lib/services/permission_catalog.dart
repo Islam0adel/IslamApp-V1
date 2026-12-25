@@ -60,6 +60,9 @@ Map<String, Map<String, bool>> emptyPermissionCatalog() {
       'حذف': false,
       'معاينة': false,
       'تصدير': false,
+      // عرض المبالغ في شاشة التسويات (الرصيد والمدفوعات).
+      // يبدأ مفتوحًا عشان محدش يفقد مبالغ كان شايفها، ويتقفل من الصلاحيات.
+      'عرض المبالغ': true,
     },
     'حركة الجرد': {
       'اضافة': false,
@@ -203,6 +206,86 @@ Map<String, Map<String, bool>> emptyPermissionCatalog() {
       'canViewEmployees': false, 'canViewOwnHRData': false,
       'canManageEmployees': false, 'canViewBranchSalaryReport': false,
     },
+  };
+}
+
+// مفاتيح اتلغت من النموذج: تتشال من الحالة ومن المستند.
+// أي مفتاح تاني مش في الكتالوج ومش هنا = «غير معروف»: يتخفي عن العرض
+// ويتحفظ زي ما هو (ممكن يكون السيرفر ضافه قبل ما الفرونت يتحدّث).
+const Map<String, List<String>> retiredPermissionKeys = {
+  'المبيعات': ['تعديل الأسعار'],
+  'المشتريات': ['عرض نص الجملة', 'عرض سعر خاص'],
+  'حركة الجرد': ['عرض سعر البيع', 'عرض نص الجملة', 'عرض سعر خاص'],
+  'التكويد': ['سعر الشراء'],
+};
+
+/// يطبّع صلاحيات مستخدم مخزّنة: يشيل المفاتيح الملغاة، ويسيب كل مفتاح
+/// تاني (كتالوج أو غير معروف) زي ما هو عشان ما يتضيّعش عند الحفظ.
+Map<String, Map<String, bool>> normalizeStoredPermissions(Map? stored) {
+  final result = <String, Map<String, bool>>{};
+  if (stored is! Map) return result;
+  stored.forEach((section, value) {
+    if (value is! Map) return;
+    final name = section.toString();
+    final retired =
+        (retiredPermissionKeys[name] ?? const <String>[]).toSet();
+    final out = <String, bool>{};
+    value.forEach((key, flag) {
+      final keyName = key.toString();
+      if (retired.contains(keyName)) return;
+      out[keyName] = flag == true;
+    });
+    result[name] = out;
+  });
+  return result;
+}
+
+// ترتيب عرض أقسام الصلاحيات — **المصدر الوحيد** للتبويبات ومحتواها وعددها.
+// أي قسم جديد في الكتالوج بيتضاف في الآخر تلقائيًا، فمستحيل يحصل عدم تطابق.
+const List<String> permissionSectionOrder = [
+  'حركة الخزينة',
+  'التكويد',
+  'المشتريات',
+  'تسويات الموردين',
+  'حركة الجرد',
+  'المبيعات',
+  'المرتجعات',
+  'حسابات العملاء',
+  'التحويلات المخزنية',
+  'تحويلات الخزائن',
+  'أرصدة خزائن المبيعات',
+  'التقارير',
+  'رصيد المخزون',
+  'صلاحيات عامة',
+  'الكود الافتراضى',
+  'الموارد البشرية',
+  'إدارة المستخدمين',
+];
+
+/// أقسام الصلاحيات بترتيب العرض: الترتيب المعرّف فوق، وأي قسم في الكتالوج
+/// مش موجود فيه بيتضاف في الآخر — النتيجة دايمًا = أقسام الكتالوج.
+List<String> permissionSectionsForDisplay() {
+  final catalog = emptyPermissionCatalog();
+  final ordered = permissionSectionOrder.where(catalog.containsKey).toList();
+  final extra = catalog.keys.where((key) => !ordered.contains(key)).toList();
+  return [...ordered, ...extra];
+}
+
+// مفاتيح القسم بالترتيب من الكتالوج — المصدر الوحيد للي بيتعرض.
+List<String> catalogKeysFor(String section) =>
+    (emptyPermissionCatalog()[section] ?? const <String, bool>{}).keys.toList();
+
+/// خريطة عرض القسم: مفاتيح الكتالوج بس، والقيم من المستند المخزّن.
+/// أي مفتاح ملغى أو غريب في المستند بيتشال من العرض تمامًا، والمفتاح
+/// اللي مش موجود في المستند بياخد افتراضي الكتالوج.
+Map<String, bool> catalogPermissionView(String section, Map? stored) {
+  final catalog = emptyPermissionCatalog()[section] ?? const <String, bool>{};
+  final source = stored is Map ? stored : const <String, dynamic>{};
+  return <String, bool>{
+    for (final entry in catalog.entries)
+      entry.key: source.containsKey(entry.key)
+          ? source[entry.key] == true
+          : entry.value,
   };
 }
 

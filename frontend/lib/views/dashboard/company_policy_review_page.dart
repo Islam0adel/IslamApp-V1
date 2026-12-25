@@ -211,6 +211,11 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
     });
   }
 
+  // هل المفتاح موجود في الكتالوج؟ (المفاتيح الملغاة ما تتكتبش في المقارنة)
+  bool _isCatalogKey(String category, String key) =>
+      (emptyPermissionCatalog()[category] ?? const <String, bool>{})
+          .containsKey(key);
+
   // يبني مقارنة بين نسختي السياسة
   Widget _policyComparison(String title, dynamic value) {
     final map = _object(value);
@@ -222,7 +227,7 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
         for (final category
             in _object(_object(admin.value)['operating_permissions']).entries)
           Text(
-              '${category.key}: ${_object(category.value).entries.where((entry) => entry.value == true).map((entry) => entry.key).join('، ')}'),
+              '${category.key}: ${_object(category.value).entries.where((entry) => entry.value == true && _isCatalogKey(category.key.toString(), entry.key.toString())).map((entry) => entry.key).join('، ')}'),
       ],
     ]);
   }
@@ -364,14 +369,9 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
   Widget _mapEditor(String title, Map<String, dynamic> values,
       void Function(Map<String, dynamic>) update,
       {bool bounded = false}) {
+    // مفاتيح الكتالوج بس: أي مفتاح ملغى أو غريب في المستند لا يظهر هنا
+    // (والقيم المخزّنة بتفضل في مكانها من غير ما تتلمس).
     final catalog = emptyPermissionCatalog();
-    values.forEach((category, section) {
-      if (section is Map) {
-        for (final key in section.keys) {
-          (catalog[category] ??= {})[key.toString()] = false;
-        }
-      }
-    });
     Widget bulk(Map<String, Iterable<String>> groups) {
       final original = <String, Map<String, bool>>{
         for (final entry in values.entries)
@@ -414,8 +414,14 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
     }
 
     return ExpansionTile(title: Text(title), children: [
-      bulk({for (final entry in catalog.entries) entry.key: entry.value.keys}),
-      ...catalog.entries
+      // نفس ترتيب شاشة الصلاحيات: قائمة الأقسام المشتركة من الكتالوج
+      bulk({
+        for (final section in permissionSectionsForDisplay())
+          section: (catalog[section] ?? const <String, bool>{}).keys
+      }),
+      ...permissionSectionsForDisplay()
+          .where(catalog.containsKey)
+          .map((section) => MapEntry(section, catalog[section]!))
           .map(
               (category) => ExpansionTile(title: Text(category.key), children: [
                     bulk({category.key: category.value.keys}),

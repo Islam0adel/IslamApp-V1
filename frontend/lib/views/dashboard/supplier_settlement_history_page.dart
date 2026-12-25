@@ -441,6 +441,10 @@ class _SupplierSettlementHistoryPageState
   // ============================================================
 
   // يعيد إجمالي التسويات
+  // مبالغ التسويات: مفتاح «تسويات الموردين/عرض المبالغ»
+  bool get _canViewAmounts =>
+      PermissionsService().canViewSupplierSettlementAmounts;
+
   double get _totalAmount => _totalSettlements;
 
   // ============================================================
@@ -582,20 +586,20 @@ class _SupplierSettlementHistoryPageState
                   'الخزينة': _getTreasuryName(
                     item['treasury']?.toString(),
                   ),
-                  'المبلغ': item['amount'] ?? 0,
+                  if (_canViewAmounts) 'المبلغ': item['amount'] ?? 0,
                   'البيان': item['statement'] ?? '',
                   'الموظف': item['employee'] ?? 'غير محدد',
                 })
             .toList();
 
-        const headers = [
+        final headers = [
           'رقم الإذن',
           'التاريخ',
           'الفرع',
           'المورد',
           'طريقة الدفع',
           'الخزينة',
-          'المبلغ',
+          if (_canViewAmounts) 'المبلغ',
           'البيان',
           'الموظف',
         ];
@@ -610,9 +614,9 @@ class _SupplierSettlementHistoryPageState
           period: period,
           supplierName: _selectedSupplier,
           summary: {
-            'إجمالي المشتريات': _totalPurchases,
-            'إجمالي الدفعات': _totalSettlements,
-            'المتبقي': _remainingBalance,
+            if (_canViewAmounts) 'إجمالي المشتريات': _totalPurchases,
+            if (_canViewAmounts) 'إجمالي الدفعات': _totalSettlements,
+            if (_canViewAmounts) 'المتبقي': _remainingBalance,
           },
         );
 
@@ -661,20 +665,20 @@ class _SupplierSettlementHistoryPageState
                   'الخزينة': _getTreasuryName(
                     item['treasury']?.toString(),
                   ),
-                  'المبلغ': item['amount'] ?? 0,
+                  if (_canViewAmounts) 'المبلغ': item['amount'] ?? 0,
                   'البيان': item['statement'] ?? '',
                   'الموظف': item['employee'] ?? 'غير محدد',
                 })
             .toList();
 
-        const headers = [
+        final headers = [
           'رقم الإذن',
           'التاريخ',
           'الفرع',
           'المورد',
           'طريقة الدفع',
           'الخزينة',
-          'المبلغ',
+          if (_canViewAmounts) 'المبلغ',
           'البيان',
           'الموظف',
         ];
@@ -689,11 +693,11 @@ class _SupplierSettlementHistoryPageState
           period: period,
           supplierName: _selectedSupplier,
           summary: {
-            'totalPurchases': _totalPurchases,
-            'totalAmount': _totalSettlements,
-            'remainingBalance': _remainingBalance,
+            if (_canViewAmounts) 'totalPurchases': _totalPurchases,
+            if (_canViewAmounts) 'totalAmount': _totalSettlements,
+            if (_canViewAmounts) 'remainingBalance': _remainingBalance,
           },
-          totalAmount: _totalSettlements,
+          totalAmount: _canViewAmounts ? _totalSettlements : null,
         );
 
         _showSnackBar(
@@ -739,17 +743,23 @@ class _SupplierSettlementHistoryPageState
   // يبني بطاقة الإجماليات
   Widget _buildTotalsCard() {
     // قائمة العناصر الخمسة
+    // كل المبالغ بمفتاح «تسويات الموردين/عرض المبالغ»
     final items = [
-      _buildTotalItem(
-          'الرصيد السابق', _previousBalance, AppTheme.infoFor(context)),
-      _buildTotalItem(
-          'مشتريات الفترة', _totalPurchases, AppTheme.accentFor(context)),
-      _buildTotalItem(
-          'دفعات الفترة', _totalSettlements, AppTheme.dangerFor(context)),
-      _buildTotalItem(
-          'المتبقي', _remainingBalance, AppTheme.successFor(context)),
-      _buildTotalItem('إجمالي رصيد المورد', _totalSupplierBalance,
-          AppTheme.extraPurpleFor(context)),
+      if (_canViewAmounts)
+        _buildTotalItem(
+            'الرصيد السابق', _previousBalance, AppTheme.infoFor(context)),
+      if (_canViewAmounts)
+        _buildTotalItem(
+            'مشتريات الفترة', _totalPurchases, AppTheme.accentFor(context)),
+      if (_canViewAmounts)
+        _buildTotalItem(
+            'دفعات الفترة', _totalSettlements, AppTheme.dangerFor(context)),
+      if (_canViewAmounts)
+        _buildTotalItem(
+            'المتبقي', _remainingBalance, AppTheme.successFor(context)),
+      if (_canViewAmounts)
+        _buildTotalItem('إجمالي رصيد المورد', _totalSupplierBalance,
+            AppTheme.extraPurpleFor(context)),
     ];
 
     // على الشاشات الصغيرة: 3 في السطر الأول و 2 في الثاني
@@ -898,14 +908,15 @@ class _SupplierSettlementHistoryPageState
                       ],
                     ),
                   ),
-                  Text(
-                    _formatCurrency(item['amount']),
-                    style: TextStyle(
-                      color: AppTheme.dangerFor(context),
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
+                  if (_canViewAmounts)
+                    Text(
+                      _formatCurrency(item['amount']),
+                      style: TextStyle(
+                        color: AppTheme.dangerFor(context),
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -1036,10 +1047,11 @@ class _SupplierSettlementHistoryPageState
               'المورد',
               '${item['supplier_name'] ?? ''}',
             ),
-            _detailText(
-              'المبلغ',
-              _formatCurrency(item['amount']),
-            ),
+            if (_canViewAmounts)
+              _detailText(
+                'المبلغ',
+                _formatCurrency(item['amount']),
+              ),
             _detailText(
               'طريقة الدفع',
               '${item['payment_method'] ?? ''}',
@@ -1324,21 +1336,23 @@ class _SupplierSettlementHistoryPageState
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceAround,
                           children: [
-                            Text(
-                              'إجمالي الدفعات',
-                              style: TextStyle(
-                                color: AppTheme.textMutedFor(context),
-                                fontFamily: 'Cairo',
+                            if (_canViewAmounts) ...[
+                              Text(
+                                'إجمالي الدفعات',
+                                style: TextStyle(
+                                  color: AppTheme.textMutedFor(context),
+                                  fontFamily: 'Cairo',
+                                ),
                               ),
-                            ),
-                            Text(
-                              _formatCurrency(_totalAmount),
-                              style: TextStyle(
-                                color: AppTheme.dangerFor(context),
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
+                              Text(
+                                _formatCurrency(_totalAmount),
+                                style: TextStyle(
+                                  color: AppTheme.dangerFor(context),
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
-                            ),
+                            ],
                           ],
                         ),
                       ),

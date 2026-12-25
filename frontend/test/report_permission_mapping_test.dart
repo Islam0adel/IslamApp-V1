@@ -52,7 +52,8 @@ void main() {
     final catalogKeys = reportKeys(catalog, "'التقارير': {", '},');
     final serviceKeys = reportKeys(service, "'التقارير': {", '},');
     final authKeys = reportKeys(authPy, '"التقارير": {', '},');
-    expect(catalogKeys.length, 18);
+    // 19 = 18 مفتاح تقرير + «عرض أسعار التكلفة» (مفتاح أرقام التكلفة الجديد)
+    expect(catalogKeys.length, 19);
     expect(serviceKeys, catalogKeys);
     expect(authKeys, catalogKeys);
   });
