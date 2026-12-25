@@ -109,6 +109,10 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
   bool get _canViewCosts =>
       PermissionsService().visiblePricesFor('purchases').contains('wholesale_price');
 
+  // مبالغ الدفعات في الشاشة دي جاية من تسويات الموردين، فبتتبع مفتاحها
+  bool get _canViewSettlementAmounts =>
+      PermissionsService().canViewSupplierSettlementAmounts;
+
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
@@ -611,7 +615,7 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
               : _getSupplierName(_selectedSupplierCode),
           summary: {
             if (_canViewCosts) 'إجمالي المشتريات': _totalPurchases,
-            'إجمالي الدفعات': _totalSettlements,
+            if (_canViewSettlementAmounts) 'إجمالي الدفعات': _totalSettlements,
             if (_canViewCosts) 'المتبقي': _supplierRemaining,
           },
         );
@@ -680,7 +684,7 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
               : _getSupplierName(_selectedSupplierCode),
           summary: {
             if (_canViewCosts) 'totalAmount': _totalPurchases,
-            'إجمالي الدفعات': _totalSettlements,
+            if (_canViewSettlementAmounts) 'إجمالي الدفعات': _totalSettlements,
             if (_canViewCosts) 'المتبقي': _supplierRemaining,
           },
           totalAmount: _canViewCosts ? _totalPurchases : null,
@@ -966,11 +970,12 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
                             _formatCurrency(_totalPurchases),
                             AppTheme.successFor(context))),
                   const SizedBox(width: 6),
-                  Expanded(
-                      child: _buildSummaryBox(
-                          'إجمالي الدفعات',
-                          _formatCurrency(_totalSettlements),
-                          AppTheme.dangerFor(context))),
+                  if (_canViewSettlementAmounts)
+                    Expanded(
+                        child: _buildSummaryBox(
+                            'إجمالي الدفعات',
+                            _formatCurrency(_totalSettlements),
+                            AppTheme.dangerFor(context))),
                   const SizedBox(width: 6),
                   if (_canViewCosts)
                     Expanded(
@@ -1404,58 +1409,55 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
 
   // يبني ملخص الفترة
   Widget _buildPeriodSummary() {
-    // قائمة العناصر الخمسة
-    final items = [
-      if (_canViewCosts)
-        _buildSummaryBox('الرصيد السابق', _formatCurrency(_previousBalance),
-            AppTheme.infoFor(context)),
-      if (_canViewCosts)
-        _buildSummaryBox('مشتريات الفترة', _formatCurrency(_totalPurchases),
-            AppTheme.successFor(context)),
-      _buildSummaryBox('دفعات الفترة', _formatCurrency(_totalSettlements),
-          AppTheme.dangerFor(context)),
-      if (_canViewCosts)
-        _buildSummaryBox(
+    // كل مربع بيتحسب لوحده؛ أي مربع مقفول بيتشال من الصف من غير ما
+    // يزحزح ترتيب الباقي (قبل كده كان بياخد العناصر بالفهرس).
+    final previous = _canViewCosts
+        ? _buildSummaryBox('الرصيد السابق', _formatCurrency(_previousBalance),
+            AppTheme.infoFor(context))
+        : null;
+    final purchases = _canViewCosts
+        ? _buildSummaryBox('مشتريات الفترة', _formatCurrency(_totalPurchases),
+            AppTheme.successFor(context))
+        : null;
+    final payments = _canViewSettlementAmounts
+        ? _buildSummaryBox('دفعات الفترة', _formatCurrency(_totalSettlements),
+            AppTheme.dangerFor(context))
+        : null;
+    final remaining = _canViewCosts
+        ? _buildSummaryBox(
             'المتبقي',
             _formatCurrency(_supplierRemaining),
             _supplierRemaining >= 0
                 ? AppTheme.accentFor(context)
-                : AppTheme.warningOrangeSoftFor(context)),
-      if (_canViewCosts)
-        _buildSummaryBox(
-            'إجمالي رصيد المورد',
-            _formatCurrency(_totalSupplierBalance),
-            AppTheme.extraPurpleFor(context)),
-    ];
+                : AppTheme.warningOrangeSoftFor(context))
+        : null;
+    final totalBalance = _canViewCosts
+        ? _buildSummaryBox('إجمالي رصيد المورد',
+            _formatCurrency(_totalSupplierBalance), AppTheme.extraPurpleFor(context))
+        : null;
 
-    // على الشاشات الصغيرة (موبايل): 3 في السطر الأول و 2 في الثاني
-    // نضع الرصيد السابق وإجمالي رصيد المورد في السطر الثاني
-    final firstRowItems = [
-      items[1],
-      items[2],
-      items[3]
-    ]; // مشتريات, دفعات, المتبقي
-    final secondRowItems = [
-      items[0],
-      items[4]
-    ]; // الرصيد السابق, إجمالي رصيد المورد
+    // نفس الترتيب القديم: (مشتريات، دفعات، المتبقي) ثم (الرصيد السابق، الإجمالي)
+    final firstRow = [purchases, payments, remaining].whereType<Widget>().toList();
+    final secondRow = [previous, totalBalance].whereType<Widget>().toList();
+    if (firstRow.isEmpty && secondRow.isEmpty) return const SizedBox.shrink();
 
     return GlassCard(
       child: Padding(
         padding: const EdgeInsets.all(10),
         child: Column(
           children: [
-            // السطر الأول (3 عناصر)
-            Row(
-              children:
-                  firstRowItems.map((item) => Expanded(child: item)).toList(),
-            ),
-            const SizedBox(height: 8),
-            // السطر الثاني (2 عناصر)
-            Row(
-              children:
-                  secondRowItems.map((item) => Expanded(child: item)).toList(),
-            ),
+            if (firstRow.isNotEmpty)
+              Row(
+                children:
+                    firstRow.map((item) => Expanded(child: item)).toList(),
+              ),
+            if (firstRow.isNotEmpty && secondRow.isNotEmpty)
+              const SizedBox(height: 8),
+            if (secondRow.isNotEmpty)
+              Row(
+                children:
+                    secondRow.map((item) => Expanded(child: item)).toList(),
+              ),
           ],
         ),
       ),
