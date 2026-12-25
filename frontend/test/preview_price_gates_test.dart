@@ -12,6 +12,10 @@ const _gateMarkers = [
   'if (_canViewCosts)',
   'if (_canViewWholesale)',
   'if (_canViewAmounts)',
+  'if (_canViewSettlementAmounts)',
+  // صيغة الشرط الثلاثي: final x = _canViewCosts ? ... : null
+  '= _canViewCosts',
+  '= _canViewSettlementAmounts',
   'if (!PermissionsService()',
   'if (!_canView',
   'visiblePricesFor(',
@@ -25,6 +29,7 @@ const _files = <String, List<String>>{
     't.totalAmount',
     'inv.totalAmount',
     '_totalPurchases',
+    '_totalSettlements',
   ],
   'lib/views/dashboard/inventory_history_page.dart': [
     'inv.totalWholesale',

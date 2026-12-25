@@ -212,6 +212,48 @@ def test_save_item_clerk_without_cost_right_marks_pending(tmp_path, monkeypatch)
     asyncio.run(_with_db(tmp_path, body))
 
 
+def test_save_item_price_change_without_edit_key_is_refused(tmp_path, monkeypatch):
+    """مين شايف السعر ومش معاه «تعديل الأسعار»: تغيير أي سعر مرفوض 403.
+
+    ده الفحص اللي بيخلي الحقول للقراءة فقط في الواجهة فعّالة على السيرفر
+    كمان، مش مجرد تعطيل في الشاشة.
+    """
+    _patched(monkeypatch)
+
+    viewer = {"role": "employee", "company_code": "C1", "uid": "viewer",
+              "permissions": {"التكويد": {
+                  "اضافة صنف": True, "عرض سعر الجملة": True}}}
+
+    async def body(db, factory):
+        seeded = schemas.ItemModel(
+            company_code="C1", code="P3", name="صنف",
+            wholesale_price=7.0, selling_price=10.0,
+        )
+        await items_store.save_item(db, seeded, COST_HOLDER)
+
+        changed = schemas.ItemModel(
+            company_code="C1", code="P3", name="صنف",
+            wholesale_price=7.0, selling_price=20.0,
+        )
+        with pytest.raises(HTTPException) as err:
+            await items_store.save_item(db, changed, viewer)
+        assert err.value.status_code == 403
+
+        row = (await db.execute(select(models.Item))).scalars().one()
+        assert row.selling_price == 10.0
+
+        # ونفس المستخدم لما يبعت نفس السعر من غير تغيير: مقبول
+        same = schemas.ItemModel(
+            company_code="C1", code="P3", name="صنف",
+            wholesale_price=7.0, selling_price=10.0,
+        )
+        await items_store.save_item(db, same, viewer)
+        row = (await db.execute(select(models.Item))).scalars().one()
+        assert row.selling_price == 10.0
+
+    asyncio.run(_with_db(tmp_path, body))
+
+
 def test_save_item_old_client_does_not_wipe_new_prices(tmp_path, monkeypatch):
     """عميل قديم لا يرسل الحقول الجديدة: قيمها المخزنة تفضل كما هي."""
     _patched(monkeypatch)

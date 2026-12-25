@@ -51,6 +51,16 @@ void main() {
     });
   });
 
+  test('«عرض سعر البيع» مش موجود في أي قسم (سعر البيع عام)', () {
+    final catalog = emptyPermissionCatalog();
+    for (final section in catalog.keys) {
+      expect(catalog[section]!.containsKey('عرض سعر البيع'), isFalse,
+          reason: section);
+    }
+    // سعر البيع ظاهر دايمًا في كل الأقسام
+    expect(catalog['المبيعات']!.containsKey('تغيير سعر البيع'), isTrue);
+  });
+
   test('«عرض المبالغ» في تسويات الموردين: مفتوح افتراضيًا ولا يضيع', () {
     expect(emptyPermissionCatalog()['تسويات الموردين']!['عرض المبالغ'], isTrue);
     final shown = catalogPermissionView('تسويات الموردين', const {});
