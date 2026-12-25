@@ -58,6 +58,13 @@ COMPANY_SETTING_SECTIONS = {
     "الكود الافتراضى": ("إظهار الكود الافتراضى", "تعديل الكود الافتراضى"),
 }
 
+# مفاتيح عرض جديدة في أقسام موجودة: تتضاف لسقف الشركة عشان تبقى قابلة
+# للتفويض. القيمة الافتراضية True = مفيش حد بيفقد بيانات كان شايفها،
+# والأدمن يقفلها من مراجعة صلاحيات الشركة.
+COMPANY_EXTRA_KEYS = {
+    "تسويات الموردين": ("عرض المبالغ",),
+}
+
 # مفتاح التقارير: أرقام التكلفة في التقارير (بديل canViewCostPrices)
 REPORT_COST_KEY = "عرض أسعار التكلفة"
 
@@ -166,6 +173,13 @@ def upgrade_price_permissions(permissions, *, ceiling: bool = False):
         if REPORT_COST_KEY not in reports:
             reports[REPORT_COST_KEY] = False
             changed += 1
+        # مفاتيح عرض جديدة في أقسام موجودة: True افتراضيًا
+        for section_name, keys in COMPANY_EXTRA_KEYS.items():
+            section = _section(perms, section_name)
+            for key in keys:
+                if key not in section:
+                    section[key] = True
+                    changed += 1
         # أقسام إعدادات الشركة: مفاتيحها في السقف (قابلة للتفويض)
         for section_name, keys in COMPANY_SETTING_SECTIONS.items():
             section = perms.get(section_name)
@@ -189,6 +203,15 @@ def upgrade_price_permissions(permissions, *, ceiling: bool = False):
                     open_key = (key == EDIT_KEYS[category]
                                 and category in EDIT_KEYS_OPEN)
                     section[key] = True if open_key else False
+                    changed += 1
+
+    # مفاتيح عرض جديدة في أقسام موجودة: تتكتب صريحة True في مستند كل
+    # مستخدم، عشان بعد الترحيل يكون «المفتاح مش موجود = مقفول»، وإقفال
+    # المفتاح في سقف الشركة يمنعه فعلاً (التقاطع بيسقّط المفتاح).
+    if not ceiling:
+        for section_name, keys in COMPANY_EXTRA_KEYS.items():
+            for key in keys:
+                if _grant(perms, section_name, key):
                     changed += 1
 
     # نقل الرؤية الحالية إلى مفاتيح العرض المكافئة
@@ -287,7 +310,10 @@ async def upgrade_company_policies(session) -> dict:
 
 # علامة إتمام ترحيل المستخدمين: بعد أول نجاح ما بنقرأش Firestore تاني
 MIGRATION_MARKER_COLLECTION = "system_migrations"
-MIGRATION_MARKER_DOC = "price_permissions_v1"
+# v2: نموذج الـ17 مفتاحًا أضاف «التقارير/عرض أسعار التكلفة» وشال مفاتيح
+# ملغاة. العلامة v1 كانت بتوقف الترحيل نهائيًا فالمستخدمون ما خدوش المفتاح
+# الجديد ولا اتفلترت مفاتيحهم. v2 بتشغّل الترحيل (Idempotent) مرة كمان.
+MIGRATION_MARKER_DOC = "price_permissions_v2"
 
 
 def _marker_ref(firestore_client):

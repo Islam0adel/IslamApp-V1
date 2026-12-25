@@ -57,15 +57,22 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
 
   VoidCallback? _inventoryBoxListener;
 
-  static const List<String> _itemHeaders = [
-    'الكود',
-    'الصنف',
-    'الكمية',
-    'سعر الجملة',
-    'قيمة الجملة',
-    'سعر البيع',
-    'قيمة البيع',
-  ];
+  // أعمدة تصدير الجرد: أعمدة الجملة تظهر فقط لمن يملك مفتاح
+  // «حركة الجرد/عرض سعر الجملة» — نفس شرط الشاشة.
+  List<String> get _itemHeaders => [
+        'الكود',
+        'الصنف',
+        'الكمية',
+        if (_canViewWholesale) 'سعر الجملة',
+        if (_canViewWholesale) 'قيمة الجملة',
+        'سعر البيع',
+        'قيمة البيع',
+      ];
+
+  // هل يشوف سعر الجملة في صفحة الجرد؟
+  bool get _canViewWholesale => PermissionsService()
+      .visiblePricesFor('inventory')
+      .contains('wholesale_price');
 
   // ============================================================
   // Init / Dispose
@@ -463,7 +470,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
     InventoryModel inv,
   ) {
     // أعمدة الجملة بيانات تكلفة: لا تُصدَّر لمن لا يملك حقها.
-    final bool canCost = PermissionsService().visiblePricesFor('inventory').contains('wholesale_price');
+    final bool canCost = _canViewWholesale;
     return inv.items
         .map(
           (item) => {
@@ -503,7 +510,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
           date: inv.date,
           summary: {
             'إجمالي الكمية': _getTotalQuantity(inv),
-            'إجمالي الجملة': inv.totalWholesale,
+            if (_canViewWholesale) 'إجمالي الجملة': inv.totalWholesale,
             'إجمالي البيع': inv.totalRetail,
           },
         );
@@ -540,10 +547,10 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
           date: inv.date,
           summary: {
             'totalQuantity': _getTotalQuantity(inv),
-            'totalWholesale': inv.totalWholesale,
+            if (_canViewWholesale) 'totalWholesale': inv.totalWholesale,
             'totalRetail': inv.totalRetail,
           },
-          totalAmount: inv.totalWholesale,
+          totalAmount: _canViewWholesale ? inv.totalWholesale : null,
         );
 
         _showSnackBar(
@@ -583,7 +590,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                 'المخزن': _getStoreName(inv.storeCode),
                 'النوع':
                     inv.inventoryType == 'general' ? 'جرد عام' : 'جرد محدد',
-                'إجمالي الجملة': inv.totalWholesale,
+                if (_canViewWholesale) 'إجمالي الجملة': inv.totalWholesale,
                 'إجمالي البيع': inv.totalRetail,
                 'عدد الأصناف': inv.items.length,
                 'إجمالي الكميات': _getTotalQuantity(inv),
@@ -591,13 +598,13 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
             )
             .toList();
 
-        const headers = [
+        final headers = [
           'رقم الإذن',
           'التاريخ',
           'الفرع',
           'المخزن',
           'النوع',
-          'إجمالي الجملة',
+          if (_canViewWholesale) 'إجمالي الجملة',
           'إجمالي البيع',
           'عدد الأصناف',
           'إجمالي الكميات',
@@ -616,10 +623,11 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
               0.0,
               (sum, inv) => sum + _getTotalQuantity(inv),
             ),
-            'إجمالي الجملة': _inventories.fold<double>(
-              0.0,
-              (sum, inv) => sum + inv.totalWholesale,
-            ),
+            if (_canViewWholesale)
+              'إجمالي الجملة': _inventories.fold<double>(
+                0.0,
+                (sum, inv) => sum + inv.totalWholesale,
+              ),
             'إجمالي البيع': _inventories.fold<double>(
               0.0,
               (sum, inv) => sum + inv.totalRetail,
@@ -664,7 +672,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                 'المخزن': _getStoreName(inv.storeCode),
                 'النوع':
                     inv.inventoryType == 'general' ? 'جرد عام' : 'جرد محدد',
-                'إجمالي الجملة': inv.totalWholesale,
+                if (_canViewWholesale) 'إجمالي الجملة': inv.totalWholesale,
                 'إجمالي البيع': inv.totalRetail,
                 'عدد الأصناف': inv.items.length,
                 'إجمالي الكميات': _getTotalQuantity(inv),
@@ -672,13 +680,13 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
             )
             .toList();
 
-        const headers = [
+        final headers = [
           'رقم الإذن',
           'التاريخ',
           'الفرع',
           'المخزن',
           'النوع',
-          'إجمالي الجملة',
+          if (_canViewWholesale) 'إجمالي الجملة',
           'إجمالي البيع',
           'عدد الأصناف',
           'إجمالي الكميات',
@@ -697,19 +705,22 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
               0.0,
               (sum, inv) => sum + _getTotalQuantity(inv),
             ),
-            'totalWholesale': _inventories.fold(
-              0.0,
-              (sum, inv) => sum + inv.totalWholesale,
-            ),
+            if (_canViewWholesale)
+              'totalWholesale': _inventories.fold(
+                0.0,
+                (sum, inv) => sum + inv.totalWholesale,
+              ),
             'totalRetail': _inventories.fold(
               0.0,
               (sum, inv) => sum + inv.totalRetail,
             ),
           },
-          totalAmount: _inventories.fold<double>(
-            0.0,
-            (sum, inv) => sum + inv.totalWholesale,
-          ),
+          totalAmount: _canViewWholesale
+              ? _inventories.fold<double>(
+                  0.0,
+                  (sum, inv) => sum + inv.totalWholesale,
+                )
+              : null,
         );
 
         _showSnackBar(
@@ -1120,12 +1131,13 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                     AppTheme.accentFor(context),
                     isMobile,
                   ),
-                  _buildInfoChip(
-                    'إجمالي الجملة',
-                    _formatCurrency(inv.totalWholesale),
-                    AppTheme.successFor(context),
-                    isMobile,
-                  ),
+                  if (_canViewWholesale)
+                    _buildInfoChip(
+                      'إجمالي الجملة',
+                      _formatCurrency(inv.totalWholesale),
+                      AppTheme.successFor(context),
+                      isMobile,
+                    ),
                   _buildInfoChip(
                     'إجمالي البيع',
                     _formatCurrency(inv.totalRetail),
@@ -1322,16 +1334,17 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                           isMobile,
                         ),
                       ),
-                      Expanded(
-                        child: _buildDetailItem(
-                          'إجمالي الجملة',
-                          _formatCurrency(
-                            inv.totalWholesale,
+                      if (_canViewWholesale)
+                        Expanded(
+                          child: _buildDetailItem(
+                            'إجمالي الجملة',
+                            _formatCurrency(
+                              inv.totalWholesale,
+                            ),
+                            Icons.attach_money,
+                            isMobile,
                           ),
-                          Icons.attach_money,
-                          isMobile,
                         ),
-                      ),
                       Expanded(
                         child: _buildDetailItem(
                           'إجمالي البيع',
@@ -1449,13 +1462,14 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                     AppTheme.accentFor(context),
                   ),
                   _buildVerticalDivider(),
-                  _buildTotalBox(
-                    'إجمالي الجملة',
-                    _formatCurrency(
-                      inv.totalWholesale,
+                  if (_canViewWholesale)
+                    _buildTotalBox(
+                      'إجمالي الجملة',
+                      _formatCurrency(
+                        inv.totalWholesale,
+                      ),
+                      AppTheme.successFor(context),
                     ),
-                    AppTheme.successFor(context),
-                  ),
                   _buildVerticalDivider(),
                   _buildTotalBox(
                     'إجمالي البيع',

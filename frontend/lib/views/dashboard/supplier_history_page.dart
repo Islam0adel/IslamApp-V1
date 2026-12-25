@@ -716,26 +716,29 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
         final companyName = await _getCompanyName();
         final branchName = _getBranchName(inv.branchCode);
 
+        // السعر والخصم والإجمالي بيانات جملة: لا تُصدَّر لمن لا يملك
+        // مفتاح «المشتريات/عرض سعر الجملة» — نفس شرط الشاشة.
+        final canCosts = _canViewCosts;
         final data = inv.items
             .map((item) => {
                   'الكود': item.code,
                   'الصنف': item.name,
                   'الكمية': item.quantity,
-                  'السعر': item.price,
+                  if (canCosts) 'السعر': item.price,
                   'نسبة الخصم': item.discountRate,
-                  'مبلغ الخصم': item.discountAmount,
-                  'الإجمالي': item.total,
+                  if (canCosts) 'مبلغ الخصم': item.discountAmount,
+                  if (canCosts) 'الإجمالي': item.total,
                 })
             .toList();
 
-        const headers = [
+        final headers = [
           'الكود',
           'الصنف',
           'الكمية',
-          'السعر',
+          if (canCosts) 'السعر',
           'نسبة الخصم',
-          'مبلغ الخصم',
-          'الإجمالي',
+          if (canCosts) 'مبلغ الخصم',
+          if (canCosts) 'الإجمالي',
         ];
 
         final totalQuantity =
@@ -755,7 +758,7 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
           employee: inv.employee,
           summary: {
             'إجمالي الكمية': totalQuantity,
-            'إجمالي المشتريات': inv.totalAmount,
+            if (canCosts) 'إجمالي المشتريات': inv.totalAmount,
           },
         );
 
@@ -774,26 +777,29 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
         final companyName = await _getCompanyName();
         final branchName = _getBranchName(inv.branchCode);
 
+        // السعر والخصم والإجمالي بيانات جملة: لا تُصدَّر لمن لا يملك
+        // مفتاح «المشتريات/عرض سعر الجملة» — نفس شرط الشاشة.
+        final canCosts = _canViewCosts;
         final data = inv.items
             .map((item) => {
                   'الكود': item.code,
                   'الصنف': item.name,
                   'الكمية': item.quantity,
-                  'السعر': item.price,
+                  if (canCosts) 'السعر': item.price,
                   'نسبة الخصم': item.discountRate,
-                  'مبلغ الخصم': item.discountAmount,
-                  'الإجمالي': item.total,
+                  if (canCosts) 'مبلغ الخصم': item.discountAmount,
+                  if (canCosts) 'الإجمالي': item.total,
                 })
             .toList();
 
-        const headers = [
+        final headers = [
           'الكود',
           'الصنف',
           'الكمية',
-          'السعر',
+          if (canCosts) 'السعر',
           'نسبة الخصم',
-          'مبلغ الخصم',
-          'الإجمالي',
+          if (canCosts) 'مبلغ الخصم',
+          if (canCosts) 'الإجمالي',
         ];
 
         final totalQuantity =
@@ -813,9 +819,9 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
           employee: inv.employee,
           summary: {
             'totalQuantity': totalQuantity,
-            'totalAmount': inv.totalAmount,
+            if (canCosts) 'totalAmount': inv.totalAmount,
           },
-          totalAmount: inv.totalAmount,
+          totalAmount: canCosts ? inv.totalAmount : null,
         );
 
         _showSnackBar(
@@ -1603,8 +1609,9 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
                 children: [
                   _buildInfoChip('المخزن', _getStoreName(t.storeCode),
                       AppTheme.infoFor(context), false),
-                  _buildInfoChip('الإجمالي', _formatCurrency(t.totalAmount),
-                      AppTheme.successFor(context), false),
+                  if (_canViewCosts)
+                    _buildInfoChip('الإجمالي', _formatCurrency(t.totalAmount),
+                        AppTheme.successFor(context), false),
                   _buildInfoChip('الأصناف', t.items.length.toString(),
                       AppTheme.warningOrangeFor(context), false),
                 ],
@@ -1931,12 +1938,13 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
                       Expanded(
                           child: _buildDetailItem('المخزن',
                               _getStoreName(t.storeCode), Icons.store)),
-                      Expanded(
-                          child: _buildDetailItem(
-                              'الإجمالي',
-                              _formatCurrency(t.totalAmount),
-                              Icons.attach_money,
-                              color: AppTheme.successFor(context))),
+                      if (_canViewCosts)
+                        Expanded(
+                            child: _buildDetailItem(
+                                'الإجمالي',
+                                _formatCurrency(t.totalAmount),
+                                Icons.attach_money,
+                                color: AppTheme.successFor(context))),
                       Expanded(
                           child: _buildDetailItem('عدد الأصناف',
                               t.items.length.toString(), Icons.list_alt,
@@ -2061,7 +2069,8 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
                       width: 1,
                       height: 30,
                       color: GlassStyle.line24For(context)),
-                  Column(
+                  if (_canViewCosts)
+                    Column(
                     children: [
                       Text(
                         'إجمالي المشتريات',
@@ -2110,11 +2119,15 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
               _tableHeader('الكود', colWidth, AppTheme.accentAltFor(context)),
               _tableHeader('الصنف', nameWidth, AppTheme.accentAltFor(context)),
               _tableHeader('الكمية', colWidth, AppTheme.accentAltFor(context)),
-              _tableHeader('السعر', colWidth, AppTheme.successFor(context)),
+              if (_canViewCosts)
+                _tableHeader('السعر', colWidth, AppTheme.successFor(context)),
               _tableHeader('الخصم%', colWidth, AppTheme.warningFor(context)),
-              _tableHeader(
-                  'مبلغ الخصم', colWidth, AppTheme.warningFor(context)),
-              _tableHeader('الإجمالي', colWidth, AppTheme.successFor(context)),
+              if (_canViewCosts)
+                _tableHeader(
+                    'مبلغ الخصم', colWidth, AppTheme.warningFor(context)),
+              if (_canViewCosts)
+                _tableHeader(
+                    'الإجمالي', colWidth, AppTheme.successFor(context)),
             ],
           ),
           const SizedBox(height: 4),
@@ -2131,14 +2144,17 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
                     NumberFormat('0.########', 'en_US').format(item.quantity),
                     colWidth,
                     AppTheme.textSoftFor(context)),
-                _tableCell(_formatCurrency(item.price), colWidth,
-                    AppTheme.successFor(context)),
+                if (_canViewCosts)
+                  _tableCell(_formatCurrency(item.price), colWidth,
+                      AppTheme.successFor(context)),
                 _tableCell(item.discountRate.toStringAsFixed(1), colWidth,
                     AppTheme.warningFor(context)),
-                _tableCell(_formatCurrency(item.discountAmount), colWidth,
-                    AppTheme.warningFor(context)),
-                _tableCell(_formatCurrency(item.total), colWidth,
-                    AppTheme.successFor(context)),
+                if (_canViewCosts)
+                  _tableCell(_formatCurrency(item.discountAmount), colWidth,
+                      AppTheme.warningFor(context)),
+                if (_canViewCosts)
+                  _tableCell(_formatCurrency(item.total), colWidth,
+                      AppTheme.successFor(context)),
               ],
             );
           }),
@@ -2193,15 +2209,16 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
                       fontWeight: FontWeight.bold,
                       fontSize: 9)),
             ),
-            Expanded(
-              flex: 1,
-              child: Text('السعر',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      color: AppTheme.successFor(context),
-                      fontWeight: FontWeight.bold,
-                      fontSize: 9)),
-            ),
+            if (_canViewCosts)
+              Expanded(
+                flex: 1,
+                child: Text('السعر',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        color: AppTheme.successFor(context),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 9)),
+              ),
             Expanded(
               flex: 1,
               child: Text('الخصم%',
@@ -2211,24 +2228,26 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
                       fontWeight: FontWeight.bold,
                       fontSize: 9)),
             ),
-            Expanded(
-              flex: 1,
-              child: Text('مبلغ الخصم',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      color: AppTheme.warningFor(context),
-                      fontWeight: FontWeight.bold,
-                      fontSize: 9)),
-            ),
-            Expanded(
-              flex: 1,
-              child: Text('الإجمالي',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      color: AppTheme.successFor(context),
-                      fontWeight: FontWeight.bold,
-                      fontSize: 9)),
-            ),
+            if (_canViewCosts)
+              Expanded(
+                flex: 1,
+                child: Text('مبلغ الخصم',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        color: AppTheme.warningFor(context),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 9)),
+              ),
+            if (_canViewCosts)
+              Expanded(
+                flex: 1,
+                child: Text('الإجمالي',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        color: AppTheme.successFor(context),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 9)),
+              ),
           ],
         ),
         Divider(color: GlassStyle.line10For(context)),
@@ -2258,24 +2277,27 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
                         NumberFormat('0.########', 'en_US')
                             .format(item.quantity),
                         AppTheme.textSoftFor(context))),
-                Expanded(
-                    flex: 1,
-                    child: _tableDesktopText(_formatCurrency(item.price),
-                        AppTheme.successFor(context))),
+                if (_canViewCosts)
+                  Expanded(
+                      flex: 1,
+                      child: _tableDesktopText(_formatCurrency(item.price),
+                          AppTheme.successFor(context))),
                 Expanded(
                     flex: 1,
                     child: _tableDesktopText(
                         item.discountRate.toStringAsFixed(1),
                         AppTheme.warningFor(context))),
-                Expanded(
-                    flex: 1,
-                    child: _tableDesktopText(
-                        _formatCurrency(item.discountAmount),
-                        AppTheme.warningFor(context))),
-                Expanded(
-                    flex: 1,
-                    child: _tableDesktopText(_formatCurrency(item.total),
-                        AppTheme.successFor(context))),
+                if (_canViewCosts)
+                  Expanded(
+                      flex: 1,
+                      child: _tableDesktopText(
+                          _formatCurrency(item.discountAmount),
+                          AppTheme.warningFor(context))),
+                if (_canViewCosts)
+                  Expanded(
+                      flex: 1,
+                      child: _tableDesktopText(_formatCurrency(item.total),
+                          AppTheme.successFor(context))),
               ],
             ),
           );

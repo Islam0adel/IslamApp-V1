@@ -372,20 +372,9 @@ class _PermissionsPageState extends State<PermissionsPage> {
   }
 
   // ينشئ الصلاحيات الافتراضية
-  Map<String, Map<String, bool>> _createDefaultPermissions(
-    String jobCode,
-  ) {
-    var allPermissions = emptyPermissionCatalog();
+  Map<String, Map<String, bool>> _createDefaultPermissions() {
+    final allPermissions = emptyPermissionCatalog();
     allPermissions['صلاحيات عامة']!['إظهار الإشعارات'] = true;
-
-    if (jobCode == '99' || jobCode == '200') {
-      allPermissions.forEach((category, perms) {
-        perms.forEach((key, _) {
-          allPermissions[category]![key] = true;
-        });
-      });
-    }
-
     return allPermissions;
   }
 
@@ -407,9 +396,12 @@ class _PermissionsPageState extends State<PermissionsPage> {
         if (!mounted ||
             requestId != _loadUserRequestId ||
             selectedUserId != userId) return;
-        final values = _createDefaultPermissions('1');
-        editor.permissions.forEach((category, perms) {
-          (values[category] ??= {}).addAll(perms);
+        final values = _createDefaultPermissions();
+        // المفاتيح الملغاة تتشال، وأي مفتاح تاني (كتالوج أو غير معروف)
+        // بيتحفظ زي ما هو: العرض من الكتالوج بس، لكن الحفظ ما بيضيّعش
+        // مفتاحًا ضافه السيرفر قبل ما الفرونت يتحدّث.
+        normalizeStoredPermissions(editor.permissions).forEach((category, perms) {
+          (values[category] ??= <String, bool>{}).addAll(perms);
         });
         for (final key in PageVisibility.keys) {
           if (!(editor.permissions['صلاحيات عامة']?.containsKey(key) ??
@@ -764,15 +756,14 @@ class _PermissionsPageState extends State<PermissionsPage> {
       return _buildNoAccessScreen(context);
     }
 
-    // final isDark =
-    //     Theme.of(context).brightness ==
-    //         Brightness.dark;
+    // ترتيب الأقسام ومفاتيحها من الكتالوج: مصدر واحد للتبويبات والمحتوى والعدد.
+    final sections = permissionSectionsForDisplay();
 
     return Directionality(
       textDirection: TextDirection.rtl,
       child: DefaultTabController(
-        // عدد التبويبات يجب أن يطابق TabBar و TabBarView.
-        length: 16,
+        // العدد والتبويبات والمحتوى كلهم من نفس القائمة الواحدة.
+        length: sections.length,
         child: Scaffold(
           extendBodyBehindAppBar: true,
           body: Stack(
@@ -900,85 +891,15 @@ class _PermissionsPageState extends State<PermissionsPage> {
                               fontWeight: FontWeight.bold,
                             ),
                             tabs: [
-                              Tab(
-                                text: 'حركة الخزينة',
-                              ),
-                              Tab(
-                                text: 'التكويد',
-                              ),
-                              Tab(
-                                text: 'المشتريات',
-                              ),
-                              Tab(
-                                text: 'تسويات الموردين',
-                              ),
-                              Tab(
-                                text: 'حركة الجرد',
-                              ),
-                              const Tab(text: 'المبيعات'),
-                              const Tab(text: 'المرتجعات'),
-                              const Tab(text: 'حسابات العملاء'),
-                              const Tab(text: 'التحويلات المخزنية'),
-                              const Tab(text: 'تحويلات الخزائن'),
-                              const Tab(text: 'أرصدة خزائن المبيعات'),
-                              Tab(
-                                text: 'التقارير',
-                              ),
-                              Tab(
-                                text: 'رصيد المخزون',
-                              ),
-                              Tab(
-                                text: 'صلاحيات عامة',
-                              ),
-                              Tab(
-                                text: 'الكود الافتراضى',
-                              ),
-                              Tab(
-                                text: 'الموارد البشرية',
-                              ),
-                              Tab(text: 'إدارة المستخدمين'),
+                              for (final section in sections)
+                                Tab(text: section),
                             ],
                           ),
                           Expanded(
                             child: TabBarView(
                               children: [
-                                buildPermissionsTab(
-                                  'حركة الخزينة',
-                                ),
-                                buildPermissionsTab(
-                                  'التكويد',
-                                ),
-                                buildPermissionsTab(
-                                  'المشتريات',
-                                ),
-                                buildPermissionsTab(
-                                  'تسويات الموردين',
-                                ),
-                                buildPermissionsTab(
-                                  'حركة الجرد',
-                                ),
-                                buildPermissionsTab('المبيعات'),
-                                buildPermissionsTab('المرتجعات'),
-                                buildPermissionsTab('حسابات العملاء'),
-                                buildPermissionsTab('التحويلات المخزنية'),
-                                buildPermissionsTab('تحويلات الخزائن'),
-                                buildPermissionsTab('أرصدة خزائن المبيعات'),
-                                buildPermissionsTab(
-                                  'التقارير',
-                                ),
-                                buildPermissionsTab(
-                                  'رصيد المخزون',
-                                ),
-                                buildPermissionsTab(
-                                  'صلاحيات عامة',
-                                ),
-                                buildPermissionsTab(
-                                  'الكود الافتراضى',
-                                ),
-                                buildPermissionsTab(
-                                  'الموارد البشرية',
-                                ),
-                                buildPermissionsTab('إدارة المستخدمين'),
+                                for (final section in sections)
+                                  buildPermissionsTab(section),
                               ],
                             ),
                           ),
@@ -1083,11 +1004,10 @@ class _PermissionsPageState extends State<PermissionsPage> {
 
   // يبني تبويب الصلاحيات
   Widget buildPermissionsTab(String tabName) {
-    var permissionsMap = userPermissions[tabName] ?? {};
-
-    if (tabName == 'رصيد المخزون') {
-      permissionsMap = Map.of(permissionsMap)..remove('عرض قيمة الجملة');
-    }
+    // المفاتيح المعروضة = مفاتيح الكتالوج بالظبط (بالترتيب)، والقيم من
+    // المستند المخزّن. أي مفتاح ملغى أو غريب في المستند لا يظهر هنا.
+    userPermissions[tabName] ??= <String, bool>{};
+    final permissionsMap = catalogPermissionView(tabName, userPermissions[tabName]);
 
     if (tabName == 'صلاحيات عامة') {
       return ListView(
@@ -1496,7 +1416,17 @@ class _PermissionsPageState extends State<PermissionsPage> {
           ],
         ),
 
-        // ─── J. فلترة الموظفين ───
+        // ─── J. أي مفتاح في الكتالوج مش مصنّف فوق ───
+        // (مفيش حاليًا، ووجود المجموعة يضمن إن أي مفتاح جديد يظهر)
+        if (_unlistedHrKeys().isNotEmpty)
+          _buildHrSection(
+            title: 'صلاحيات أخرى',
+            icon: Icons.more_horiz_rounded,
+            color: AppTheme.textSoftFor(context),
+            keys: _unlistedHrKeys(),
+          ),
+
+        // ─── K. فلترة الموظفين ───
         _buildHrEmployeesFilterSection(),
       ],
     );
@@ -1506,6 +1436,24 @@ class _PermissionsPageState extends State<PermissionsPage> {
   // قسم HR واحد (Header + Switch لكل صلاحية)
   // ──────────────────────────────────────────────────────────
 
+  // مفاتيح الكتالوج اللي مش داخلة في أي مجموعة معروضة
+  List<String> _unlistedHrKeys() {
+    final listed = <String>{
+      'canOpenAttendancePage', 'canOpenVacationsPage', 'canOpenReportPage',
+      'canAddAttendance', 'canEditAttendance', 'canDeleteAttendance',
+      'canAddVacation', 'canEditVacation', 'canDeleteVacation',
+      'canViewAdjustments', 'canAddBonus', 'canAddLoan',
+      'canEditAdjustment', 'canDeleteAdjustment',
+      'canEditWeeklyDay', 'canEditWorkSchedule', 'canEditDelayRules',
+      'canAddDirectDiscount', 'canViewSalaryAmounts', 'canExportReport',
+      'canViewEmployees', 'canManageEmployees',
+      'canViewOwnHRData', 'canViewBranchSalaryReport',
+    };
+    return catalogKeysFor('الموارد البشرية')
+        .where((key) => !listed.contains(key))
+        .toList();
+  }
+
   // يبني قسم الموارد البشرية
   Widget _buildHrSection({
     required String title,
@@ -1513,7 +1461,12 @@ class _PermissionsPageState extends State<PermissionsPage> {
     required Color color,
     required List<String> keys,
   }) {
-    final hrPerms = userPermissions['الموارد البشرية'] ?? {};
+    // مفاتيح الكتالوج بس: أي مفتاح غريب/ملغى في المستند لا يظهر هنا.
+    final catalogKeys = catalogKeysFor('الموارد البشرية').toSet();
+    final shownKeys = keys.where(catalogKeys.contains).toList();
+    userPermissions['الموارد البشرية'] ??= <String, bool>{};
+    final hrPerms = catalogPermissionView(
+        'الموارد البشرية', userPermissions['الموارد البشرية']);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1545,9 +1498,9 @@ class _PermissionsPageState extends State<PermissionsPage> {
           ),
         ),
 
-        _bulkActions('الموارد البشرية', keys),
+        _bulkActions('الموارد البشرية', shownKeys),
         // Switch لكل صلاحية
-        ...keys.map((key) {
+        ...shownKeys.map((key) {
           final higher = PermissionHierarchy.addToEdit['الموارد البشرية']?[key];
           final included = higher != null && hrPerms[higher] == true;
           final value = hrPerms[key] == true || included;
