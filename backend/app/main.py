@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.routes import auth, transactions, coding, items, inventory, supplier, supplier_settlement
 from app.routes import sync, notifications, product_lookup
+from app.routes import settings  # إعدادات الكود الافتراضي (code-defaults)
 from app.routes import employees
 from app.routes import commercial
 from app.routes import treasury_transfers
@@ -112,6 +113,7 @@ app.include_router(supplier.router, prefix="/supplier", tags=["Supplier"])
 app.include_router(sync.router, prefix="/sync", tags=["Sync"])
 app.include_router(notifications.router, prefix="/notifications", tags=["Notifications"])
 app.include_router(product_lookup.router, prefix="/products", tags=["Product Lookup"])
+app.include_router(settings.router, prefix="/settings", tags=["Settings"])
 app.include_router(
     supplier_settlement.router,
     prefix="/supplier-settlement",
