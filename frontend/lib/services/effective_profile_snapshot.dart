@@ -55,6 +55,11 @@ class EffectiveProfileSnapshot {
     if (globalRoot) data['company_code'] = company;
     data['permissions'] = data['permissions'] ?? <String, dynamic>{};
     CompanyPermissionPolicy.validateMap(data['permissions']);
+    // «الأسعار المعروضة» لكل مستخدم: شكل بايظ = تتشال (fail closed) والصفحات
+    // ترجع للافتراضي. عمرها ما توقف فتح البرنامج.
+    if (data['price_display'] != null && data['price_display'] is! Map) {
+      data.remove('price_display');
+    }
     final branches = data['allowed_branches'];
     if (branches == null && data['company_policy_active'] != true) {
       data['allowed_branches'] = ['all'];

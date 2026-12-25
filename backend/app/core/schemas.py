@@ -32,6 +32,8 @@ class CodingModel(BaseModel):
     unit: Optional[str] = None
     half_wholesale_price: Optional[float] = None
     offer_price: Optional[float] = None
+    # أسعار أنواع التسعير الإضافية: {مفتاح النوع: القيمة}
+    prices: Optional[dict] = None
     # تأكيد صريح من المستخدم أن سعر الشراء صفر عن قصد.
     # مطلوب لإزالة علامة "غير محدد" عند حفظ صفر — الحفظ
     # العادي وحده لا يُعتبر موافقة على الصفر.
@@ -63,6 +65,8 @@ class ItemModel(BaseModel):
     # نص جملة وعرض خاص: NULL = غير محدد (مش صفر)
     half_wholesale_price: Optional[float] = None
     offer_price: Optional[float] = None
+    # أسعار أنواع التسعير الإضافية: {مفتاح النوع: القيمة}
+    prices: Optional[dict] = None
 
     profit_margin: Optional[float] = 0.0
     profit_percent: Optional[float] = 0.0
@@ -741,7 +745,8 @@ class HRSettingsModel(BaseModel):
     """نموذج إعدادات HR"""
     company_code: str
     branch_code: Optional[str] = None
-    work_hours_per_day: Optional[float] = 8.0
+    # ملاحظة: عمود work_hours_per_day القديم سايب في الجدول ومش مستخدم؛
+    # المصدر الوحيد لساعات العمل بقى إعداد الموظف (work_hours، ٩ افتراضيًا).
     late_grace_minutes: Optional[int] = 15
     overtime_multiplier: Optional[float] = 1.5
     weekly_vacation_day: Optional[int] = 5  # 0-6
@@ -809,6 +814,7 @@ class HREmployeeSettingsModel(BaseModel):
     default_check_in: Optional[str] = "09:00"
     default_check_out: Optional[str] = "17:00"
     flexible_hours: Optional[bool] = False
+    work_hours: Optional[int] = 9
     delay_rules: Optional[Dict[str, float]] = None
     use_fixed_month_days: Optional[bool] = True
     # تاريخ سريان الإجازة الأسبوعية (YYYY-MM-DD) — يُملأ تلقائيًا عند تغيير اليوم

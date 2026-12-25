@@ -222,6 +222,7 @@ async def read_permission_editor(session, source, actor, email, role_resolver):
         'source_permissions': deepcopy(target.get('permissions', {})),
         'permissions': deepcopy(configuration['admin_profiles'].get(str(target.get('uid', '')), {}).get('operating_permissions', {})) if active and role_resolver({**target, 'email':email}) == 'admin' else deepcopy(target.get('permissions', {})),
         'allowed_branches': deepcopy(target.get('allowed_branches')),
+        'price_display': deepcopy(target.get('price_display')),
         'startup_branch_code': str(target.get('branch_code', '')),
         'hr_viewable_employees': deepcopy(target.get('hr_viewable_employees')),
         'company_permissions': deepcopy(configuration['company_permissions']) if active else None,
@@ -277,6 +278,24 @@ async def write_permission_editor(session, source, actor, email, data, role_reso
                 Employee.code.in_(wanted)).with_for_update())).all())
             unknown_hr = not wanted <= known
 
+    # «الأسعار المعروضة» لكل موظف: بتتحقق قبل المعاملة (محتاجة قراءة
+    # أنواع التسعير من قاعدة البيانات)، وبعدها بتتكتب في نفس حفظ الصلاحيات.
+    requested_display = None
+    if getattr(data, 'price_display', None) is not None:
+        from app.core import price_types as price_types_core
+        try:
+            _rows = await price_types_core.list_price_types(session, company_code)
+        except Exception:  # noqa: BLE001 - فشل القراءة = الافتراضي الآمن
+            _rows = []
+        _valid = [row.key for row in _rows if row.is_active] or [
+            key for key, _name, _order, _locked in price_types_core.DEFAULT_TYPES
+        ]
+        try:
+            requested_display = price_types_core.sanitize_user_display(
+                data.price_display, _valid)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     # ينفّذ كتابة الصلاحيات داخل معاملة
     def apply(transaction):
         current, role, target_ref, snapshot, target = _current_accounts(source, actor, email,
@@ -293,6 +312,11 @@ async def write_permission_editor(session, source, actor, email, data, role_reso
         updates = {'updated_at': firestore.SERVER_TIMESTAMP}
         if not admin_operating:
             updates['permissions'] = deepcopy(data.permissions)
+        # العرض مش صلاحية: بيتخزن على مستند المستخدم دائمًا (حتى الأدمن
+        # اللي operating_permissions بتاعته في سياسة الشركة)، لأنه بيقلّل
+        # العرض بس وعمره ما بيمنح حقًا.
+        if requested_display is not None:
+            updates['price_display'] = deepcopy(requested_display)
         if data.allowed_branches is not None:
             updates['allowed_branches'] = list(data.allowed_branches)
         if data.clear_hr_viewable_employees:

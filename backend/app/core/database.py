@@ -80,6 +80,10 @@ async def create_tables():
         await conn.execute(text("ALTER TABLE sale_returns ADD COLUMN IF NOT EXISTS refund_amount FLOAT NOT NULL DEFAULT 0.0"))
         await conn.execute(text("ALTER TABLE sale_returns ADD COLUMN IF NOT EXISTS settlement_mode VARCHAR(30) NOT NULL DEFAULT 'credit_first'"))
         await conn.execute(text("ALTER TABLE coding_records ADD COLUMN IF NOT EXISTS branch_code VARCHAR(50) NULL"))
+        # أسعار الأنواع الإضافية (تكويد التسعير): عمود JSON اختياري.
+        # سعر البيع والجملة يفضلوا أعمدة حقيقية.
+        await conn.execute(text(
+            "ALTER TABLE items ADD COLUMN IF NOT EXISTS prices_json JSON NULL"))
         # الوحدة الافتراضية للشركة (قطعة/كيلو): عمود إضافي عند الإقلاع،
         # والصفوف القائمة تاخد «قطعة» فمحدش بيشوف فرق.
         await conn.execute(text(
@@ -118,6 +122,10 @@ async def create_tables():
         # تاريخ سريان الإجازة الأسبوعية (منع الأثر الرجعي على شهور سابقة)
         await conn.execute(text(
             "ALTER TABLE hr_employee_settings ADD COLUMN IF NOT EXISTS weekly_vacation_from DATE NULL"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE hr_employee_settings ADD COLUMN IF NOT EXISTS "
+            "work_hours INTEGER NOT NULL DEFAULT 9"
         ))
         # جدول الأصناف المستقل: عمود الفيد المرحلي (tx) ثم نسخ أصناف التكويد.
         # النسخ مش النقل (صفوف التكويد تفضل كما هي)، وآمن لو اتعاد:

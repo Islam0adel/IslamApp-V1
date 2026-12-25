@@ -764,6 +764,9 @@ class PermissionsUpdateModel(BaseModel):
     expected_profile_version: Optional[StrictStr] = None
     expected_policy_revision: Optional[StrictInt] = None
     startup_branch_code: Optional[StrictStr] = None
+    # «الأسعار المعروضة» لكل مستخدم: {قسم: [مفاتيح أنواع]} — بتتكتب مع
+    # الصلاحيات في نفس الحفظ، ومحتاجة مفتاح صفحة الصلاحيات.
+    price_display: Optional[dict] = None
 
 # ============================================================
 # ⭐ Models جديدة — Admin Add User / Phone Check / Complete Reg
@@ -2312,6 +2315,16 @@ async def legacy_editor_status(data: LegacyEditorStatusModel, request: Request,
         raise HTTPException(status_code=503, detail='تعذر تأكيد تغيير الحالة. أعد تحميل الحساب للتحقق')
 
 
+# مين يقدر يحدد «الأسعار المعروضة» لمستخدم: نفس بوابة صفحة الصلاحيات
+def _can_edit_price_display(actor: dict) -> bool:
+    if _effective_role(actor) == "super_admin":
+        return True
+    perms = actor.get("permissions", {})
+    general = perms.get("صلاحيات عامة", {}) if isinstance(perms, dict) else {}
+    return isinstance(general, dict) and general.get(
+        "صفحة الصلاحيات(الاعدادات)") is True
+
+
 # مسار حفظ صلاحيات مستخدم
 @router.post("/update-permissions")
 async def update_user_permissions(data: PermissionsUpdateModel, request: Request,
@@ -2321,6 +2334,11 @@ async def update_user_permissions(data: PermissionsUpdateModel, request: Request
             validate_permission_map(data.permissions)
         except ValueError:
             raise HTTPException(status_code=400, detail='الصلاحيات يجب أن تحتوي على أقسام مسماة وقيم صحيحة أو خاطئة فقط')
+        if data.price_display is not None and not _can_edit_price_display(
+                getattr(request.state, "auth_user", {})):
+            raise HTTPException(
+                status_code=403,
+                detail='تعديل الأسعار المعروضة يتطلب صلاحية صفحة الصلاحيات')
         if not isinstance(session, AsyncSession):
             raise HTTPException(status_code=503, detail='تعذر التحقق من سياسة الشركة')
         actor = getattr(request.state, "auth_user", {})

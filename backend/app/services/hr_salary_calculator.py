@@ -127,7 +127,6 @@ async def _get_settings(
         settings = result.scalar_one_or_none()
         if settings:
             return {
-                'work_hours': settings.work_hours_per_day or DEFAULT_WORK_HOURS_PER_DAY,
                 'grace_minutes': settings.late_grace_minutes or DEFAULT_LATE_GRACE_MINUTES,
                 'overtime_multiplier': settings.overtime_multiplier or DEFAULT_OVERTIME_MULTIPLIER,
                 'weekly_vacation_day': settings.weekly_vacation_day if settings.weekly_vacation_day is not None else DEFAULT_WEEKLY_VACATION_DAY,
@@ -142,7 +141,6 @@ async def _get_settings(
     settings = result.scalar_one_or_none()
     if settings:
         return {
-            'work_hours': settings.work_hours_per_day or DEFAULT_WORK_HOURS_PER_DAY,
             'grace_minutes': settings.late_grace_minutes or DEFAULT_LATE_GRACE_MINUTES,
             'overtime_multiplier': settings.overtime_multiplier or DEFAULT_OVERTIME_MULTIPLIER,
             'weekly_vacation_day': settings.weekly_vacation_day if settings.weekly_vacation_day is not None else DEFAULT_WEEKLY_VACATION_DAY,
@@ -150,7 +148,6 @@ async def _get_settings(
 
     # 3) افتراضي
     return {
-        'work_hours': DEFAULT_WORK_HOURS_PER_DAY,
         'grace_minutes': DEFAULT_LATE_GRACE_MINUTES,
         'overtime_multiplier': DEFAULT_OVERTIME_MULTIPLIER,
         'weekly_vacation_day': DEFAULT_WEEKLY_VACATION_DAY,
@@ -252,6 +249,12 @@ async def calculate_salary(
     default_check_in = emp_settings.default_check_in if emp_settings else "09:00"
     default_check_out = emp_settings.default_check_out if emp_settings else "17:00"
     flexible_hours = emp_settings.flexible_hours if emp_settings else False
+    # ⭐ ساعات العمل اليومية من إعداد الموظف (٩ افتراضيًا) — المصدر الوحيد
+    emp_work_hours = (
+        emp_settings.work_hours
+        if emp_settings is not None and emp_settings.work_hours
+        else 9
+    )
         # ⭐ جديد: هل الشهر ثابت 30 يوم؟
     use_fixed_month_days = (
         emp_settings.use_fixed_month_days
@@ -270,7 +273,8 @@ async def calculate_salary(
     # 3) إعدادات HR العامة
     # ============================================================
     settings = await _get_settings(db, company_code, branch_code)
-    work_hours = settings['work_hours']
+    # ⭐ المدة من إعداد الموظف (اتحطت فوق)، مش من إعداد الشركة القديم
+    work_hours = emp_work_hours
     grace_minutes = settings['grace_minutes']
     overtime_multiplier = settings['overtime_multiplier']
     weekly_vacation_day = settings['weekly_vacation_day']
@@ -482,7 +486,10 @@ async def calculate_salary(
                 if att.check_in and att.check_out:
                     in_min = _time_to_minutes(att.check_in)
                     out_min = _time_to_minutes(att.check_out)
-                    worked_min = out_min - in_min if out_min > in_min else 0
+                    # ⭐ خروج بعد منتصف الليل يُقرأ في اليوم التالي
+                    if out_min <= in_min:
+                        out_min += 24 * 60
+                    worked_min = out_min - in_min
                     required_min = round(work_hours * 60)  # تقريب زي الفرونت (workHours*60).round()
 
                     if worked_min > required_min:

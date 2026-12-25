@@ -7,10 +7,13 @@ import '../../core/theme.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/code_defaults_service.dart';
 import '../../services/coding_service.dart';
+import '../../services/item_price.dart';
+import '../../services/price_types_service.dart';
 import '../../models/coding_model.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../services/permissions_service.dart';
 import '../../services/form_draft_store.dart';
+import 'price_types_page.dart';
 
 // امتداد يعيد أول عنصر أو null
 extension _CodingFirstOrNull<T> on Iterable<T> {
@@ -55,9 +58,9 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   // حقول أسعار طلب المستخدم مسحها بالزرار (نص الجملة/عرض خاص)
   final Set<String> _clearedPrices = <String>{};
 
-  final TextEditingController _halfWholesalePriceController =
-      TextEditingController();
-  final TextEditingController _offerPriceController = TextEditingController();
+  // متحكمات كل أسعار الأنواع (مفتاح النوع ← متحكم) — المصدر الوحيد
+  // للحقول والحفظ والتحميل والمسح (نص الجملة وعرض خاص بقوا أنواعًا).
+  final Map<String, TextEditingController> _extraPriceControllers = {};
 
   // وحدة قياس الصنف: قيمتان فقط
   String _unitValue = "قطعة";
@@ -227,8 +230,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     bool canView = PermissionsService().canViewCoding;
     bool canAdd = _canAddSelectedCategory();
-    // الأسعار اللي يحق للمستخدم رؤيتها، وصلاحية تعديل الأسعار
-    final visiblePrices = PermissionsService().visibleItemPrices;
+    // صلاحية تعديل الأسعار (رؤية كل سعر بتتحدد في حقله)
     final canEditPrices = PermissionsService().canEditItemPrices;
     bool canOpenAny = canView ||
         PermissionsService().canAddCodingItem ||
@@ -372,6 +374,46 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                       PermissionsService().canAddBranch)
                                     _buildTinyCategory(
                                         "branches", "الفروع", Icons.storefront),
+                                  // تبويبة تكويد التسعير: صفحة مستقلة
+                                  if (PermissionsService().canShowPriceTypes)
+                                    InkWell(
+                                      onTap: () => Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                            builder: (_) => PriceTypesPage(
+                                                companyCode:
+                                                    widget.companyCode)),
+                                      ),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: GlassStyle.fill05For(context),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          border: Border.all(
+                                              color: GlassStyle.line10For(
+                                                  context)),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(Icons.price_change_outlined,
+                                                size: 14,
+                                                color: AppTheme.accentFor(
+                                                    context)),
+                                            const SizedBox(width: 4),
+                                            Text('التسعير',
+                                                style: TextStyle(
+                                                    color:
+                                                        AppTheme.textMainFor(
+                                                            context),
+                                                    fontFamily: 'Cairo',
+                                                    fontSize: 12)),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                 ],
                               ),
                             ],
@@ -509,38 +551,30 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                     _buildField("سعر البيع",
                                         _sellingPriceController, Icons.sell,
                                         readOnly: !canEditPrices),
-                                  if (visiblePrices
-                                          .contains('half_wholesale_price') ||
-                                      visiblePrices.contains('offer_price')) ...[
+                                  // أنواع التسعير الإضافية: صفّين في الصف
+                                  // زي شكل نص الجملة/عرض خاص الحالي
+                                  for (final pair
+                                      in _priceTypeRows(_extraPriceTypes)) ...[
                                     const SizedBox(height: 10),
                                     Row(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                      if (visiblePrices
-                                          .contains('half_wholesale_price'))
-                                        Expanded(
+                                        for (var i = 0;
+                                            i < pair.length;
+                                            i++) ...[
+                                          if (i > 0) const SizedBox(width: 10),
+                                          Expanded(
                                             child: _priceColumn(
-                                                "سعر نص الجملة",
-                                                _halfWholesalePriceController,
-                                                Icons.money,
-                                                readOnly: !canEditPrices,
-                                                clearField:
-                                                    'half_wholesale_price')),
-                                      if (visiblePrices
-                                              .contains('half_wholesale_price') &&
-                                          visiblePrices
-                                              .contains('offer_price'))
-                                        const SizedBox(width: 10),
-                                      if (visiblePrices.contains('offer_price'))
-                                        Expanded(
-                                            child: _priceColumn(
-                                                "سعر عرض خاص",
-                                                _offerPriceController,
+                                                pair[i].name,
+                                                _extraController(pair[i].key),
                                                 Icons.local_offer,
                                                 readOnly: !canEditPrices,
-                                                clearField: 'offer_price')),
-                                    ]),
+                                                clearField: pair[i].key),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
                                   ],
                                 ],
                                 const SizedBox(height: 20),
@@ -662,16 +696,57 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     return double.tryParse(value);
   }
 
-  // متحكم السعر حسب مفتاحه (لزرار المسح)
-  TextEditingController? _controllerForPrice(String field) {
-    switch (field) {
-      case 'half_wholesale_price':
-        return _halfWholesalePriceController;
-      case 'offer_price':
-        return _offerPriceController;
-      default:
-        return null;
+  /// قيم أسعار الأنواع من نفس المتحكمات اللي قدام المستخدم.
+  Map<String, double> get _priceValues {
+    final out = <String, double>{};
+    for (final type in _extraPriceTypes) {
+      final value = _nullIfEmpty(_extraController(type.key).text);
+      if (value != null) out[type.key] = value;
     }
+    return out;
+  }
+
+  // متحكم السعر حسب مفتاحه (لزرار المسح) — نفس مصدر العرض والحفظ
+  TextEditingController? _controllerForPrice(String field) =>
+      _extraController(field);
+
+  // تقسيم أنواع التسعير الإضافية لصفوف من اتنين
+  List<List<PriceTypeInfo>> _priceTypeRows(List<PriceTypeInfo> types) {
+    final rows = <List<PriceTypeInfo>>[];
+    for (var i = 0; i < types.length; i += 2) {
+      rows.add(types.sublist(i, i + 2 > types.length ? types.length : i + 2));
+    }
+    return rows;
+  }
+
+  // متحكم سعر نوع إضافي (يُنشأ عند الحاجة)
+  TextEditingController _extraController(String key) =>
+      _extraPriceControllers.putIfAbsent(key, () => TextEditingController());
+
+  // أنواع التسعير الإضافية اللي تظهر في التكويد: أنواع الشركة الفعّالة
+  // × السعر المعروض لصفحة التكويد × مفتاح رؤية السعر في القسم.
+  List<PriceTypeInfo> get _extraPriceTypes {
+    final visible = PermissionsService().visiblePricesFor('coding');
+    final display =
+        PriceTypesService.instance.displayKeys(widget.companyCode, 'coding');
+    // النوع الجديد مالهوش مفتاح رؤية خاص: يتبع مفتاح التكلفة في القسم
+    // (نفس منطق «مين يشوف سعر الجملة»)، والأنواع القديمة بمفاتيحها.
+    bool isVisible(PriceTypeInfo type) {
+      if (visible.contains(type.key)) return true;
+      final isLegacy =
+          kDefaultPriceTypes.any((known) => known.key == type.key);
+      if (isLegacy) return false;
+      return visible.contains('wholesale_price');
+    }
+
+    return PriceTypesService.instance
+        .types(widget.companyCode)
+        .where((type) =>
+            type.key != 'selling_price' &&
+            type.key != 'wholesale_price' &&
+            display.contains(type.key) &&
+            isVisible(type))
+        .toList();
   }
 
   // يبني حقل إدخال بعنوان وأيقونة
@@ -706,8 +781,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
         ctrl,
         _wholesalePriceController,
         _sellingPriceController,
-        _halfWholesalePriceController,
-        _offerPriceController,
+        ..._extraPriceControllers.values,
       ]),
       builder: (context, _) {
         final base = double.tryParse(_wholesalePriceController.text.trim());
@@ -900,9 +974,9 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
           wholesalePrice: double.tryParse(wholesaleText) ?? 0.0,
           sellingPrice: double.tryParse(_sellingPriceController.text) ?? 0.0,
           unit: _unitValue,
-          halfWholesalePrice:
-              _nullIfEmpty(_halfWholesalePriceController.text),
-          offerPrice: _nullIfEmpty(_offerPriceController.text),
+          halfWholesalePrice: _priceValues['half_wholesale_price'],
+          offerPrice: _priceValues['offer_price'],
+          prices: _priceValues,
           clearPriceFields: [
             for (final field in _clearedPrices)
               if (_controllerForPrice(field)?.text.trim().isEmpty ?? false)
@@ -1109,11 +1183,18 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                             _unitValue = _rawUnit.isEmpty
                                 ? "قطعة"
                                 : (_rawUnit == "وزن" ? "كيلو" : _rawUnit);
-                            _halfWholesalePriceController.text =
-                                initialItems[i].halfWholesalePrice?.toString() ??
-                                    '';
-                            _offerPriceController.text =
-                                initialItems[i].offerPrice?.toString() ?? '';
+                            // القيمة من prices، ولو مش موجودة نقرأ العمود
+                            // القديم (نص الجملة/عرض خاص) — نفس المصدر
+                            final _savedPrices = mergedItemPrices(
+                              prices: initialItems[i].prices,
+                              halfWholesale:
+                                  initialItems[i].halfWholesalePrice,
+                              offer: initialItems[i].offerPrice,
+                            );
+                            for (final entry in _savedPrices.entries) {
+                              _extraController(entry.key).text =
+                                  entry.value.toString();
+                            }
                           }
                         });
                       },
@@ -1134,8 +1215,9 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     _barcodeController.clear();
     _wholesalePriceController.clear();
     _sellingPriceController.clear();
-    _halfWholesalePriceController.clear();
-    _offerPriceController.clear();
+    for (final controller in _extraPriceControllers.values) {
+      controller.clear();
+    }
     _clearedPrices.clear();
     // وحدة الصنف الجديد: إعداد الشركة من الكاش ← افتراضي الصفحة ← «قطعة»
     _unitValue = CodeDefaultsService.instance.defaultUnit(widget.companyCode);
@@ -1179,8 +1261,9 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     _barcodeController.dispose();
     _wholesalePriceController.dispose();
     _sellingPriceController.dispose();
-    _halfWholesalePriceController.dispose();
-    _offerPriceController.dispose();
+    for (final controller in _extraPriceControllers.values) {
+      controller.dispose();
+    }
 
     super.dispose();
   }

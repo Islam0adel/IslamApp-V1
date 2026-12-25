@@ -2,6 +2,7 @@
 
 import '../core/hr_constants.dart';
 import '../models/hr_models.dart';
+import 'hr_shift_math.dart';
 
 // استثناء واضح لصيغة شهر غلط في حاسبة الرواتب
 /// بيتوقف قبل أي حساب لو الشهر مش بصيغة "YYYY-MM"
@@ -74,16 +75,6 @@ class HRSalaryCalculator {
     }
   }
 
-  // يحوّل الوقت النصي إلى دقائق
-  static int _timeToMinutes(String time) {
-    if (time.isEmpty) return 0;
-    final parts = time.split(':');
-    if (parts.length < 2) return 0;
-    final h = int.tryParse(parts[0]) ?? 0;
-    final m = int.tryParse(parts[1]) ?? 0;
-    return h * 60 + m;
-  }
-
   // ============================================================
   // الدالة الرئيسية: حساب الراتب
   //
@@ -119,7 +110,6 @@ class HRSalaryCalculator {
     required List<HRAdjustmentModel> adjustments,
 
     // إعدادات HR العامة (افتراضيات)
-    double workHours = HRConstants.defaultWorkHoursPerDay,
     int graceMinutes = HRConstants.defaultGraceMinutes,
     double overtimeMultiplier = HRConstants.defaultOvertimeMultiplier,
   }) {
@@ -165,7 +155,12 @@ class HRSalaryCalculator {
         ? baseSalary / HRConstants.daysPerMonth
         : (daysInMonth > 0 ? baseSalary / daysInMonth : 0.0);
 
-    final hourlyRate = workHours > 0 ? dailyRate / workHours : 0.0;
+    // ⭐ ساعات العمل اليومية من إعداد الموظف (٩ افتراضيًا) — نفس مصدر
+    // المدة المتوقعة في حساب الحضور، مش ثابت ٨.
+    final effectiveWorkHours =
+        employeeSettings.workHours > 0 ? employeeSettings.workHours.toDouble() : 9.0;
+    final hourlyRate =
+        effectiveWorkHours > 0 ? dailyRate / effectiveWorkHours : 0.0;
     final minuteRate = hourlyRate / 60;
 
     // ⭐ الأيام اللي عدّت
@@ -369,16 +364,13 @@ class HRSalaryCalculator {
         final earlyLeave = att.earlyLeaveMinutes;
 
         if (flexibleHours) {
-          // مرونة: الإضافي فقط لو worked > required
-          if (att.checkIn.isNotEmpty && att.checkOut.isNotEmpty) {
-            final inMin = _timeToMinutes(att.checkIn);
-            final outMin = _timeToMinutes(att.checkOut);
-            final workedMin = outMin > inMin ? outMin - inMin : 0;
-            final requiredMin = (workHours * 60).round();
-            if (workedMin > requiredMin) {
-              overtimeMin = workedMin - requiredMin;
-            }
-          }
+          // مرونة: نفس دالة الحساب المشتركة (بـ+١٤٤٠ للخروج بعد منتصف
+          // الليل)، والمدة من إعداد «ساعات العمل» مش من ثابت قديم.
+          overtimeMin = flexibleOvertimeMinutes(
+            checkIn: att.checkIn,
+            checkOut: att.checkOut,
+            workMinutes: ((employeeSettings.workHours) * 60).round(),
+          );
         } else {
           late = att.lateMinutes;
           overtimeMin = att.overtimeMinutes;

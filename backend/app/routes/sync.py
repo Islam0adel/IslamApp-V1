@@ -36,6 +36,9 @@ def _profile_signature(data: dict) -> str:
             "company_policy_revision": data.get("company_policy_revision"),
             "delegable_permissions": data.get("delegable_permissions") or {},
             "delegable_branches": data.get("delegable_branches") or [],
+            # «الأسعار المعروضة» لكل مستخدم: تغييرها لازم يولّد
+            # permissions_changed زي أي صلاحية
+            "price_display": data.get("price_display") or {},
         },
         sort_keys=True,
         ensure_ascii=False,

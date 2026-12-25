@@ -6,6 +6,8 @@ import '../widgets/permission_bulk_actions.dart';
 import '../../services/permission_catalog.dart';
 import '../widgets/permission_action_switch.dart';
 import '../widgets/permission_editor_state.dart';
+import '../widgets/price_display_selector.dart';
+import '../../services/price_types_service.dart';
 import '../../services/permission_hierarchy.dart';
 import '../../services/permission_editor_snapshot.dart';
 import '../../services/read_authorization_snapshot.dart';
@@ -36,6 +38,12 @@ class _PermissionsPageState extends State<PermissionsPage> {
   String currentCompanyCode = '';
   bool _isLoading = true;
   PermissionEditorSnapshot? _editor;
+
+  // «الأسعار المعروضة» للمستخدم اللي بنعدّل صلاحياته: {قسم: [مفاتيح]}.
+  // القسم الغائب = الافتراضي. بتتحفظ مع الصلاحيات في نفس الطلب، وبتتبعت
+  // بس لو الأدمن عدّلها (ما نكتبش قيمة على حد من غير سبب).
+  Map<String, List<String>> _priceDisplayDraft = {};
+  bool _priceDisplayDirty = false;
   ReadAuthorizationSnapshot? _editorScope;
   String? _editorError;
   bool _saving = false;
@@ -342,7 +350,8 @@ class _PermissionsPageState extends State<PermissionsPage> {
             expectedProfileVersion: editor.version,
             expectedPolicyRevision: editor.revision,
             startupBranchCode:
-                _startupBranch == editor.startup ? null : _startupBranch);
+                _startupBranch == editor.startup ? null : _startupBranch,
+            priceDisplay: _priceDisplayDirty ? _fullPriceDisplay() : null);
         if (!mounted ||
             requestId != _loadUserRequestId ||
             selectedUserId != target) return;
@@ -388,6 +397,8 @@ class _PermissionsPageState extends State<PermissionsPage> {
           _editorScope = null;
           _editorError = null;
           userPermissions = {};
+          _priceDisplayDraft = {};
+          _priceDisplayDirty = false;
         });
       try {
         final editor = await PermissionsService().loadPermissionEditor(userId);
@@ -448,6 +459,9 @@ class _PermissionsPageState extends State<PermissionsPage> {
           _startupBranch = editor.startup;
           _allBranches = editor.choices('branch_choices');
           _allEmployees = editor.choices('employee_choices');
+          _priceDisplayDraft = Map<String, List<String>>.from(
+              editor.priceDisplay.map((k, v) => MapEntry(k, List.from(v))));
+          _priceDisplayDirty = false;
         });
       } catch (e) {
         if (mounted &&
@@ -1002,6 +1016,39 @@ class _PermissionsPageState extends State<PermissionsPage> {
     );
   }
 
+  // خريطة كاملة (كل الأقسام السبعة) للأسعار المعروضة عند الحفظ:
+  // القسم اللي الأدمن ما لمسهوش ياخد الافتراضي بتاعه.
+  Map<String, List<String>> _fullPriceDisplay() {
+    final out = <String, List<String>>{};
+    for (final entry in kPriceDisplaySections.entries) {
+      out[entry.key] = List<String>.from(
+          _priceDisplayDraft[entry.key] ??
+              kDefaultPriceDisplay[entry.key] ??
+              const <String>[]);
+    }
+    return out;
+  }
+
+  // اختيار «الأسعار المعروضة» للقسم — يظهر في تبويبات الأقسام السبعة بس
+  Widget? _priceDisplayFor(String tabName) {
+    final section = kPermissionSectionToDisplay[tabName];
+    if (section == null) return null;
+    final selected = _priceDisplayDraft[section] ??
+        kDefaultPriceDisplay[section] ??
+        const <String>[];
+    return PriceDisplaySelector(
+      section: section,
+      selected: selected,
+      // أنواع الشركة: من الكاش/الافتراضي — مفيش طلب سيرفر من الصفحة
+      types: PriceTypesService.instance.types(currentCompanyCode),
+      enabled: _editorReady && !_saving,
+      onChanged: (next) => setState(() {
+        _priceDisplayDraft[section] = next;
+        _priceDisplayDirty = true;
+      }),
+    );
+  }
+
   // يبني تبويب الصلاحيات
   Widget buildPermissionsTab(String tabName) {
     // المفاتيح المعروضة = مفاتيح الكتالوج بالظبط (بالترتيب)، والقيم من
@@ -1262,12 +1309,15 @@ class _PermissionsPageState extends State<PermissionsPage> {
       return _buildHrPermissionsTab();
     }
 
+    final priceDisplay = _priceDisplayFor(tabName);
+    final headerCount = priceDisplay == null ? 1 : 2;
     return ListView.builder(
       padding: const EdgeInsets.all(20),
-      itemCount: permissionsMap.length + 1,
+      itemCount: permissionsMap.length + headerCount,
       itemBuilder: (context, index) {
         if (index == 0) return _bulkActions(tabName, permissionsMap.keys);
-        final key = permissionsMap.keys.elementAt(index - 1);
+        if (priceDisplay != null && index == 1) return priceDisplay;
+        final key = permissionsMap.keys.elementAt(index - headerCount);
         final higher = PermissionHierarchy.addToEdit[tabName]?[key];
         final included = higher != null && permissionsMap[higher] == true;
         final value = permissionsMap[key] == true || included;

@@ -1,6 +1,7 @@
 // frontend/lib/services/item_price.dart
 import 'page_defaults_service.dart';
 import 'permissions_service.dart';
+import 'price_types_service.dart';
 
 /// سعر من أسعار الصنف الأربعة: مفتاح الحقل في الكتالوج والاسم العربي.
 class ItemPrice {
@@ -26,12 +27,71 @@ const Map<String, String> _camelKeys = {
   'offer_price': 'offerPrice',
 };
 
-/// الأسعار اللي تظهر في قائمة اختيار السعر لصفحة معيّنة: سعر البيع دائمًا،
-/// والباقي بمفاتيح عرض القسم نفسه (المبيعات / المشتريات / الجرد / التكويد).
-/// قرار التعديل (تعديل الأسعار) بيطبّقه الخادم عند الحفظ.
-List<ItemPrice> allowedItemPricesFor(String section) {
+/// الأسعار اللي تظهر في قائمة اختيار السعر لصفحة معيّنة.
+///
+/// المصدر بقى تكويد التسعير: أنواع الشركة الفعّالة، والمعروض منها في الصفحة
+/// حسب إعداد «السعر المعروض» (`price_types_service`)، متقاطعًا مع مفاتيح
+/// الرؤية في القسم. لو الشركة لسه ما اترحّلتش، الأنواع الافتراضية الأربعة
+/// والإعداد الافتراضي بيشتغلوا زي الأول.
+List<ItemPrice> allowedItemPricesFor(String section, {String? companyCode}) {
   final visible = PermissionsService().visiblePricesFor(section);
-  return itemPrices.where((price) => visible.contains(price.field)).toList();
+  final company = companyCode ?? '';
+  final types = company.isEmpty
+      ? kDefaultPriceTypes
+      : PriceTypesService.instance.types(company);
+  final display = company.isEmpty
+      ? (kDefaultPriceDisplay[section] ?? const <String>[])
+      : PriceTypesService.instance.displayKeys(company, section);
+
+  final options = <ItemPrice>[];
+  for (final type in types) {
+    if (!display.contains(type.key)) continue;
+    // سعر البيع متاح دائمًا (زي PUBLIC_PRICES)، والباقي بمفتاح رؤية القسم
+    if (type.key != 'selling_price' && !visible.contains(type.key)) continue;
+    options.add(ItemPrice(type.key, type.name));
+  }
+  // ضمان وجود خيار واحد على الأقل: سعر البيع
+  if (options.isEmpty) options.add(const ItemPrice('selling_price', 'سعر البيع'));
+  return options;
+}
+
+/// هل يظهر عمود/سطر هذا السعر في صفحة معيّنة؟
+///
+/// شرطان مع بعض: مفتاح الرؤية القديم في القسم (ما يتنازلش عنه أبدًا)،
+/// وإعداد «السعر المعروض» للصفحة. الإعداد بيقلّل العرض بس — عمره ما
+/// بيزوّد صلاحية حد.
+bool priceColumnVisible(String section, String key, {String? companyCode}) {
+  final company = companyCode ?? '';
+  final display = company.isEmpty
+      ? (kDefaultPriceDisplay[section] ?? const <String>[])
+      : PriceTypesService.instance.displayKeys(company, section);
+  if (!display.contains(key)) return false;
+  // سعر البيع متاح دائمًا في صفحاته (زي PUBLIC_PRICES في الباك إند)
+  if (key == 'selling_price') return true;
+  return PermissionsService().visiblePricesFor(section).contains(key);
+}
+
+/// دمج أسعار الصنف عند التحميل: `prices` أولًا، ولو النوع مش موجود
+/// نرجع للعمود القديم (نص الجملة / عرض خاص). الفاضي = النوع مش محدد.
+Map<String, double> mergedItemPrices({
+  Map<String, dynamic>? prices,
+  double? halfWholesale,
+  double? offer,
+}) {
+  final out = <String, double>{};
+  final raw = prices ?? const <String, dynamic>{};
+  for (final entry in raw.entries) {
+    final value = entry.value;
+    final parsed = value is num ? value.toDouble() : double.tryParse('$value');
+    if (parsed != null) out[entry.key] = parsed;
+  }
+  if (halfWholesale != null) {
+    out.putIfAbsent('half_wholesale_price', () => halfWholesale);
+  }
+  if (offer != null) {
+    out.putIfAbsent('offer_price', () => offer);
+  }
+  return out;
 }
 
 /// الافتراضي التاريخي: قائمة المبيعات (البيع والمرتجع).

@@ -113,6 +113,32 @@ class PermissionsService extends ChangeNotifier {
           ? _transactionsScopeFingerprint
           : null;
   Map<String, dynamic> _delegablePermissions = {};
+
+  // «الأسعار المعروضة» لكل مستخدم: {قسم: [مفاتيح أنواع]} — بتوصل مع
+  // بروفايل الصلاحيات (price_display) وبتتخزن في نفس اللقطة المحلية،
+  // فبتشتغل أوفلاين. القسم الغائب = الافتراضي في الصفحة.
+  Map<String, dynamic> _priceDisplay = const {};
+
+  /// الأسعار المعروضة في قسم للمستخدم الحالي، أو null لو مش محددة
+  /// (ساعتها الصفحة تستخدم الافتراضي).
+  List<String>? priceDisplayFor(String section) {
+    final raw = _priceDisplay[section];
+    if (raw is! List) return null;
+    return raw.whereType<String>().toList();
+  }
+
+  /// ينضّف price_display الجاي من السيرفر: قسم غير قائمة = مش محدد
+  /// (fail closed: بيانات بايظة ترجع للافتراضي، الشاشة ما تبوظش).
+  static Map<String, dynamic> normalizePriceDisplay(dynamic raw) {
+    if (raw is! Map) return const {};
+    final out = <String, dynamic>{};
+    for (final entry in raw.entries) {
+      final value = entry.value;
+      if (value is! List) continue;
+      out[entry.key.toString()] = value.whereType<String>().toList();
+    }
+    return out;
+  }
   List<String> _delegableBranchCodes = [];
 
   // يعيد أكواد الفروع القابلة للتفويض
@@ -797,6 +823,7 @@ class PermissionsService extends ChangeNotifier {
     _servingCachedScope = false;
     _delegablePermissions = {};
     _delegableBranchCodes = [];
+    _priceDisplay = const {};
     _serverScopeGeneration++;
     _serverRefresh = null;
     _pendingSyncModules.clear();
@@ -976,6 +1003,8 @@ class PermissionsService extends ChangeNotifier {
             profile.data['delegable_permissions'] ?? {});
         final nextDelegableBranches =
             List<String>.from(profile.data['delegable_branches'] ?? []);
+        final nextPriceDisplay =
+            normalizePriceDisplay(profile.data['price_display']);
         final unchanged = wasLoaded &&
             _permissions != null &&
             const DeepEq().equals(_permissions, next) &&
@@ -985,6 +1014,7 @@ class PermissionsService extends ChangeNotifier {
                 .equals(_delegablePermissions, nextDelegablePermissions) &&
             const DeepEq()
                 .equals(_delegableBranchCodes, nextDelegableBranches) &&
+            const DeepEq().equals(_priceDisplay, nextPriceDisplay) &&
             _currentRole == profile.role &&
             _companyPolicyActive == profile.active;
         if (unchanged) {
@@ -1066,6 +1096,7 @@ class PermissionsService extends ChangeNotifier {
         _currentRole = profile.role;
         _delegablePermissions = nextDelegablePermissions;
         _delegableBranchCodes = nextDelegableBranches;
+        _priceDisplay = nextPriceDisplay;
         _permissions = next;
         _allowedBranchCodes = nextBranches;
         _hrViewableEmployees = nextViewable;
@@ -1200,6 +1231,8 @@ class PermissionsService extends ChangeNotifier {
                 cachedEffective.data['delegable_permissions'] ?? {});
             _delegableBranchCodes = List<String>.from(
                 cachedEffective.data['delegable_branches'] ?? []);
+            _priceDisplay =
+                normalizePriceDisplay(cachedEffective.data['price_display']);
           } catch (_) {
             _scopeVerificationPending = true;
             _permissions = {};
@@ -1702,6 +1735,7 @@ class PermissionsService extends ChangeNotifier {
     String? expectedProfileVersion,
     int? expectedPolicyRevision,
     String? startupBranchCode,
+    Map<String, List<String>>? priceDisplay,
   }) async {
     return CachePartitions.run(() async {
       final scope = await ReadAuthorizationSnapshot.capture();
@@ -1730,6 +1764,7 @@ class PermissionsService extends ChangeNotifier {
           expectedProfileVersion: expectedProfileVersion,
           expectedPolicyRevision: expectedPolicyRevision,
           startupBranchCode: startupBranchCode,
+          priceDisplay: priceDisplay,
         );
         // The server has acknowledged a commit. A changed account/scope must
         // not receive its stale clean-cache state, or a false failed-save result.
@@ -2176,6 +2211,13 @@ class PermissionsService extends ChangeNotifier {
   Map<String, Map<String, bool>> debugDefaultPermissionKeysForTest() =>
       _createDefaultPermissions('1');
 
+  /// منفذ اختبارات فقط: يثبّت «الأسعار المعروضة» بدون بروفايل حقيقي.
+  @visibleForTesting
+  void debugSetPriceDisplayForTest(Map<String, List<String>>? value) {
+    _priceDisplay = normalizePriceDisplay(value);
+    notifyListeners();
+  }
+
   /// منفذ اختبارات فقط: يثبّت خريطة صلاحيات ودوراً بدون
   /// Firestore/شبكة. لا يُستدعى من كود التطبيق.
   @visibleForTesting
@@ -2321,6 +2363,16 @@ class PermissionsService extends ChangeNotifier {
   // يحدد هل يقدر يعدّل إعدادات الكود الافتراضي
   bool get canEditCodeDefaults =>
       hasPermission('الكود الافتراضى', 'تعديل الكود الافتراضى');
+
+  // تكويد التسعير: إظهار التبويبة وتعديل الأنواع والسعر المعروض
+  bool get canShowPriceTypes =>
+      canBypassPermissions ||
+      hasPermission('تكويد التسعير', 'إظهار تكويد التسعير');
+
+  // يحدد هل يقدر يضيف/يعدّل/يحذف أنواع التسعير وإعداد العرض
+  bool get canEditPriceTypes =>
+      canBypassPermissions ||
+      hasPermission('تكويد التسعير', 'تعديل تكويد التسعير');
 
   // يحدد هل يملك المستخدم صلاحية إضافة بنك
   bool get canAddBank => hasPermission(

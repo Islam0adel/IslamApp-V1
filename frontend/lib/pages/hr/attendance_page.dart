@@ -9,6 +9,7 @@ import '../../core/hr_constants.dart';
 import '../../views/widgets/glass_card.dart';
 import '../../services/employee_service.dart';
 import '../../services/hr_service.dart';
+import '../../services/hr_shift_math.dart';
 import '../../services/form_draft_store.dart';
 import '../../services/hr_report_service.dart';
 import '../../models/employee_model.dart';
@@ -109,6 +110,9 @@ class _AttendancePageState extends State<AttendancePage> {
 
   // يحدد هل الموظف بدوام مرن
   bool get _flexibleHours => _employeeSettings?.flexibleHours ?? false;
+
+  // ساعات العمل اليومية من الإعداد (٩ افتراضيًا) — مدة اليوم المتوقعة
+  int get _workMinutes => (_employeeSettings?.workHours ?? 9) * 60;
 
   // ============================================================
   // Getters — Pending
@@ -555,6 +559,16 @@ class _AttendancePageState extends State<AttendancePage> {
   int get _overtimeMinutesTotal =>
       _getEffectiveMap().values.fold(0, (sum, a) => sum + a.overtimeMinutes);
 
+  /// عدد السجلات اللي محتاجة مراجعة في الشهر المعروض.
+  int get _reviewDaysCount => _getEffectiveMap().values.where((a) {
+        if (a.status == 'absent' ||
+            a.status == 'vacation' ||
+            a.status == 'permission') {
+          return false;
+        }
+        return _shiftFor(a.checkIn, a.checkOut).needsReview;
+      }).length;
+
   // يحسب عدد أيام الإجازة
   int get _vacationDays {
     final effective = _getEffectiveMap();
@@ -599,38 +613,30 @@ class _AttendancePageState extends State<AttendancePage> {
   // Helpers — وقت (HH:MM → دقائق)
   // ============================================================
 
-  // يحوّل الوقت النصي إلى دقائق
-  int _timeToMinutes(String time) {
-    final parts = time.split(':');
-    if (parts.length != 2) return 0;
-    final h = int.tryParse(parts[0]) ?? 0;
-    final m = int.tryParse(parts[1]) ?? 0;
-    return h * 60 + m;
+  /// الحساب الموحّد للوردية (نفس الدالة المستخدمة في ديالوج التعديل).
+  ShiftCalcResult _shiftFor(String checkIn, String checkOut) {
+    return computeShift(
+      checkIn: checkIn,
+      checkOut: checkOut,
+      shiftStart: _defaultCheckIn,
+      shiftEnd: _defaultCheckOut,
+      flexible: _flexibleHours,
+      workMinutes: _workMinutes,
+      graceMinutes: _graceMinutes,
+    );
   }
 
   // يحسب دقائق التأخير من وقت الحضور
-  int _calculateLateMinutes(String checkIn) {
-    if (_flexibleHours) return 0;
-    final actual = _timeToMinutes(checkIn);
-    final expected = _timeToMinutes(_defaultCheckIn) + _graceMinutes;
-    return actual > expected ? actual - _timeToMinutes(_defaultCheckIn) : 0;
-  }
+  int _calculateLateMinutes(String checkIn) =>
+      _shiftFor(checkIn, _defaultCheckOut).lateMinutes;
 
   // يحسب دقائق الوقت الإضافي من وقت الانصراف
-  int _calculateOvertimeMinutes(String checkOut) {
-    if (_flexibleHours) return 0;
-    final actual = _timeToMinutes(checkOut);
-    final expected = _timeToMinutes(_defaultCheckOut);
-    return actual > expected ? actual - expected : 0;
-  }
+  int _calculateOvertimeMinutes(String checkOut) =>
+      _shiftFor(_defaultCheckIn, checkOut).overtimeMinutes;
 
   // يحسب دقائق الانصراف المبكر
-  int _calculateEarlyLeave(String checkOut) {
-    if (_flexibleHours) return 0;
-    final actual = _timeToMinutes(checkOut);
-    final expected = _timeToMinutes(_defaultCheckOut);
-    return actual < expected ? expected - actual : 0;
-  }
+  int _calculateEarlyLeave(String checkOut) =>
+      _shiftFor(_defaultCheckIn, checkOut).earlyLeaveMinutes;
 
   // ============================================================
   // تسجيل حضور سريع (pending — يُحفظ في Hive فورًا)
@@ -727,6 +733,7 @@ class _AttendancePageState extends State<AttendancePage> {
           defaultCheckIn: _defaultCheckIn,
           defaultCheckOut: _defaultCheckOut,
           flexibleHours: _flexibleHours,
+          workHours: _employeeSettings?.workHours ?? 9,
         ),
       );
 
@@ -1454,6 +1461,12 @@ class _AttendancePageState extends State<AttendancePage> {
             '$_overtimeMinutesTotal د',
             AppTheme.accentFor(context),
           ),
+          if (_reviewDaysCount > 0)
+            _buildStatChip(
+              'مراجعة',
+              '$_reviewDaysCount',
+              AppTheme.warningOrangeSoftFor(context),
+            ),
           _buildStatChip(
             'خصم',
             canSeeAmounts
@@ -1587,6 +1600,18 @@ class _AttendancePageState extends State<AttendancePage> {
       statusColor = AppTheme.textMutedFor(context);
       statusIcon = Icons.help_outline_rounded;
       statusLabel = 'غير مسجل';
+    }
+
+    // سجل محتاج مراجعة (خروج بعد منتصف الليل في وردية نهارية، أو إضافي
+    // فوق سقف ساعات العمل): علامة واضحة في الصف بدل ما المدير يفتحه بالصدفة
+    if (attendance != null &&
+        attendance.status != 'absent' &&
+        attendance.status != 'vacation' &&
+        attendance.status != 'permission' &&
+        _shiftFor(attendance.checkIn, attendance.checkOut).needsReview) {
+      statusColor = AppTheme.warningOrangeSoftFor(context);
+      statusIcon = Icons.report_problem_rounded;
+      statusLabel = 'مراجعة';
     }
 
     // ============================================================
@@ -2929,6 +2954,7 @@ class _EditAttendanceDialog extends StatefulWidget {
   final String defaultCheckIn;
   final String defaultCheckOut;
   final bool flexibleHours;
+  final int workHours;
 
   const _EditAttendanceDialog({
     this.existing,
@@ -2939,6 +2965,7 @@ class _EditAttendanceDialog extends StatefulWidget {
     required this.defaultCheckIn,
     required this.defaultCheckOut,
     required this.flexibleHours,
+    this.workHours = 9,
   });
 
   // ينشئ كائن الحالة المرتبط بهذا العنصر
@@ -3051,40 +3078,30 @@ class _EditAttendanceDialogState extends State<_EditAttendanceDialog> {
     });
   }
 
-  // يحوّل الوقت النصي إلى دقائق
-  int _timeToMinutes(String time) {
-    final parts = time.split(':');
-    if (parts.length != 2) return 0;
-    final h = int.tryParse(parts[0]) ?? 0;
-    final m = int.tryParse(parts[1]) ?? 0;
-    return h * 60 + m;
+  /// نفس حساب الصفحة بالحرف — قاعدة واحدة في المكانين.
+  ShiftCalcResult _shiftFor(String checkIn, String checkOut) {
+    return computeShift(
+      checkIn: checkIn,
+      checkOut: checkOut,
+      shiftStart: widget.defaultCheckIn,
+      shiftEnd: widget.defaultCheckOut,
+      flexible: widget.flexibleHours,
+      workMinutes: widget.workHours * 60,
+      graceMinutes: 15,
+    );
   }
 
   // يحسب دقائق التأخير
-  int _calcLate(String checkIn) {
-    if (widget.flexibleHours) return 0;
-    final actual = _timeToMinutes(checkIn);
-    final expected = _timeToMinutes(widget.defaultCheckIn) + 15;
-    return actual > expected
-        ? actual - _timeToMinutes(widget.defaultCheckIn)
-        : 0;
-  }
+  int _calcLate(String checkIn) =>
+      _shiftFor(checkIn, _checkOut).lateMinutes;
 
   // يحسب دقائق الوقت الإضافي
-  int _calcOver(String checkOut) {
-    if (widget.flexibleHours) return 0;
-    final actual = _timeToMinutes(checkOut);
-    final expected = _timeToMinutes(widget.defaultCheckOut);
-    return actual > expected ? actual - expected : 0;
-  }
+  int _calcOver(String checkOut) =>
+      _shiftFor(_checkIn, checkOut).overtimeMinutes;
 
   // يحسب دقائق الانصراف المبكر
-  int _calcEarly(String checkOut) {
-    if (widget.flexibleHours) return 0;
-    final actual = _timeToMinutes(checkOut);
-    final expected = _timeToMinutes(widget.defaultCheckOut);
-    return actual < expected ? expected - actual : 0;
-  }
+  int _calcEarly(String checkOut) =>
+      _shiftFor(_checkIn, checkOut).earlyLeaveMinutes;
 
   // يبني واجهة العنصر ويعيد شجرة العناصر
   @override
@@ -3194,6 +3211,26 @@ class _EditAttendanceDialogState extends State<_EditAttendanceDialog> {
             // ============================================
             // الأوقات (بس لو حاضر)
             // ============================================
+            if (showTimes && _shiftFor(_checkIn, _checkOut).needsReview) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppTheme.warningOrangeSoftFor(context),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'الخروج بعد منتصف الليل في وردية نهارية — يُحتمل نسيان بصمة خروج، '
+                  'فالسجل يحتاج مراجعة ومفيش إضافي محسوب.',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    color: AppTheme.textMainFor(context),
+                  ),
+                ),
+              ),
+            ],
             if (showTimes) ...[
               const SizedBox(height: 10),
               InkWell(

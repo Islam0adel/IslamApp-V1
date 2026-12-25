@@ -631,6 +631,7 @@ class _VacationsPageState extends State<VacationsPage>
     required String checkOut,
     required bool flexible,
     required bool useFixedMonthDays,
+    required int workHours,
   }) async {
     return CachePartitions.run(() async {
       if (_settings == null || _selectedEmployee == null) return;
@@ -652,6 +653,7 @@ class _VacationsPageState extends State<VacationsPage>
           defaultCheckOut: checkOut,
           flexibleHours: flexible,
           useFixedMonthDays: useFixedMonthDays,
+          workHours: workHours,
         );
 
         final result = await _hrService.saveEmployeeSettings(model: updated);
@@ -1570,7 +1572,7 @@ class _VacationsPageState extends State<VacationsPage>
   // ============================================================
   // Tab 3: مواعيد العمل
   //
-  // يستخدم _WorkScheduleEditor (widget منفصل في الجزء 4)
+  // يستخدم WorkScheduleEditor (widget منفصل في الجزء 4)
   // ============================================================
 
   // يبني تبويب جدول العمل
@@ -1579,7 +1581,7 @@ class _VacationsPageState extends State<VacationsPage>
       return const Center(child: CircularProgressIndicator());
     }
 
-    return _WorkScheduleEditor(
+    return WorkScheduleEditor(
       settings: _settings!,
       onSave: _saveWorkSchedule,
       isSaving: _isSaving,
@@ -2249,22 +2251,24 @@ class _AddGeneralVacationDialogState extends State<_AddGeneralVacationDialog> {
 // - check_in (وقت الحضور)
 // - check_out (وقت الانصراف)
 // - flexible_hours (مرونة)
+// - work_hours (ساعات العمل اليومية، ٩ افتراضيًا)
 //
 // الـ Page بتوفر: settings + onSave callback + isSaving
 // ============================================================
 
 // محرر جدول العمل
-class _WorkScheduleEditor extends StatefulWidget {
+class WorkScheduleEditor extends StatefulWidget {
   final HREmployeeSettingsModel settings;
   final Future<void> Function({
     required String checkIn,
     required String checkOut,
     required bool flexible,
     required bool useFixedMonthDays,
+    required int workHours,
   }) onSave;
   final bool isSaving;
 
-  const _WorkScheduleEditor({
+  const WorkScheduleEditor({
     required this.settings,
     required this.onSave,
     required this.isSaving,
@@ -2272,15 +2276,16 @@ class _WorkScheduleEditor extends StatefulWidget {
 
   // ينشئ كائن الحالة المرتبط بهذا العنصر
   @override
-  State<_WorkScheduleEditor> createState() => _WorkScheduleEditorState();
+  State<WorkScheduleEditor> createState() => WorkScheduleEditorState();
 }
 
-// حالة الويدجت _WorkScheduleEditor: تدير بيانات الشاشة وتفاعلاتها
-class _WorkScheduleEditorState extends State<_WorkScheduleEditor> {
+// حالة الويدجت WorkScheduleEditor: تدير بيانات الشاشة وتفاعلاتها
+class WorkScheduleEditorState extends State<WorkScheduleEditor> {
   late String _checkIn;
   late String _checkOut;
   late bool _flexible;
   late bool _useFixedMonthDays; // ⭐ جديد
+  late int _workHours; // ساعات العمل اليومية (٩ افتراضيًا)
 
   // مسودة صامتة لمواعيد العمل: تتفتح على ما كُتب آخر مرة بدون شريط
   late final FormDraft _draft = FormDraft(
@@ -2296,13 +2301,15 @@ class _WorkScheduleEditorState extends State<_WorkScheduleEditor> {
     final unchanged = _checkIn == widget.settings.defaultCheckIn &&
         _checkOut == widget.settings.defaultCheckOut &&
         _flexible == widget.settings.flexibleHours &&
-        _useFixedMonthDays == widget.settings.useFixedMonthDays;
+        _useFixedMonthDays == widget.settings.useFixedMonthDays &&
+        _workHours == widget.settings.workHours;
     if (unchanged) return const {};
     return {
       'check_in': _checkIn,
       'check_out': _checkOut,
       'flexible': _flexible,
       'use_fixed_month_days': _useFixedMonthDays,
+      'work_hours': _workHours,
     };
   }
 
@@ -2318,6 +2325,8 @@ class _WorkScheduleEditorState extends State<_WorkScheduleEditor> {
       if (data['use_fixed_month_days'] is bool) {
         _useFixedMonthDays = data['use_fixed_month_days'] as bool;
       }
+      final hours = data['work_hours'];
+      if (hours is int && hours >= 1 && hours <= 24) _workHours = hours;
     });
   }
 
@@ -2329,6 +2338,7 @@ class _WorkScheduleEditorState extends State<_WorkScheduleEditor> {
     _checkOut = widget.settings.defaultCheckOut;
     _flexible = widget.settings.flexibleHours;
     _useFixedMonthDays = widget.settings.useFixedMonthDays;
+    _workHours = widget.settings.workHours;
     _draft.load();
   }
 
@@ -2342,7 +2352,7 @@ class _WorkScheduleEditorState extends State<_WorkScheduleEditor> {
 
   // يستجيب لتحديث إعدادات العنصر
   @override
-  void didUpdateWidget(_WorkScheduleEditor oldWidget) {
+  void didUpdateWidget(WorkScheduleEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
 
     // ⭐ لو الموظف اتغير (settings جديدة)
@@ -2351,6 +2361,7 @@ class _WorkScheduleEditorState extends State<_WorkScheduleEditor> {
         _checkIn = widget.settings.defaultCheckIn;
         _checkOut = widget.settings.defaultCheckOut;
         _flexible = widget.settings.flexibleHours;
+        _workHours = widget.settings.workHours;
       });
     }
   }
@@ -2665,6 +2676,76 @@ class _WorkScheduleEditorState extends State<_WorkScheduleEditor> {
               ),
             ),
 
+            const SizedBox(height: 10),
+            // ساعات العمل اليومية: مدة اليوم المتوقعة (٩ افتراضيًا)
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: GlassStyle.fill05For(context),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: GlassStyle.line10For(context)),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.timelapse_rounded,
+                    color: AppTheme.accentFor(context),
+                    size: 22,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'ساعات العمل اليومية',
+                          style: TextStyle(
+                            color: AppTheme.textMainFor(context),
+                            fontFamily: 'Cairo',
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          'مدة اليوم المتوقعة — تُستخدم في حساب الإضافي',
+                          style: TextStyle(
+                            color: AppTheme.textMutedFor(context),
+                            fontFamily: 'Cairo',
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _workHours > 1
+                        ? () => setState(() => _workHours -= 1)
+                        : null,
+                    icon: const Icon(Icons.remove_circle_outline_rounded),
+                    color: _workHours > 1
+                        ? AppTheme.accentFor(context)
+                        : AppTheme.textMutedFor(context),
+                  ),
+                  Text(
+                    '$_workHours',
+                    style: TextStyle(
+                      color: AppTheme.textMainFor(context),
+                      fontFamily: 'Cairo',
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _workHours < 24
+                        ? () => setState(() => _workHours += 1)
+                        : null,
+                    icon: const Icon(Icons.add_circle_outline_rounded),
+                    color: AppTheme.accentFor(context),
+                  ),
+                ],
+              ),
+            ),
+
             const SizedBox(height: 20),
 
             // ============================================
@@ -2680,6 +2761,7 @@ class _WorkScheduleEditorState extends State<_WorkScheduleEditor> {
                           checkOut: _checkOut,
                           flexible: _flexible,
                           useFixedMonthDays: _useFixedMonthDays, // ⭐
+                          workHours: _workHours,
                         ),
                 icon: widget.isSaving
                     ? const SizedBox(

@@ -489,10 +489,12 @@ async def list_codes(
 
         # الأصناف تُقرأ من جدولها المستقل بنفس الشكل
         if category == ITEM_CATEGORY:
+            from app.core.price_types import active_price_keys
             return await list_items(
                 db, company_code,
                 visible_prices(request.state.auth_user),
                 item_price_sections(request.state.auth_user),
+                await active_price_keys(db, company_code),
             )
 
         # ------------------------------------------------------
@@ -917,6 +919,13 @@ async def get_coding_changes_v2(
         v2.parse_cursor(cursor)
     except Exception:
         raise HTTPException(status_code=400, detail="bad cursor")
+    from app.core.price_types import active_price_keys
+    # فشل قراءة الأنواع ما يفشّلش الفيد
+    try:
+        _feed_price_keys = await active_price_keys(db, company_code)
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️ تعذر قراءة أنواع التسعير للفيد | {exc}")
+        _feed_price_keys = None
     out = await v2.fetch(db, company_code, cursor, limit,
                          lambda d: serialize_coding(d, action=("delete" if d.is_deleted else "update"),
                                                     include_costs=include_costs),
@@ -926,7 +935,9 @@ async def get_coding_changes_v2(
                              action=("delete" if d.is_deleted else "update"),
                              visible=visible_prices(request.state.auth_user),
                              sections=item_price_sections(
-                                 request.state.auth_user)))
+                                 request.state.auth_user),
+                             # أنواع التسعير المضافة بتوصل مع الفيد التزايدي
+                             price_keys=_feed_price_keys))
     out["scope"] = fp
     return out
 

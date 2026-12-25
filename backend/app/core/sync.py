@@ -114,6 +114,22 @@ def _strip_payload_for_profile(
     if not isinstance(payload, dict):
         return payload
     data = payload
+    # القناع الموحّد للتكويد: نفس منطق serialize_item (الأنواع الإضافية
+    # تتبع مفتاح التكلفة) — بيتحسب مرة واحدة ويستخدمه الحقلان.
+    _coding_seen = None
+    if event_type == "coding":
+        from app.core.items_store import (
+            expand_price_show as _expand, visible_prices as _vp)
+        _payload_keys = None
+        _pv0 = payload.get("price_values")
+        if isinstance(_pv0, dict) and _pv0:
+            _payload_keys = list(_pv0.keys())
+        _coding_seen = _expand(_vp(profile), _payload_keys)
+        # الحقول المشتقة من الجملة (الربح/الفرق/النسبة) تتبع ظهورها،
+        # زي ما فلتر الأقسام بيعمل — وإلا تطلع null في البث للكل.
+        if "wholesale_price" in _coding_seen:
+            from app.core.items_store import DERIVED_FOR_WHOLESALE as _derived
+            _coding_seen |= set(_derived)
     # الكود الافتراضي: القيم ما توصلش لغير مالك مفتاح الظهور
     if event_type == "code_defaults":
         from app.core.permissions import has_section_permission
@@ -125,6 +141,27 @@ def _strip_payload_for_profile(
                 "reserved_digits", "decimals", "default_unit", "updated_by",
             ):
                 data.pop(field, None)
+    # التكويد: أنواع التسعير في البث بتتقنّع لكل مستلم حسب مفاتيح الرؤية
+    # (نفس القناع المشترك مع serialize_item)
+    if event_type == "coding" and _coding_seen is not None:
+        _pv = data.get("price_values")
+        _pd = data.get("price_derived")
+        _pr = data.get("prices")
+        if isinstance(_pv, dict) or isinstance(_pd, dict) or isinstance(_pr, dict):
+            _seen = set(_coding_seen)
+            _base_ok = "wholesale_price" in _seen
+            data = dict(data)
+            if isinstance(_pv, dict):
+                data["price_values"] = {
+                    k: (v if k in _seen else None) for k, v in _pv.items()
+                }
+            if isinstance(_pd, dict):
+                data["price_derived"] = {
+                    k: (v if (_base_ok and k in _seen)
+                        else {"diff": None, "pct": None})
+                    for k, v in _pd.items()
+                }
+
     if not _ws_can_view_costs(profile):
         if any(field in data for field in _COST_FIELDS):
             data = dict(data)
@@ -185,6 +222,16 @@ def _strip_payload_for_profile(
             ok_fields = set(allowed.get(section, ()))
             if not ok_fields:
                 continue
+            if _coding_seen is not None and section == "coding":
+                # أنواع التسعير المضافة (غير الأعمدة القديمة) بتفضل في
+                # حمولة التكويد بس لمين ليه حقها — ما تزيدش صلاحية
+                # قسم على قسم ولا تسرّب عمودًا قديمًا لقسم تاني.
+                from app.core.items_store import (
+                    PRICE_FIELDS as _pf, DERIVED_FOR_WHOLESALE as _dwh)
+                ok_fields |= {
+                    k for k in fields
+                    if k in _coding_seen and k not in _pf and k not in _dwh
+                }
             if "wholesale_price" in ok_fields:
                 ok_fields |= set(_items.DERIVED_FOR_WHOLESALE)
             scoped[section] = {

@@ -371,6 +371,7 @@ def _serialize_settings(doc: HREmployeeSettings | None):
             "default_check_in": "09:00",
             "default_check_out": "17:00",
             "flexible_hours": False,
+            "work_hours": 9,
             "use_fixed_month_days": True,
             "delay_rules": {},
         }
@@ -383,6 +384,7 @@ def _serialize_settings(doc: HREmployeeSettings | None):
         "default_check_in": doc.default_check_in or "09:00",
         "default_check_out": doc.default_check_out or "17:00",
         "flexible_hours": bool(doc.flexible_hours),
+        "work_hours": int(doc.work_hours or 9),
         "use_fixed_month_days": bool(doc.use_fixed_month_days),
         "delay_rules": doc.delay_rules or {},
     }
