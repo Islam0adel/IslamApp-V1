@@ -3,6 +3,7 @@ import '../../services/code_defaults_service.dart';
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 import '../../services/page_defaults_service.dart';
+import '../../services/item_catalog_merge.dart';
 import '../../services/item_price.dart';
 import '../../services/item_code_reader.dart';
 
@@ -148,11 +149,14 @@ class _SupplierPageState extends State<SupplierPage> {
         if (mounted) setState(() {});
       });
     });
+    // كتالوج الأصناف بس: بنطبّق الصنف اللي اتغير بدون إعادة تحميل
     _supplierBoxSub =
-        CachePartitions.box('supplier_box').watch().listen((_) {
+        CachePartitions.box('coding_box').watch().listen((event) {
+      if (!isItemsCatalogKey(event.key, widget.companyCode)) return;
       _supplierBoxDebounce?.cancel();
-      _supplierBoxDebounce = Timer(
-          const Duration(milliseconds: 400), _onSupplierBoxChanged);
+      _supplierBoxDebounce = Timer(const Duration(milliseconds: 400), () {
+        _onItemsCatalogChanged(event.value);
+      });
     });
   }
 
@@ -498,11 +502,25 @@ class _SupplierPageState extends State<SupplierPage> {
   // تحميل قائمة الأصناف للاقتراحات (من التكويد)
   // ============================================================
   // يحمّل قائمة الأصناف للبحث
-  // يتفاعل مع تغيير صندوق المشتريات من جهاز آخر
-  void _onSupplierBoxChanged() {
+  // تغيّر كتالوج الأصناف من جهاز آخر: نحدّث الصنف اللي اتغير بس
+  void _onItemsCatalogChanged(dynamic raw) {
     if (!mounted || _isSaving) return;
-    // كتالوج الأصناف وقوائم الاختيار فقط؛ الإدخال الحالي ما يتلمسش
-    unawaited(_loadItemsLookup());
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    // ما نلمسش قايمة الأصناف وفيه كتابة في النموذج
+    if (_draftControllers().any((c) => c.text.trim().isNotEmpty)) return;
+    _applyItemsCatalog(raw);
+  }
+
+  // يطبّق تغيير الكتالوج على _itemsLookup: إضافة/تعديل/حذف الصنف المتأثر
+  void _applyItemsCatalog(dynamic raw) {
+    final incoming = itemLookupFromCatalog(
+      raw,
+      withSellingPrice: false,
+      price: (item, field) =>
+          (item['wholesale_price'] ?? item['wholesalePrice'] ?? '0').toString(),
+    );
+    if (!itemLookupChanged(_itemsLookup, incoming)) return;
+    setState(() => mergeItemLookup(_itemsLookup, incoming));
   }
 
   Future<void> _loadItemsLookup() async {
