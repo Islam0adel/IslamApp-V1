@@ -57,6 +57,34 @@ class PriceDisplaySelector extends StatelessWidget {
   /// يُنادى بقائمة المفاتيح الجديدة.
   final ValueChanged<List<String>> onChanged;
 
+  /// هل كل الأنواع الفعّالة مختارة؟
+  bool get allSelected =>
+      types.isNotEmpty && types.every((type) => selected.contains(type.key));
+
+  /// زر إجراء سريع (تحديد الكل / إلغاء الكل) — نفس نمط أزرار الصفحات.
+  Widget _bulkAction(
+      BuildContext context, String label, VoidCallback? onPressed) {
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, 30),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: onPressed == null
+                ? AppTheme.textHintFor(context)
+                : AppTheme.accentFor(context)),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final label = kPriceDisplaySections[section] ?? section;
@@ -96,6 +124,25 @@ class PriceDisplaySelector extends StatelessWidget {
                 fontSize: 11,
                 fontFamily: 'Cairo'),
           ),
+          if (enabled && types.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Row(children: [
+              _bulkAction(
+                context,
+                'تحديد كل الأسعار',
+                allSelected
+                    ? null
+                    : () => onChanged(
+                        types.map((type) => type.key).toList()),
+              ),
+              const SizedBox(width: 2),
+              _bulkAction(
+                context,
+                'إلغاء كل الأسعار',
+                selected.isEmpty ? null : () => onChanged(const <String>[]),
+              ),
+            ]),
+          ],
           const SizedBox(height: 8),
           Wrap(
             spacing: 6,

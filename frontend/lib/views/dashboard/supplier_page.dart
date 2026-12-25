@@ -1577,7 +1577,8 @@ class _SupplierPageState extends State<SupplierPage> {
         SizedBox(
           width: colWidth,
           child: Text(
-            PermissionsService().visiblePricesFor('purchases').contains('wholesale_price')
+            priceColumnVisible('purchases', 'wholesale_price',
+                    companyCode: widget.companyCode)
                 ? item.total.toStringAsFixed(
                     2,
                   )
@@ -1749,7 +1750,8 @@ class _SupplierPageState extends State<SupplierPage> {
           child: Text(
             // إجمالي السطر مشتق من سعر الجملة: مخفي لمن لا
             // يملك حق التكلفة (لا صفر مضلل)
-            PermissionsService().visiblePricesFor('purchases').contains('wholesale_price')
+            priceColumnVisible('purchases', 'wholesale_price',
+                    companyCode: widget.companyCode)
                 ? item.total.toStringAsFixed(
                     2,
                   )
@@ -1798,10 +1800,15 @@ class _SupplierPageState extends State<SupplierPage> {
         ? const TextInputType.numberWithOptions(decimal: true)
         : TextInputType.text;
 
-    // سعر الجملة وإجمالي البند لا يظهران ولا يُدخَّلان لمن لا
-    // يملك حق التكلفة: الخادم يحسبهما من كتالوج التكويد
-    if ((field == 'price' || field == 'total') &&
-        !(PermissionsService().visiblePricesFor('purchases').contains('wholesale_price'))) {
+    // خانة سعر الشراء **إدخال**: بتفضل شغالة بقاعدة الصلاحية وحدها —
+    // إعداد «السعر المعروض» بيخفي العرض بس ومش بيعطّل الإدخال.
+    // خلية الإجمالي عرض، فبتخضع لإعداد العرض.
+    final bool _priceInputHidden = field == 'price' &&
+        !priceInputEnabled('purchases', 'wholesale_price');
+    final bool _totalDisplayHidden = field == 'total' &&
+        !priceColumnVisible('purchases', 'wholesale_price',
+            companyCode: widget.companyCode);
+    if (_priceInputHidden || _totalDisplayHidden) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Center(
@@ -2004,7 +2011,8 @@ class _SupplierPageState extends State<SupplierPage> {
 
     // رصيد المورد مشتق من إجماليات الفواتير (أسعار جملة):
     // مخفي لمن لا يملك حق التكلفة
-    if (!(PermissionsService().visiblePricesFor('purchases').contains('wholesale_price'))) {
+    if (!(priceColumnVisible('purchases', 'wholesale_price',
+                    companyCode: widget.companyCode))) {
       return const SizedBox.shrink();
     }
 
@@ -2651,7 +2659,8 @@ class _SupplierPageState extends State<SupplierPage> {
                         // الخصم والإجمالي مشتقان من أسعار
                         // الجملة: يُخفيان تماماً لمن لا يملك
                         // حق التكلفة (الخادم يحسب من الكتالوج)
-                        if (PermissionsService().visiblePricesFor('purchases').contains('wholesale_price'))
+                        if (priceColumnVisible('purchases', 'wholesale_price',
+                    companyCode: widget.companyCode))
                           GlassCard(
                             child: Container(
                               padding: const EdgeInsets.all(
@@ -2885,7 +2894,8 @@ class _SupplierPageState extends State<SupplierPage> {
   String netTotalText() {
     // سياسة الصلاحيات: الإجمالي لا يظهر لمن لا يملك حق التكلفة،
     // ولا يُعرض صفر مضلل بدلاً منه
-    if (!(PermissionsService().visiblePricesFor('purchases').contains('wholesale_price'))) {
+    if (!(priceColumnVisible('purchases', 'wholesale_price',
+                    companyCode: widget.companyCode))) {
       return '—';
     }
     return (_totalAmount - _discountAmount).toStringAsFixed(

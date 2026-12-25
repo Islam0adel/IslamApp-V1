@@ -2022,7 +2022,8 @@ class _InventoryPageState extends State<InventoryPage> {
           ),
           // إجمالي الجملة مشتق من أسعار التكلفة: نفس قفل خلية سعر
           // الجملة في الصف (— بدل رقم مخفي)
-          if (PermissionsService().visiblePricesFor('inventory').contains('wholesale_price'))
+          if (priceColumnVisible('inventory', 'wholesale_price',
+                companyCode: widget.companyCode))
           Row(
             children: [
               Text(
@@ -2671,7 +2672,10 @@ class _InventoryPageState extends State<InventoryPage> {
 
     // سعر الجملة لا يظهر ولا يُدخَّل لمن لا يملك حق التكلفة:
     // الخادم يحسبه من كتالوج التكويد
-    if (field == 'wholesalePrice' && !(PermissionsService().visiblePricesFor('inventory').contains('wholesale_price'))) {
+    // خانة السعر في سطر الجرد **إدخال**: قاعدة الصلاحية وحدها،
+    // والإعداد بيخفي العرض بس.
+    if (field == 'wholesalePrice' &&
+        !priceInputEnabled('inventory', 'wholesale_price')) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Center(

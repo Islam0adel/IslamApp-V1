@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/supplier_service.dart';
 import '../../models/supplier_transaction_model.dart';
 import '../../views/widgets/glass_card.dart';
+import '../../services/item_price.dart';
 import '../../services/permissions_service.dart';
 import '../../services/export_service.dart';
 import '../../services/notification_focus.dart';
@@ -107,7 +108,7 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
   // وتُحذف من التصدير والطباعة.
   // يحدد هل يمكن عرض التكلفة
   bool get _canViewCosts =>
-      PermissionsService().visiblePricesFor('purchases').contains('wholesale_price');
+      priceColumnVisible('purchases', 'wholesale_price');
 
   // مبالغ الدفعات في الشاشة دي جاية من تسويات الموردين، فبتتبع مفتاحها
   bool get _canViewSettlementAmounts =>

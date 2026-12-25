@@ -136,6 +136,8 @@ async def migrate_legacy_prices(db, company_code: str) -> int:
 
     العمود هو المصدر الوحيد للقيمتين، فأي نسخة قديمة في prices_json تتشال
     (idempotent: تشغيل تاني مش بيلاقي حاجة يشيلها).
+    أمان بيانات: لو العمود فاضي (NULL) والنسخة في prices_json فيها قيمة،
+    القيمة تتنقل للعمود الأول قبل الحذف — مفيش سعر بيتضيّع.
     """
     rows = (await db.execute(
         select(Item).where(Item.company_code == company_code)
@@ -145,10 +147,18 @@ async def migrate_legacy_prices(db, company_code: str) -> int:
         data = dict(item.prices_json or {})
         changed = False
         for key, column in LEGACY_COLUMNS.items():
-            # العمود هو المصدر الوحيد: نشيل أي نسخة قديمة من prices_json
-            if key in data:
-                data.pop(key, None)
-                changed = True
+            if key not in data:
+                continue
+            value = data[key]
+            # العمود فاضي والقيمة موجودة في JSON؟ تتنقل للعمود قبل الحذف
+            if getattr(item, column, None) is None and value is not None:
+                try:
+                    setattr(item, column, float(value))
+                except (TypeError, ValueError):
+                    pass
+            # وبعدها نشيل النسخة: العمود هو المصدر الوحيد
+            data.pop(key, None)
+            changed = True
         if changed:
             item.prices_json = data or None
             migrated += 1

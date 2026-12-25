@@ -510,47 +510,9 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                   const SizedBox(height: 10),
                                   _buildUnitField(),
                                   const SizedBox(height: 10),
-                                  // حقول التكلفة (الجملة/الربح): تُخفى كلياً
-                                  // لمن لا يملك حقها — الخادم لا يقبلها منه
-                                  // أصلاً، وإظهار حقل يُتجاهَل إدخاله تضليل.
-                                  if (PermissionsService()
-                                      .visiblePricesFor('coding')
-                                      .contains('wholesale_price')) ...[
-                                    Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                      Expanded(
-                                          child: _priceColumn(
-                                              "سعر الجملة",
-                                              _wholesalePriceController,
-                                              Icons.money,
-                                              readOnly: !canEditPrices,
-                                              derived: false)),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                          child: _priceColumn(
-                                              "سعر البيع",
-                                              _sellingPriceController,
-                                              Icons.sell,
-                                              readOnly: !canEditPrices)),
-                                    ]),
-                                    if (_editingCostPending)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 6),
-                                        child: Text(
-                                          "سعر الشراء غير محدد — حدده هنا ليُستخدم الصنف في الجرد والمشتريات",
-                                          style: TextStyle(
-                                            fontFamily: 'Cairo',
-                                            fontSize: 12,
-                                            color: AppTheme.warningFor(context),
-                                          ),
-                                        ),
-                                      ),
-                                  ] else
-                                    _buildField("سعر البيع",
-                                        _sellingPriceController, Icons.sell,
-                                        readOnly: !canEditPrices),
+                                  // أسعار الصنف: نفس دالة العرض الواحدة
+                                  // (صلاحية ∩ مفتاح العرض) — مفيش شرط محلي.
+                                  ..._itemPriceFields(canEditPrices),
                                   // أنواع التسعير الإضافية: صفّين في الصف
                                   // زي شكل نص الجملة/عرض خاص الحالي
                                   for (final pair
@@ -723,31 +685,66 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   TextEditingController _extraController(String key) =>
       _extraPriceControllers.putIfAbsent(key, () => TextEditingController());
 
+  // حقول أسعار الصنف في شاشة التكويد — كلها من `priceColumnVisible`
+  // (صلاحية ∩ مفتاح العرض). الترتيب: الجملة ثم البيع في صف واحد زي الأول،
+  // وبعدهما الأنواع الإضافية. لو مفيش أي سعر ظاهر، الفورم بيفضل شغال
+  // بالاسم/الكود/الوحدة من غير حقول أسعار.
+  List<Widget> _itemPriceFields(bool canEditPrices) {
+    final company = widget.companyCode;
+    final showWholesale =
+        priceColumnVisible('coding', 'wholesale_price', companyCode: company);
+    final showSelling =
+        priceColumnVisible('coding', 'selling_price', companyCode: company);
+    final widgets = <Widget>[];
+    if (showWholesale && showSelling) {
+      widgets.add(Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+              child: _priceColumn(
+                  "سعر الجملة", _wholesalePriceController, Icons.money,
+                  readOnly: !canEditPrices, derived: false)),
+          const SizedBox(width: 10),
+          Expanded(
+              child: _priceColumn(
+                  "سعر البيع", _sellingPriceController, Icons.sell,
+                  readOnly: !canEditPrices)),
+        ],
+      ));
+    } else if (showWholesale) {
+      widgets.add(_priceColumn(
+          "سعر الجملة", _wholesalePriceController, Icons.money,
+          readOnly: !canEditPrices, derived: false));
+    } else if (showSelling) {
+      widgets.add(_buildField("سعر البيع", _sellingPriceController, Icons.sell,
+          readOnly: !canEditPrices));
+    }
+    if (showWholesale && _editingCostPending) {
+      widgets.add(Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text(
+          "سعر الشراء غير محدد — حدده هنا ليُستخدم الصنف في الجرد والمشتريات",
+          style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 12,
+              color: AppTheme.warningFor(context)),
+        ),
+      ));
+    }
+    return widgets;
+  }
+
   // أنواع التسعير الإضافية اللي تظهر في التكويد: أنواع الشركة الفعّالة
   // × السعر المعروض لصفحة التكويد × مفتاح رؤية السعر في القسم.
-  List<PriceTypeInfo> get _extraPriceTypes {
-    final visible = PermissionsService().visiblePricesFor('coding');
-    final display =
-        PriceTypesService.instance.displayKeys(widget.companyCode, 'coding');
-    // النوع الجديد مالهوش مفتاح رؤية خاص: يتبع مفتاح التكلفة في القسم
-    // (نفس منطق «مين يشوف سعر الجملة»)، والأنواع القديمة بمفاتيحها.
-    bool isVisible(PriceTypeInfo type) {
-      if (visible.contains(type.key)) return true;
-      final isLegacy =
-          kDefaultPriceTypes.any((known) => known.key == type.key);
-      if (isLegacy) return false;
-      return visible.contains('wholesale_price');
-    }
-
-    return PriceTypesService.instance
-        .types(widget.companyCode)
-        .where((type) =>
-            type.key != 'selling_price' &&
-            type.key != 'wholesale_price' &&
-            display.contains(type.key) &&
-            isVisible(type))
-        .toList();
-  }
+  List<PriceTypeInfo> get _extraPriceTypes => PriceTypesService.instance
+      .types(widget.companyCode)
+      .where((type) =>
+          type.key != 'selling_price' &&
+          type.key != 'wholesale_price' &&
+          // دالة العرض الواحدة: مفتاح العرض (الحاكم) ∩ الصلاحية
+          priceColumnVisible('coding', type.key,
+              companyCode: widget.companyCode))
+      .toList();
 
   // يبني حقل إدخال بعنوان وأيقونة
   Widget _buildField(String lbl, TextEditingController ctrl, IconData ico,
