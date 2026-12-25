@@ -463,7 +463,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
     InventoryModel inv,
   ) {
     // أعمدة الجملة بيانات تكلفة: لا تُصدَّر لمن لا يملك حقها.
-    final bool canCost = PermissionsService().canViewCostPrices;
+    final bool canCost = PermissionsService().visiblePricesFor('inventory').contains('wholesale_price');
     return inv.items
         .map(
           (item) => {
@@ -1551,7 +1551,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                         AppTheme.textSoftFor(context),
                       ),
                       _tableCell(
-                        PermissionsService().canViewCostPrices
+                        PermissionsService().visiblePricesFor('inventory').contains('wholesale_price')
                             ? _formatCurrency(
                                 entry.value.wholesalePrice,
                               )
@@ -1560,7 +1560,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                         AppTheme.successFor(context),
                       ),
                       _tableCell(
-                        PermissionsService().canViewCostPrices
+                        PermissionsService().visiblePricesFor('inventory').contains('wholesale_price')
                             ? _formatCurrency(
                                 entry.value.wholesaleValue,
                               )
@@ -1641,7 +1641,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                   ),
                   Expanded(
                     child: _tableDesktopText(
-                      PermissionsService().canViewCostPrices
+                      PermissionsService().visiblePricesFor('inventory').contains('wholesale_price')
                           ? _formatCurrency(
                               item.wholesalePrice,
                             )
@@ -1651,7 +1651,7 @@ class _InventoryHistoryPageState extends State<InventoryHistoryPage> {
                   ),
                   Expanded(
                     child: _tableDesktopText(
-                      PermissionsService().canViewCostPrices
+                      PermissionsService().visiblePricesFor('inventory').contains('wholesale_price')
                           ? _formatCurrency(
                               item.wholesaleValue,
                             )

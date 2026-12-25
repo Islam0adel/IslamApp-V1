@@ -51,10 +51,6 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   // هل الصنف المفتوح للتعديل موسوم "سعر غير محدد"
   bool _editingCostPending = false;
   final TextEditingController _sellingPriceController = TextEditingController();
-  final TextEditingController _profitMarginController =
-      TextEditingController(text: "0.00");
-  final TextEditingController _profitPercentController =
-      TextEditingController(text: "0.00 %");
   // الأصناف: سعر نص الجملة وسعر العرض الخاص (فارغ = غير محدد)
   // حقول أسعار طلب المستخدم مسحها بالزرار (نص الجملة/عرض خاص)
   final Set<String> _clearedPrices = <String>{};
@@ -98,8 +94,6 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
           .toList();
     }
     _selectedStoreBranch = _storeBranches.firstOrNull?['code'];
-    _wholesalePriceController.addListener(_calculateProfit);
-    _sellingPriceController.addListener(_calculateProfit);
     _draft.bind([
       _nameController,
       _codeController,
@@ -169,21 +163,6 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
       _wholesalePriceController.text = data['wholesale']?.toString() ?? '';
       _sellingPriceController.text = data['selling']?.toString() ?? '';
     });
-  }
-
-  // يحسب هامش الربح من سعري الجملة والقطاعي
-  void _calculateProfit() {
-    double wholesale = double.tryParse(_wholesalePriceController.text) ?? 0.0;
-    double selling = double.tryParse(_sellingPriceController.text) ?? 0.0;
-    double margin = selling - wholesale;
-    double percent = wholesale > 0 ? (margin / wholesale) * 100 : 0.0;
-
-    if (mounted) {
-      setState(() {
-        _profitMarginController.text = margin.toStringAsFixed(2);
-        _profitPercentController.text = "${percent.toStringAsFixed(1)} %";
-      });
-    }
   }
 
   // الفئات اللي كودها تلقائي ومقفول (كلها ما عدا الأصناف) وقت الإضافة
@@ -527,25 +506,6 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                     _buildField("سعر البيع",
                                         _sellingPriceController, Icons.sell,
                                         readOnly: !canEditPrices),
-                                  if (PermissionsService()
-                                      .canViewCostPrices) ...[
-                                    const SizedBox(height: 10),
-                                    Row(children: [
-                                      Expanded(
-                                          child: _buildField(
-                                              "هامش الربح",
-                                              _profitMarginController,
-                                              Icons.calculate,
-                                              enabled: false)),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                          child: _buildField(
-                                              "نسبة الربح",
-                                              _profitPercentController,
-                                              Icons.percent,
-                                              enabled: false)),
-                                    ]),
-                                  ],
                                   if (visiblePrices
                                           .contains('half_wholesale_price') ||
                                       visiblePrices.contains('offer_price')) ...[
@@ -886,11 +846,6 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
       setState(() { _isLoading = true; _saveInFlight = true; });
       try {
         // ✅ حفظ تكويد عادي
-        double cleanPercent = double.tryParse(
-              _profitPercentController.text.replaceAll('%', '').trim(),
-            ) ??
-            0.0;
-
         // صنف "غير محدد": الصفر الصريح يتطلب تأكيداً واعياً،
         // والحقل الفارغ حفظٌ عادي يُبقي الصنف بلا سعر.
         bool confirmZero = false;
@@ -950,8 +905,6 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
               if (_controllerForPrice(field)?.text.trim().isEmpty ?? false)
                 field,
           ],
-          profitMargin: double.tryParse(_profitMarginController.text) ?? 0.0,
-          profitPercent: cleanPercent,
           confirmZeroCost: confirmZero,
         );
 
@@ -1158,10 +1111,6 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                     '';
                             _offerPriceController.text =
                                 initialItems[i].offerPrice?.toString() ?? '';
-                            _profitMarginController.text =
-                                initialItems[i].profitMargin.toString();
-                            _profitPercentController.text =
-                                "${initialItems[i].profitPercent} %";
                           }
                         });
                       },
@@ -1189,8 +1138,6 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     _unitValue = PageDefaultsService()
             .valueOf(widget.companyCode, 'code', 'unit') ??
         "قطعة";
-    _profitMarginController.text = "0.00";
-    _profitPercentController.text = "0.00 %";
     _selectedType = null;
     _editingCostPending = false;
     if (_selectedCategory == 'stores')
@@ -1233,8 +1180,6 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     _sellingPriceController.dispose();
     _halfWholesalePriceController.dispose();
     _offerPriceController.dispose();
-    _profitMarginController.dispose();
-    _profitPercentController.dispose();
 
     super.dispose();
   }

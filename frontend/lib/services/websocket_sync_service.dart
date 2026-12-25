@@ -15,6 +15,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'daily_service.dart';
 import '../core/constants.dart';
+import 'code_defaults_service.dart';
 import 'notifications_service.dart';
 
 // خدمة مزامنة WebSocket: تستقبل الأحداث وتحدّث الذاكرة المحلية
@@ -692,6 +693,14 @@ class WebSocketSyncService {
             payload,
             isDelete ? 'delete' : action,
           );
+          break;
+
+        // ======================================================
+        // الكود الافتراضي للشركة (كل الأجهزة)
+        // ======================================================
+
+        case 'code_defaults':
+          CodeDefaultsService.instance.applyBroadcast(payload);
           break;
 
         // ======================================================

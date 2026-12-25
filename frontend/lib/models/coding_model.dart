@@ -131,8 +131,6 @@ class CodingModel {
       'unit': unit,
       'half_wholesale_price': halfWholesalePrice,
       'offer_price': offerPrice,
-      'profit_margin': profitMargin,
-      'profit_percent': profitPercent,
       if (confirmZeroCost) 'confirm_zero_cost': true,
       if (clearPriceFields.isNotEmpty)
         'clear_price_fields': clearPriceFields,

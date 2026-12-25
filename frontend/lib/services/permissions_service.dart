@@ -1849,7 +1849,6 @@ class PermissionsService extends ChangeNotifier {
       'التكويد': {
         'معاينة': false,
         'اضافة صنف': false,
-        'سعر الشراء': false,
         // مفاتيح أسعار شاشة التكويد (سعر البيع ظاهر للجميع)
         'عرض سعر الجملة': false,
         'عرض نص الجملة': false,
@@ -1877,8 +1876,6 @@ class PermissionsService extends ChangeNotifier {
         'تصدير': false,
         // أسعار صفحة المشتريات (سعر البيع ظاهر للجميع)
         'عرض سعر الجملة': false,
-        'عرض نص الجملة': false,
-        'عرض سعر خاص': false,
         // مفتاح جديد: تعديل سعر الجملة يدويًا — يبدأ مفتوحًا
         'تعديل سعر الجملة': true,
       },
@@ -1908,8 +1905,6 @@ class PermissionsService extends ChangeNotifier {
         'تصدير': false,
         // أسعار صفحة الجرد (سعر البيع ظاهر للجميع)
         'عرض سعر الجملة': false,
-        'عرض نص الجملة': false,
-        'عرض سعر خاص': false,
         // مفتاح جديد: تعديل أسعار الجرد يدويًا — يبدأ مفتوحًا
         'تعديل الأسعار': true,
       },
@@ -2001,6 +1996,11 @@ class PermissionsService extends ChangeNotifier {
       // ========================================================
       // الصلاحيات العامة
       // ========================================================
+
+      'الكود الافتراضى': {
+        'إظهار الكود الافتراضى': false,
+        'تعديل الكود الافتراضى': false,
+      },
 
       'صلاحيات عامة': {
         'تغيير الفرع(صفحة الهوم)': false,
@@ -2308,6 +2308,18 @@ class PermissionsService extends ChangeNotifier {
         'اضافة طرق دفع',
       );
 
+  // ============================================================
+  // الكود الافتراضى
+  // ============================================================
+
+  // يحدد هل تظهر صفحة الكود الافتراضي
+  bool get canShowCodeDefaults =>
+      hasPermission('الكود الافتراضى', 'إظهار الكود الافتراضى');
+
+  // يحدد هل يقدر يعدّل إعدادات الكود الافتراضي
+  bool get canEditCodeDefaults =>
+      hasPermission('الكود الافتراضى', 'تعديل الكود الافتراضى');
+
   // يحدد هل يملك المستخدم صلاحية إضافة بنك
   bool get canAddBank => hasPermission(
         'التكويد',
@@ -2570,6 +2582,14 @@ class PermissionsService extends ChangeNotifier {
     'offer_price': 'عرض سعر خاص',
   };
 
+  // مفاتيح عرض الأسعار لكل قسم: المشتريات والجرد عندهم «عرض سعر الجملة» بس
+  static const Map<String, Map<String, String>> priceViewKeysFor = {
+    'coding': priceViewKeys,
+    'sales': priceViewKeys,
+    'purchases': {'wholesale_price': 'عرض سعر الجملة'},
+    'inventory': {'wholesale_price': 'عرض سعر الجملة'},
+  };
+
   // مفتاح تعديل الأسعار لكل صفحة (المفتاح معناه «تعديل السعر يدويًا»)
   static const Map<String, String> priceEditKeys = {
     'coding': 'تعديل الأسعار',       // موجود، ما يتغيرش
@@ -2597,13 +2617,9 @@ class PermissionsService extends ChangeNotifier {
       }
       return result;
     }
-    priceViewKeys.forEach((field, key) {
+    (priceViewKeysFor[section] ?? priceViewKeys).forEach((field, key) {
       if (hasPermission(category, key)) result.add(field);
     });
-    // توافق: «التكويد/سعر الشراء» كان يفتح الأسعار كلها في التكويد وحده
-    if (section == 'coding' && hasPermission('التكويد', 'سعر الشراء')) {
-      result.addAll(priceViewKeys.keys);
-    }
     return result;
   }
 

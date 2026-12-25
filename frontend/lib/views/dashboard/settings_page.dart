@@ -14,6 +14,7 @@ import '../../views/dashboard/reset_page.dart';
 import '../../views/auth/forgot_password_screen.dart';
 import 'notification_settings_page.dart';
 import 'page_defaults_page.dart';
+import 'code_defaults_page.dart';
 import 'passkeys_page.dart';
 import 'sync_page.dart';
 import 'pending_ownership_page.dart';
@@ -269,6 +270,21 @@ class _SettingsPageState extends State<SettingsPage>
                                         builder: (c) =>
                                             NotificationSettingsPage(
                                                 companyCode: _companyCode))),
+                              ),
+                              Divider(
+                                  color: GlassStyle.line10For(context),
+                                  height: 20),
+                            ],
+                            if (PermissionsService()
+                                .canShowCodeDefaults) ...[
+                              _buildSettingRow(
+                                icon: Icons.qr_code_2_rounded,
+                                title: 'الكود الافتراضى',
+                                onTap: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (c) => CodeDefaultsPage(
+                                            companyCode: _companyCode))),
                               ),
                               Divider(
                                   color: GlassStyle.line10For(context),

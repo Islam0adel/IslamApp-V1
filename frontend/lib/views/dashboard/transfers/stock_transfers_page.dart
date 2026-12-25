@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/transfers/stock_transfers_page.dart
+import '../../../services/code_defaults_service.dart';
 import '../../../core/theme.dart';
 import '../../../services/cache_partitions.dart';
 import '../../../services/page_defaults_service.dart';
@@ -226,7 +227,7 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
   void _onRowCodeChanged(SaleLine item, String value) {
     final resolved = resolveItemCode<JMap>(
       value.trim(),
-      PageDefaultsService().codeDefaults(widget.companyCode),
+      CodeDefaultsService.instance.value(widget.companyCode),
       _productIndex.byCodeOrBarcode,
     );
     final product = resolved.item;

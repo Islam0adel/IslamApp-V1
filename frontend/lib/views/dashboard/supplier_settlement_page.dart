@@ -746,7 +746,7 @@ class _SupplierSettlementPageState extends State<SupplierSettlementPage> {
   Widget _buildBalanceCard() {
     // رصيد المورد مشتق من إجماليات الفواتير (أسعار جملة): مخفي
     // لمن لا يملك حق التكلفة (سياسة الصلاحيات: الإجمالي لا يظهر)
-    if (!PermissionsService().canViewCostPrices) {
+    if (!PermissionsService().canShowSupplierSettlements) {
       return const SizedBox.shrink();
     }
     double balance = _supplierBalance.abs() < 0.0001 ? 0.0 : _supplierBalance;

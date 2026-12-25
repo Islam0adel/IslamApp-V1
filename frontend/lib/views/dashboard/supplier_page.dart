@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/supplier_page.dart
+import '../../services/code_defaults_service.dart';
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 import '../../services/page_defaults_service.dart';
@@ -866,7 +867,7 @@ class _SupplierPageState extends State<SupplierPage> {
       await PageDefaultsService().ensureLoaded(widget.companyCode);
       // الكود ممكن يكون ملصق وزن: نفصل كود الصنف وناخد الكمية من الوزن
       final parsed = ItemCodeReader(
-              PageDefaultsService().codeDefaults(widget.companyCode))
+              CodeDefaultsService.instance.value(widget.companyCode))
           .parse(_items[index].code);
       if (parsed.hasWeight) {
         final quantityIndex = _fieldOrder.indexOf('quantity');
@@ -1833,46 +1834,8 @@ class _SupplierPageState extends State<SupplierPage> {
       ),
     );
 
-    // قائمة الأسعار المسموحة في المشتريات (بمفاتيح قسم المشتريات)
-    if (field != 'price') return priceField;
-    final options = allowedItemPricesFor('purchases');
-    if (options.length < 2) return priceField;
-    return Row(children: [
-      Expanded(child: priceField),
-      PopupMenuButton<String>(
-        tooltip: 'اختيار السعر',
-        padding: EdgeInsets.zero,
-        icon: const Icon(Icons.arrow_drop_down, size: 18),
-        onSelected: (picked) {
-          final item = _items[rowIndex];
-          for (final price in options) {
-            if (price.field != picked) continue;
-            final cached = _itemsLookup.firstWhere(
-              (row) => row['code'] == item.code,
-              orElse: () => const <String, String>{},
-            );
-            final value = itemPriceOf(
-                Map<String, dynamic>.from(cached), price,
-                section: 'purchases');
-            if (value != null && mounted) {
-              setState(() {
-                _controllers[rowIndex][3].text = value.toString();
-                _updateItem(rowIndex, 3, value.toString());
-              });
-            }
-            break;
-          }
-        },
-        itemBuilder: (context) => [
-          for (final price in options)
-            PopupMenuItem<String>(
-              value: price.field,
-              child: Text(price.label,
-                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 13)),
-            ),
-        ],
-      ),
-    ]);
+    // المشتريات: سعر السطر هو سعر الجملة — بدون منسدلة اختيار سعر
+    return priceField;
   }
 
   // ============================================================

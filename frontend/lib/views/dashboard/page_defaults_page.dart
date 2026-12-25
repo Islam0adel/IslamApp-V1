@@ -130,13 +130,6 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
   // كتالوجات جاهزة للقراءة من الكاش
   Map<String, List<JMap>> _catalogs = <String, List<JMap>>{};
 
-  // حقول تبويب الكود
-  final TextEditingController _prefixController = TextEditingController();
-  final TextEditingController _itemDigitsController = TextEditingController();
-  final TextEditingController _weightDigitsController = TextEditingController();
-  final TextEditingController _reservedController = TextEditingController();
-  final TextEditingController _decimalsController = TextEditingController();
-
   @override
   void initState() {
     super.initState();
@@ -145,11 +138,6 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
 
   @override
   void dispose() {
-    _prefixController.dispose();
-    _itemDigitsController.dispose();
-    _weightDigitsController.dispose();
-    _reservedController.dispose();
-    _decimalsController.dispose();
     super.dispose();
   }
 
@@ -220,19 +208,10 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
         ],
       };
 
-      final code = CodeDefaults.fromMap(
-        data['code'] is Map ? Map<String, dynamic>.from(data['code']) : null,
-      );
-
       if (!mounted) return;
       setState(() {
         _data = Map<String, dynamic>.from(data);
         _catalogs = catalogs;
-        _prefixController.text = code.prefix;
-        _itemDigitsController.text = '${code.itemDigits}';
-        _weightDigitsController.text = '${code.weightDigits}';
-        _reservedController.text = '${code.reservedDigits}';
-        _decimalsController.text = '${code.decimals}';
         final savedUnit = data['code'] is Map
             ? (data['code'] as Map)['unit']?.toString()
             : null;
@@ -270,29 +249,17 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
   }
 
   // يقرأ إعدادات الكود من الحقول
-  CodeDefaults _codeFromFields() {
-    int read(TextEditingController controller, int fallback) =>
-        int.tryParse(controller.text.trim()) ?? fallback;
-    return CodeDefaults.fromMap({
-      'prefix': _prefixController.text.trim(),
-      'itemDigits': read(_itemDigitsController, 5),
-      'weightDigits': read(_weightDigitsController, 5),
-      'reservedDigits': read(_reservedController, 1),
-      'decimals': read(_decimalsController, 3),
-    });
-  }
 
   // يحفظ كل الافتراضيات
   Future<void> _save() async {
-    final prefix = _prefixController.text.trim();
-    if (prefix.isEmpty || !RegExp(r'^\d+$').hasMatch(prefix)) {
-      _message('بادئة الشركة لازم تكون أرقام بس');
-      return;
-    }
     setState(() => _saving = true);
     final data = Map<String, dynamic>.from(_data);
+    // قيم الكود الافتراضي بقت في صفحتها المستقلة؛ هنا نحافظ عليها ونحدّث الوحدة
+    final previousCode = data['code'] is Map
+        ? Map<String, dynamic>.from(data['code'] as Map)
+        : <String, dynamic>{};
     data['code'] = {
-      ..._codeFromFields().toMap(),
+      ...previousCode,
       'unit': _defaultUnit,
     };
     await PageDefaultsService().save(
@@ -306,16 +273,6 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
   }
 
   // يستعيد إعدادات الكود الافتراضية
-  void _resetCode() {
-    const defaults = CodeDefaults();
-    setState(() {
-      _prefixController.text = defaults.prefix;
-      _itemDigitsController.text = '${defaults.itemDigits}';
-      _weightDigitsController.text = '${defaults.weightDigits}';
-      _reservedController.text = '${defaults.reservedDigits}';
-      _decimalsController.text = '${defaults.decimals}';
-    });
-  }
 
   // يعرض رسالة قصيرة
   void _message(String text) {
@@ -476,202 +433,10 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
     );
   }
 
-  // حقل رقمي في تبويب الكود
-  Widget _numberField(
-    String label,
-    TextEditingController controller, {
-    int low = 0,
-    int high = 10,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: TextField(
-        controller: controller,
-        keyboardType: TextInputType.number,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        onChanged: (_) => setState(() {}),
-        style: TextStyle(color: AppTheme.textMainFor(context), fontSize: 14),
-        decoration: InputDecoration(
-          labelText: label,
-          labelStyle:
-              TextStyle(color: AppTheme.textSoftFor(context), fontSize: 12),
-          filled: true,
-          fillColor: GlassStyle.fill03For(context),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide.none,
-          ),
-          contentPadding:
-              const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-        ),
-      ),
-    );
-  }
-
-  // يبني تبويب الكود الافتراضي
-  Widget _buildCodeTab() {
-    final code = _codeFromFields();
-    final overLimit = code.itemDigits < 1 ||
-        code.weightDigits < 1 ||
-        _itemDigitsController.text.trim().isEmpty ||
-        _weightDigitsController.text.trim().isEmpty;
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-      children: [
-        Text(
-          'الكود الداخلي ملصق: كود الصنف في التكويد، والوزن يقرأ وقت الإدخال. ',
-          style: TextStyle(
-            color: AppTheme.textHintFor(context),
-            fontSize: 12,
-            fontFamily: 'Cairo',
-          ),
-        ),
-        const SizedBox(height: 14),
-        GlassCard(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            children: [
-              TextField(
-                controller: _prefixController,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                onChanged: (_) => setState(() {}),
-                style: TextStyle(
-                  color: AppTheme.textMainFor(context),
-                  fontSize: 14,
-                ),
-                decoration: InputDecoration(
-                  labelText: 'بادئة الشركة',
-                  labelStyle: TextStyle(
-                    color: AppTheme.textSoftFor(context),
-                    fontSize: 12,
-                  ),
-                  filled: true,
-                  fillColor: GlassStyle.fill03For(context),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide.none,
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    vertical: 8,
-                    horizontal: 12,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              _numberField('عدد أرقام الصنف', _itemDigitsController, low: 1),
-              _numberField('عدد أرقام الوزن', _weightDigitsController, low: 1),
-              _numberField('أرقام محجوزة في الآخر', _reservedController),
-              _numberField('الخانات العشرية للوزن', _decimalsController, high: 5),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        GlassCard(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'النتيجة',
-                style: TextStyle(
-                  color: AppTheme.accentFor(context),
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  fontFamily: 'Cairo',
-                ),
-              ),
-              const SizedBox(height: 8),
-              _resultRow('طول كود الصنف', '${code.itemCodeLength}'),
-              _resultRow('طول الملصق الكامل', '${code.labelLength}'),
-              _resultRow('أقصى وزن', '${code.maxWeight.toStringAsFixed(code.decimals)} كجم'),
-              _resultRow('نموذج كود الصنف', code.sampleItemCode),
-              _resultRow('نموذج الملصق', code.sampleLabel),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        GlassCard(
-          padding: const EdgeInsets.all(14),
-          child: DropdownButtonFormField<String>(
-            initialValue: _defaultUnit,
-            decoration: const InputDecoration(
-              labelText: 'الوحدة الافتراضية',
-              isDense: true,
-            ),
-            items: const [
-              DropdownMenuItem(value: 'قطعة', child: Text('قطعة')),
-              DropdownMenuItem(value: 'كيلو', child: Text('كيلو')),
-            ],
-            onChanged: (value) =>
-                setState(() => _defaultUnit = value ?? 'قطعة'),
-          ),
-        ),
-        const SizedBox(height: 14),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: TextButton.icon(
-            onPressed: _resetCode,
-            icon: Icon(Icons.restart_alt_rounded,
-                size: 16, color: AppTheme.warningFor(context)),
-            label: Text(
-              'استعادة الافتراضي',
-              style: TextStyle(
-                color: AppTheme.warningFor(context),
-                fontFamily: 'Cairo',
-                fontSize: 12,
-              ),
-            ),
-          ),
-        ),
-        if (overLimit)
-          Text(
-            'عدد أرقام الصنف والوزن لازم يكون 1 على الأقل',
-            style: TextStyle(
-              color: AppTheme.dangerFor(context),
-              fontSize: 12,
-              fontFamily: 'Cairo',
-            ),
-          ),
-      ],
-    );
-  }
-
-  // سطر نتيجة داخل تبويب الكود
-  Widget _resultRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                color: AppTheme.textSoftFor(context),
-                fontSize: 12,
-                fontFamily: 'Cairo',
-              ),
-            ),
-          ),
-          Text(
-            value,
-            style: TextStyle(
-              color: AppTheme.textMainFor(context),
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-              fontFamily: 'Cairo',
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: _pages.length + 1,
+      length: _pages.length,
       child: Scaffold(
         extendBodyBehindAppBar: true,
         body: Stack(
@@ -760,14 +525,12 @@ class _PageDefaultsPageState extends State<PageDefaultsPage> {
                           ),
                           tabs: [
                             for (final page in _pages) Tab(text: page.title),
-                            const Tab(text: 'الكود الافتراضي'),
                           ],
                         ),
                         Expanded(
                           child: TabBarView(
                             children: [
                               for (final page in _pages) _buildPageTab(page),
-                              _buildCodeTab(),
                             ],
                           ),
                         ),

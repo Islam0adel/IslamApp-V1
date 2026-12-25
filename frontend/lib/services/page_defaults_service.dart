@@ -157,6 +157,17 @@ class PageDefaultsService {
     _memory[companyCode] = <String, dynamic>{};
   }
 
+  /// للاختبار: يصفّر الذاكرة المؤقتة فقط (بدون لمس المحفوظ).
+  void clearMemoryForTest() => _memory.clear();
+
+  /// مفتاح المستخدم الحالي (نفس اللي التحميل بيستخدمه).
+  Future<String> userKey() async {
+    final prefs = await SharedPreferences.getInstance();
+    final email = prefs.getString('user_email') ?? '';
+    final name = prefs.getString('user_name') ?? '';
+    return email.isNotEmpty ? email : (name.isNotEmpty ? name : 'default');
+  }
+
   /// يضمن تحميل افتراضيات المستخدم الحالي لهذه الشركة.
   ///
   /// تقرأ الصفحات الافتراضي قبل بناء قوائمها، فتحتاج هذه الدالة لتكون

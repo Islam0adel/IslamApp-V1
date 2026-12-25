@@ -61,6 +61,7 @@ _SECTION_MAP = {
     "supplier": ("purchases", "المشتريات والموردين"),
     "settlement": ("settlements", "التسويات"),
     "coding": ("coding", "التكويد"),
+    "code_defaults": ("code_defaults", "الكود الافتراضى"),
     "inventory": ("inventory", "الجرد"),
     "sale": ("sales", "المبيعات"),
     "sale_return": ("sales_returns", "مرتجعات المبيعات"),
@@ -304,6 +305,11 @@ def _can_view_section(profile: Dict[str, Any], section: str, *, data_only: bool 
             if hr_perms.get(key) is True:
                 return True
         return False
+
+    if section == "code_defaults":
+        from app.core.permissions import has_section_permission
+        return has_section_permission(
+            profile, "الكود الافتراضى", "إظهار الكود الافتراضى")
 
     if section == "treasury_effects":
         from app.core.treasury_permissions import can_view_treasury_effects

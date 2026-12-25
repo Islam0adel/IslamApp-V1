@@ -916,7 +916,7 @@ class InventoryService {
   bool _mayCosts() {
     final p = PermissionsService();
     return p.canBypassPermissions ||
-        p.hasPermission('التكويد', 'سعر الشراء') ||
+        p.hasPermission('التكويد', 'عرض سعر الجملة') ||
         p.hasPermission('المبيعات', 'عرض سعر الجملة') ||
         p.hasPermission('رصيد المخزون', 'عرض سعر الجملة');
   }

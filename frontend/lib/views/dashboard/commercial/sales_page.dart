@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/commercial/sales_page.dart
+import '../../../services/code_defaults_service.dart';
 import '../../../services/cache_partitions.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -44,7 +45,8 @@ class _SalesPageState extends State<SalesPage> {
   // حقول أصغر على الهاتف
   bool _mini = false;
   // أوزان أعمدة سطر الصنف (كود، صنف، كمية، سعر، جملة، إجمالي) وتُضبط بالسحب
-  final List<double> _colW = [2, 5, 2, 2, 2, 2];
+  // خلية السعر أوسع (3) عشان السعر يبان مع سهم اختيار السعر على الهاتف
+  final List<double> _colW = [2, 4, 2, 3, 2, 2];
   final ValueNotifier<int> _colTick = ValueNotifier<int>(0);
 
   final _service = CommercialService();
@@ -672,7 +674,7 @@ class _SalesPageState extends State<SalesPage> {
   // يقرأ الكود بالشكل الجديد: الكود كما هو، أو ملصق داخلي فيه الوزن
   ResolvedItemCode<JMap> _resolveCode(String raw) => resolveItemCode<JMap>(
         raw,
-        PageDefaultsService().codeDefaults(widget.companyCode),
+        CodeDefaultsService.instance.value(widget.companyCode),
         _productIndex.byCodeOrBarcode,
       );
 

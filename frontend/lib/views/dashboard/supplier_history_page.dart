@@ -106,7 +106,8 @@ class _SupplierHistoryPageState extends State<SupplierHistoryPage> {
   // لمن لا يملك حق التكلفة، وتُعرض '—' بدل أي صفر مضلل،
   // وتُحذف من التصدير والطباعة.
   // يحدد هل يمكن عرض التكلفة
-  bool get _canViewCosts => PermissionsService().canViewCostPrices;
+  bool get _canViewCosts =>
+      PermissionsService().visiblePricesFor('purchases').contains('wholesale_price');
 
   // يهيّئ حالة الشاشة عند إنشائها
   @override

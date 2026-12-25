@@ -114,6 +114,17 @@ def _strip_payload_for_profile(
     if not isinstance(payload, dict):
         return payload
     data = payload
+    # الكود الافتراضي: القيم ما توصلش لغير مالك مفتاح الظهور
+    if event_type == "code_defaults":
+        from app.core.permissions import has_section_permission
+        if not has_section_permission(
+                profile, "الكود الافتراضى", "إظهار الكود الافتراضى"):
+            data = dict(data)
+            for field in (
+                "prefix", "item_digits", "weight_digits",
+                "reserved_digits", "decimals", "updated_by",
+            ):
+                data.pop(field, None)
     if not _ws_can_view_costs(profile):
         if any(field in data for field in _COST_FIELDS):
             data = dict(data)

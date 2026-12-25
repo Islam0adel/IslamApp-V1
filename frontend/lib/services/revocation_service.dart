@@ -111,7 +111,7 @@ class RevocationService {
 
   /// حقوق التكلفة الحقلية (سحب أي منها يطهر حقول التكلفة).
   static const Map<String, List<String>> _costRights = {
-    'التكويد': ['سعر الشراء'],
+    'التكويد': ['عرض سعر الجملة', 'عرض نص الجملة', 'عرض سعر خاص'],
     'المبيعات': ['عرض سعر الجملة', 'عرض نص الجملة', 'عرض سعر خاص'],
     'رصيد المخزون': ['عرض سعر الجملة'],
   };
@@ -120,8 +120,6 @@ class RevocationService {
     'wholesale_price',
     'half_wholesale_price',
     'offer_price',
-    'profit_margin',
-    'profit_percent',
     'price_diff',
     'margin_percent',
     // الفروق والنسب المشتقة من الأسعار الأربعة (تسريب الجملة من فرقها)
@@ -141,8 +139,6 @@ class RevocationService {
     'offerPct',
     'priceDiff',
     'marginPercent',
-    'profitMargin',
-    'profitPercent',
   ];
 
   // يحدد هل القسم مسموح بالصلاحيات المعطاة
