@@ -931,6 +931,9 @@ class _PermissionsPageState extends State<PermissionsPage> {
                                 text: 'صلاحيات عامة',
                               ),
                               Tab(
+                                text: 'الكود الافتراضى',
+                              ),
+                              Tab(
                                 text: 'الموارد البشرية',
                               ),
                               Tab(text: 'إدارة المستخدمين'),
@@ -968,6 +971,9 @@ class _PermissionsPageState extends State<PermissionsPage> {
                                 ),
                                 buildPermissionsTab(
                                   'صلاحيات عامة',
+                                ),
+                                buildPermissionsTab(
+                                  'الكود الافتراضى',
                                 ),
                                 buildPermissionsTab(
                                   'الموارد البشرية',
