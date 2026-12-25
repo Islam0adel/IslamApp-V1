@@ -102,6 +102,10 @@ class PermissionEditorSnapshot {
 
   // «الأسعار المعروضة» المحفوظة للمستخدم: {قسم: [مفاتيح أنواع]}.
   // القسم الغائب = مش محدد (الواجهة تعرض الافتراضي).
+  //
+  // JSON بيرجّع List<dynamic> جوه Map<String, dynamic>، فأي cast مباشر
+  // لـList<String> بيرمي في الـrelease — كل التحويلات هنا بـwhereType
+  // وList<String>.from.
   Map<String, List<String>> get priceDisplay {
     final raw = data['price_display'];
     if (raw is! Map) return const {};
@@ -109,11 +113,18 @@ class PermissionEditorSnapshot {
     for (final entry in raw.entries) {
       final value = entry.value;
       if (value is List) {
-        out[entry.key.toString()] = value.whereType<String>().toList();
+        out[entry.key.toString()] =
+            value.whereType<String>().map((e) => e).toList();
       }
     }
     return out;
   }
+
+  /// نسخة قابلة للتعديل في الشاشة (List<String> حقيقية، مش dynamic).
+  Map<String, List<String>> get priceDisplayDraft => {
+        for (final entry in priceDisplay.entries)
+          entry.key: List<String>.from(entry.value),
+      };
 
   // يعيد خيارات الحقل المحدد
   List<Map<String, String>> choices(String field) =>

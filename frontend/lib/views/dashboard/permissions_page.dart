@@ -459,8 +459,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
           _startupBranch = editor.startup;
           _allBranches = editor.choices('branch_choices');
           _allEmployees = editor.choices('employee_choices');
-          _priceDisplayDraft = Map<String, List<String>>.from(
-              editor.priceDisplay.map((k, v) => MapEntry(k, List.from(v))));
+          _priceDisplayDraft = editor.priceDisplayDraft;
           _priceDisplayDirty = false;
         });
       } catch (e) {

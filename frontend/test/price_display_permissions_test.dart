@@ -1,6 +1,8 @@
 // test/price_display_permissions_test.dart
 // «الأسعار المعروضة» لكل موظف: بتوصل مع بروفايل الصلاحيات، بتتقرأ من
 // المحرر، والشكل البايظ بيرجع للافتراضي من غير ما يوقف البرنامج.
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -120,6 +122,48 @@ void main() {
       await tester.tap(find.text('عرض خاص'));
       await tester.pumpAndSettle();
       expect(selected, ['selling_price']);
+    });
+  });
+
+  group('JSON خام من السيرفر (زي اللي بيوصل في release)', () {
+    // jsonDecode بيرجّع List<dynamic> جوه Map<String, dynamic> — مش
+    // List<String>. أي cast مباشر بيرمي في الـrelease بأسماء مبهمة.
+    final raw = jsonDecode('''
+      {"email":"t@e.invalid","uid":"u","profile_version":"v1",
+       "company_policy_active":false,"permissions":{},
+       "price_display":{"sales":["selling_price"],"purchases":[],
+                        "coding":["offer_price",5,null],"stock":"x"}}
+    ''') as Map<String, dynamic>;
+
+    test('اللقطة بتقرا JSON خام من غير ما تقع', () {
+      final editor = PermissionEditorSnapshot.fromJson(raw);
+      expect(editor.priceDisplay['sales'], ['selling_price']);
+      expect(editor.priceDisplay['purchases'], isEmpty);
+      expect(editor.priceDisplay['coding'], ['offer_price']);
+      expect(editor.priceDisplay.containsKey('stock'), isFalse);
+    });
+
+    test('نسخة المسودة للشاشة بتتبني من JSON خام كـList<String>', () {
+      final editor = PermissionEditorSnapshot.fromJson(raw);
+      final draft = editor.priceDisplayDraft;
+      expect(draft, isA<Map<String, List<String>>>());
+      // نفس اللي الشاشة بتعمله عند الحفظ/النسخ
+      final copy = Map<String, List<String>>.from(draft);
+      expect(copy['sales'], ['selling_price']);
+      expect(copy['purchases'], isEmpty);
+      expect(copy.containsKey('stock'), isFalse);
+    });
+
+    test('الخدمة بتنضّف JSON خام لنفس الشكل', () {
+      final out = PermissionsService.normalizePriceDisplay(
+          raw['price_display']);
+      expect(out['sales'], ['selling_price']);
+      expect(out['coding'], ['offer_price']);
+      expect(out.containsKey('stock'), isFalse);
+      // والقيم كلها List<String> مش dynamic
+      for (final value in out.values) {
+        expect(value, isA<List<String>>());
+      }
     });
   });
 
