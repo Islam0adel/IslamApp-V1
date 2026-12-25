@@ -20,6 +20,9 @@ class CodingModel {
   final double? halfWholesalePrice;
   final double? offerPrice;
 
+  // أسعار أنواع التسعير الإضافية: {مفتاح النوع: القيمة}
+  final Map<String, double>? prices;
+
   final double profitMargin;
   final double profitPercent;
 
@@ -52,6 +55,7 @@ class CodingModel {
     this.unit = 'قطعة',
     this.halfWholesalePrice,
     this.offerPrice,
+    this.prices,
     this.profitMargin = 0.0,
     this.profitPercent = 0.0,
     this.costPending = false,
@@ -131,6 +135,7 @@ class CodingModel {
       'unit': unit,
       'half_wholesale_price': halfWholesalePrice,
       'offer_price': offerPrice,
+      if (prices != null && prices!.isNotEmpty) 'prices': prices,
       if (confirmZeroCost) 'confirm_zero_cost': true,
       if (clearPriceFields.isNotEmpty)
         'clear_price_fields': clearPriceFields,

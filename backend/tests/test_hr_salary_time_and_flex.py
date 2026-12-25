@@ -79,6 +79,8 @@ def _session(
         flexible_hours=flexible,
         use_fixed_month_days=True,
         delay_rules={},
+        # ⭐ ساعات العمل بقت من إعداد الموظف (مش إعداد الشركة القديم)
+        work_hours=work_hours,
     )
     settings = HRSettings(
         company_code="01",
@@ -200,3 +202,33 @@ def test_fixed_hours_delay_unchanged():
     assert result["late_minutes_total"] == 20
     assert result["delay_deduction_days"] == 0.25
     assert result["overtime_minutes_total"] == 0
+
+
+# ============================================================
+# 3) الإصلاحات الجديدة (٢٥ ديسمبر): +١٤٤٠ وساعات الموظف وأجر الإضافي
+# ============================================================
+
+
+# وردية ليلية مرنة: خروج بعد منتصف الليل بيتقرأ في اليوم التالي
+def test_flex_night_shift_reads_after_midnight():
+    # ٤ العصر → ١:٣٠ بعد منتصف الليل، وساعات العمل ٩ → ٩ ساعات = ١:٠٠
+    session, month, date = _session("16:00", "01:30", 9.0)
+    result = _run(session, month)
+    assert result["overtime_minutes_total"] == 30
+
+
+# وردية ليلية مرنة بالظبط على نهاية اليوم = صفر إضافي (مش سالب)
+def test_flex_night_shift_exact_no_overtime():
+    session, month, date = _session("16:00", "01:00", 9.0)
+    result = _run(session, month)
+    assert result["overtime_minutes_total"] == 0
+
+
+# أجر الإضافة بيتحسب على ٩ ساعات (مش ٨): ٣٠٠ جنيه يومية، ٩٠ دقيقة
+def test_overtime_bonus_uses_employee_work_hours():
+    session, month, date = _session("09:00", "19:30", 9.0)
+    result = _run(session, month)
+
+    assert result["overtime_minutes_total"] == 90
+    # ٩٠ × (٣٠٠ ÷ ٩ ÷ ٦٠) × ١.٥ = ٧٥.٠
+    assert round(result["overtime_bonus"], 2) == 75.0

@@ -55,7 +55,7 @@ def test_coding_cost_fields_stripped_without_permission():
 
 
 def test_coding_may_view_costs():
-    assert coding._may_view_costs(_emp({"التكويد": {"سعر الشراء": True}}))
+    assert coding._may_view_costs(_emp({"التكويد": {"عرض سعر الجملة": True}}))
     assert coding._may_view_costs(_emp({"المبيعات": {"عرض سعر الجملة": True}}))
     assert not coding._may_view_costs(_emp({"المبيعات": {"إضافة": True}}))
     assert coding._may_view_costs({"role": "admin"})
@@ -493,7 +493,7 @@ def test_ws_cost_fields_stripped_per_recipient():
         m.connection_profiles[ws_cost] = {
             "role": "employee",
             "permissions": {
-                "التكويد": {"معاينة": True, "سعر الشراء": True},
+                "التكويد": {"معاينة": True, "عرض سعر الجملة": True},
             },
         }
         m.connection_profiles[ws_plain] = {
@@ -637,7 +637,7 @@ def test_coding_save_with_cost_right_updates_cost(make_request, monkeypatch):
         profit_margin=50.0, profit_percent=0.42,
     )
     req = make_request(_emp(
-        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True,
+        {"التكويد": {"اضافة صنف": True, "عرض سعر الجملة": True,
                         "تعديل الأسعار": True}},
         branches=["all"], company_code="01",
     ))
@@ -928,7 +928,7 @@ def test_ws_strip_inventory_cost_payload():
 
     privileged = {
         "role": "employee",
-        "permissions": {"التكويد": {"سعر الشراء": True,
+        "permissions": {"التكويد": {"عرض سعر الجملة": True,
                                     "تعديل الأسعار": True}},
     }
     out2 = _strip_payload_for_profile(privileged, "inventory", payload)
@@ -1289,7 +1289,7 @@ def test_supplier_unknown_code_cost_and_grant_accepted(
     monkeypatch.setattr(sup.manager, "broadcast", fake_broadcast)
     profile = _emp(
         {"المشتريات": {"اضافة": True, "عرض سعر الجملة": True},
-         "التكويد": {"اضافة صنف": True, "سعر الشراء": True}},
+         "التكويد": {"اضافة صنف": True, "عرض سعر الجملة": True}},
         branches=["all"],
     )
     req = make_request(profile)
@@ -1436,7 +1436,7 @@ def test_supplier_delete_broadcast_stripped_for_no_cost_recipient(
     # المخوَّل: لا تغيير في الشكل
     full = _strip_payload_for_profile(
         _emp({"المشتريات": {"اضافة": True},
-              "التكويد": {"سعر الشراء": True}}),
+              "التكويد": {"عرض سعر الجملة": True}}),
         message["type"], message["data"],
     )
     assert full["total_amount"] == 170.0
@@ -1624,7 +1624,7 @@ def test_ws_strip_supplier_cost_payload():
 
     privileged = {
         "role": "employee",
-        "permissions": {"التكويد": {"سعر الشراء": True,
+        "permissions": {"التكويد": {"عرض سعر الجملة": True,
                                     "تعديل الأسعار": True}},
     }
     out2 = _strip_payload_for_profile(privileged, "supplier", payload)
@@ -1709,7 +1709,7 @@ def test_coding_create_by_cost_holder_is_explicit(make_request, monkeypatch):
 
     monkeypatch.setattr(cod.manager, "broadcast", fake_broadcast)
     req = make_request(_emp(
-        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True,
+        {"التكويد": {"اضافة صنف": True, "عرض سعر الجملة": True,
                         "تعديل الأسعار": True}},
         branches=["B1"],
     ))
@@ -1735,7 +1735,7 @@ def _pending_item():
 
 def _holder_request(make_request):
     return make_request(_emp(
-        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True,
+        {"التكويد": {"اضافة صنف": True, "عرض سعر الجملة": True,
                         "تعديل الأسعار": True}},
         branches=["B1"],
     ))
@@ -1862,7 +1862,7 @@ def test_settings_add_code_marks_pending_then_invoice_rejected(
     holder_req = make_request(_emp(
         {"التكويد": {
             "اضافة صنف": True, "اضافة فرع": True,
-            "سعر الشراء": True,
+            "عرض سعر الجملة": True,
             "تعديل الأسعار": True,
         }},
         branches=["B1"],
@@ -1912,7 +1912,7 @@ def test_settings_reactivation_zeroes_and_marks_pending(
 
     monkeypatch.setattr(st.manager, "broadcast", fake_broadcast)
     holder_req = make_request(_emp(
-        {"التكويد": {"اضافة صنف": True, "سعر الشراء": True,
+        {"التكويد": {"اضافة صنف": True, "عرض سعر الجملة": True,
                         "تعديل الأسعار": True}},
         branches=["B1"],
     ))

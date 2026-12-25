@@ -3,6 +3,7 @@ import 'services/sync_read_access.dart';
 import 'services/work_pool.dart';
 import 'services/cache_partitions.dart';
 import 'services/code_defaults_service.dart';
+import 'services/price_types_service.dart';
 import 'services/staged_inbox.dart';
 import 'services/scoped_sync_queue.dart';
 import 'services/read_authorization_snapshot.dart';
@@ -414,6 +415,12 @@ Future<bool> _runDataSync(String companyCode) async {
         await CodeDefaultsService.instance.loadFromServer(companyCode);
       } catch (e) {
         print("  ⚠️ الكود الافتراضي: $e");
+      }
+      // أنواع التسعير وإعداد السعر المعروض: نفس المسار، طلب واحد للمزامنة
+      try {
+        await PriceTypesService.instance.loadFromServer(companyCode);
+      } catch (e) {
+        print("  ⚠️ تكويد التسعير: $e");
       }
 
       final modules = WorkPool(3);

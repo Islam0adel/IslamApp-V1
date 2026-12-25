@@ -23,6 +23,7 @@ import '../../services/supplier_settlement_service.dart';
 import '../../services/treasury_transfer_service.dart';
 import '../widgets/glass_card.dart';
 import 'rejected_operations_page.dart';
+import '../../services/price_types_service.dart';
 
 // عملية معلقة واحدة
 class PendingOperation {
@@ -46,6 +47,17 @@ class PendingOperation {
     if (section == 'commercial') {
       final id = op['id']?.toString() ?? '';
       return [if (id.isNotEmpty) 'المستند ${id.length > 8 ? id.substring(0, 8) : id}'];
+    }
+    if (section == 'price_types') {
+      final kind = op['op']?.toString() ?? '';
+      final label = switch (kind) {
+        'add' => 'إضافة نوع',
+        'update' => 'تعديل نوع',
+        'delete' => 'حذف نوع',
+        'display' => 'السعر المعروض',
+        _ => 'تعديل',
+      };
+      return [label, if (op['name'] != null) op['name'].toString()];
     }
     if (section == 'attendance') {
       final d = data;
@@ -137,6 +149,18 @@ class SyncPage extends StatefulWidget {
         }
       } catch (_) {}
     });
+    // أنواع التسعير: طابورها في companies_box (مش صندوق pending مستقل)
+    try {
+      final ops = PriceTypesService.instance.pendingOps(companyCode);
+      for (var i = 0; i < ops.length; i++) {
+        out.add(PendingOperation(
+          section: 'price_types',
+          sectionLabel: 'تكويد التسعير',
+          key: '${companyCode}_price_types_$i',
+          op: {'action': 'save', 'data': ops[i], 'op': ops[i]['op']},
+        ));
+      }
+    } catch (_) {}
     return out;
   }
 
@@ -144,6 +168,9 @@ class SyncPage extends StatefulWidget {
   static Future<void> syncSection(String section, String companyCode,
       {Map<String, dynamic>? sampleOp}) async {
     switch (section) {
+      case 'price_types':
+        await PriceTypesService.instance.flushPending(companyCode);
+        break;
       case 'purchases':
         await SupplierService().syncPendingPurchases(companyCode);
         break;

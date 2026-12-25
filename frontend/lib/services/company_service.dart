@@ -9,6 +9,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../core/constants.dart';
 import 'auth_http.dart';
 import 'package:flutter/foundation.dart';
+import 'price_types_service.dart';
 
 // خدمة الشركات: تُدار عبر التخزين المحلي والمزامنة
 /// خدمة الشركات — تدار بالكامل عبر Hive + Sync
@@ -279,6 +280,8 @@ class CompanyService {
       _verifiedScope = null;
       _revision++;
       await _box.deleteAll([_allKey, 'verified_$_allKey']);
+      // أنواع التسعير وإعداد «السعر المعروض» مخزّنة في نفس الصندوق
+      await PriceTypesService.instance.clearAll();
     });
   }
 }

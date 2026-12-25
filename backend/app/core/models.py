@@ -78,6 +78,37 @@ class CompanyCodeDefaults(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
+# أنواع التسعير لكل شركة (تكويد التسعير): البيع والجملة مقفولين
+class PriceType(Base):
+    __tablename__ = "price_types"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    company_code = Column(String(50), nullable=False, index=True)
+    key = Column(String(40), nullable=False)
+    name = Column(String(80), nullable=False)
+    sort_order = Column(Integer, nullable=False, default=0)
+    is_active = Column(Boolean, nullable=False, default=True,
+                       server_default="true")
+    is_locked = Column(Boolean, nullable=False, default=False,
+                       server_default="false")
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("company_code", "key", name="uq_price_type_company_key"),
+    )
+
+
+# السعر المعروض افتراضيًا في كل صفحة (اختيار متعدد على مستوى الشركة)
+class CompanyPriceDisplay(Base):
+    __tablename__ = "company_price_display"
+
+    company_code = Column(String(50), primary_key=True, nullable=False)
+    defaults = Column(JSON, nullable=True)
+    updated_by = Column(String(255), nullable=True)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
 class CompanyPermissionPolicy(Base):
     __tablename__ = "company_permission_policies"
 
@@ -341,6 +372,14 @@ class Item(Base):
 
     offer_price = Column(
         Float,
+        nullable=True,
+        default=None,
+    )
+
+    # أسعار الأنواع الإضافية (تكويد التسعير): {مفتاح النوع: القيمة}
+    # سعر البيع والجملة يفضلوا أعمدة حقيقية، والباقي هنا.
+    prices_json = Column(
+        JSON,
         nullable=True,
         default=None,
     )
@@ -1780,7 +1819,8 @@ class HRSettings(Base):
         index=True,
     )
 
-    # ساعات العمل اليومية
+    # ملاحظة: عمود قديم غير مستخدم (ساعات العمل بقت في
+    # hr_employee_settings.work_hours). سايب في الجدول بدون migration حذف.
     work_hours_per_day = Column(
         Float,
         default=8.0,
@@ -1879,6 +1919,12 @@ class HREmployeeSettings(Base):
     flexible_hours = Column(
         Boolean,
         default=False,
+    )
+
+    # ساعات العمل اليومية (٩ افتراضيًا) — مدة اليوم المتوقعة
+    work_hours = Column(
+        Integer,
+        default=9,
     )
 
     updated_at = Column(

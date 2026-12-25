@@ -153,6 +153,10 @@ Map<String, Map<String, bool>> emptyPermissionCatalog() {
       'إظهار الكود الافتراضى': false,
       'تعديل الكود الافتراضى': false,
     },
+    'تكويد التسعير': {
+      'إظهار تكويد التسعير': false,
+      'تعديل تكويد التسعير': false,
+    },
     'صلاحيات عامة': {
       for (final key in PageVisibility.keys) key: false,
       'تغيير الفرع(صفحة الهوم)': false,
@@ -258,6 +262,7 @@ const List<String> permissionSectionOrder = [
   'رصيد المخزون',
   'صلاحيات عامة',
   'الكود الافتراضى',
+  'تكويد التسعير',
   'الموارد البشرية',
   'إدارة المستخدمين',
 ];

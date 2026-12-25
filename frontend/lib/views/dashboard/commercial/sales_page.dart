@@ -1088,7 +1088,7 @@ class _SalesPageState extends State<SalesPage> {
   Widget _pricePicker(SaleLine line) {
     // القائمة بمفاتيح العرض وحدها: السعر اللي له صلاحية رؤيته يظهر،
     // وقرار «تغيير سعر البيع» بيطبّقه الخادم عند الحفظ (403).
-    final options = allowedItemPricesFor('sales');
+    final options = allowedItemPricesFor('sales', companyCode: widget.companyCode);
     if (options.length < 2) return const SizedBox.shrink();
     return PopupMenuButton<String>(
       tooltip: 'اختيار السعر',
@@ -1201,7 +1201,10 @@ class _SalesPageState extends State<SalesPage> {
 
   // يبني رأس جدول الأصناف
   Widget _tableHeader() {
-    final showWholesale = PermissionsService().canViewWholesaleInSale;
+    final showWholesale =
+        PermissionsService().canViewWholesaleInSale &&
+            priceColumnVisible('sales', 'wholesale_price',
+                companyCode: widget.companyCode);
     final cols = <(String, int)>[
       ('الكود', 0),
       ('الصنف', 1),
@@ -1232,7 +1235,10 @@ class _SalesPageState extends State<SalesPage> {
   /// صف للشاشات العريضة (لاب توب/تابلت): كل الحقول في سطر واحد وبعرض مرن بدون سكرول أفقي.
   Widget _buildWideRow(int index) {
     final line = _lines[index];
-    final showWholesale = PermissionsService().canViewWholesaleInSale;
+    final showWholesale =
+        PermissionsService().canViewWholesaleInSale &&
+            priceColumnVisible('sales', 'wholesale_price',
+                companyCode: widget.companyCode);
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 3),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
@@ -1270,7 +1276,10 @@ class _SalesPageState extends State<SalesPage> {
   /// بطاقة للهاتف: الكود والصنف في سطر، والكمية والسعر والإجمالي في سطر.
   Widget _buildCompactRow(int index) {
     final line = _lines[index];
-    final showWholesale = PermissionsService().canViewWholesaleInSale;
+    final showWholesale =
+        PermissionsService().canViewWholesaleInSale &&
+            priceColumnVisible('sales', 'wholesale_price',
+                companyCode: widget.companyCode);
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
       padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),

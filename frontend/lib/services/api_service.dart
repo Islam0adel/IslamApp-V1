@@ -588,12 +588,15 @@ class ApiService {
     String? expectedProfileVersion,
     int? expectedPolicyRevision,
     String? startupBranchCode,
+    Map<String, List<String>>? priceDisplay,
   }) async {
     try {
       final body = <String, dynamic>{
         'email': email,
         'permissions': permissions,
       };
+      // «الأسعار المعروضة» لكل مستخدم: بتتحفظ مع الصلاحيات في نفس الطلب
+      if (priceDisplay != null) body['price_display'] = priceDisplay;
 
       if (expectedTargetUid != null)
         body['expected_target_uid'] = expectedTargetUid;

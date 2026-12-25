@@ -4,7 +4,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.database import get_db
-from app.core.models import CodingRecord, CompanyCodeDefaults, AuditLog
+from app.core.models import (
+    AuditLog,
+    CodingRecord,
+    CompanyCodeDefaults,
+    PriceType,
+)
 from app.core.items_store import (
     ITEM_CATEGORY,
     add_or_reactivate_item,
@@ -36,6 +41,8 @@ _GET_CODES_VIEW_CHECKS = [
     ("الموارد البشرية", "canManageEmployees"),
 ]
 from app.core.sync import manager
+from app.core import price_types as price_types_core
+from app.core.price_types import PriceTypeError
 
 # اسم تصنيف صلاحيات التكويد
 _CATEGORY = "التكويد"
@@ -56,6 +63,8 @@ _VALID_CATEGORIES = {
     "safes", "types", "branches", "stores",
     "suppliers", "customers", "payment_methods", "items",
 }
+
+from typing import Optional
 
 from pydantic import BaseModel
 
@@ -397,6 +406,11 @@ CODE_DEFAULTS_CATEGORY = "الكود الافتراضى"
 CODE_DEFAULTS_VIEW_KEY = "إظهار الكود الافتراضى"
 CODE_DEFAULTS_EDIT_KEY = "تعديل الكود الافتراضى"
 
+# قسم صلاحيات تكويد التسعير ومفتاحاه
+PRICE_TYPES_CATEGORY = "تكويد التسعير"
+PRICE_TYPES_VIEW_KEY = "إظهار تكويد التسعير"
+PRICE_TYPES_EDIT_KEY = "تعديل تكويد التسعير"
+
 # القيم الافتراضية لو الشركة لسه مالهاش صف
 _CODE_DEFAULTS_FALLBACK = {
     "prefix": "2001",
@@ -427,6 +441,17 @@ class CodeDefaultsPayload(BaseModel):
     reserved_digits: int
     decimals: int
     default_unit: str = "قطعة"
+
+
+# نماذج تكويد التسعير
+class PriceTypePayload(BaseModel):
+    name: str
+
+
+class PriceTypeUpdatePayload(BaseModel):
+    name: Optional[str] = None
+    is_active: Optional[bool] = None
+    sort_order: Optional[int] = None
 
 
 # يتحقق من الشركة المطلوبة مقابل حساب المستخدم
@@ -547,3 +572,121 @@ async def put_code_defaults(
         "data": {"company_code": company_code, **payload},
     })
     return payload
+
+
+# ============================================================
+# تكويد التسعير: أنواع الأسعار + السعر المعروض لكل صفحة
+# ============================================================
+
+def _price_type_json(row) -> dict:
+    return {
+        "id": row.id,
+        "key": row.key,
+        "name": row.name,
+        "sort_order": row.sort_order,
+        "is_active": bool(row.is_active),
+        "is_locked": bool(row.is_locked),
+    }
+
+
+async def _price_types_payload(db, company_code: str) -> dict:
+    """أنواع التسعير بس. «السعر المعروض» بقى لكل مستخدم في بروفايل
+    صلاحياته (price_display) — مصدر واحد، مفيش نسخة شركة هنا."""
+    rows = await price_types_core.ensure_price_types(db, company_code)
+    return {
+        "company_code": company_code,
+        "types": [_price_type_json(row) for row in rows],
+        "max_types": price_types_core.MAX_TYPES,
+        "sections": list(price_types_core.DISPLAY_SECTIONS),
+    }
+
+
+# يقرأ أنواع التسعير وإعداد العرض للشركة
+@router.get("/price-types/{company_code}")
+async def get_price_types(
+    company_code: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    _require_same_company(request, company_code)
+    require_section_permission(request, PRICE_TYPES_CATEGORY, PRICE_TYPES_VIEW_KEY)
+    return await _price_types_payload(db, company_code)
+
+
+# يضيف نوع تسعير جديد
+@router.post("/price-types/{company_code}")
+async def post_price_type(
+    company_code: str,
+    body: PriceTypePayload,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    _require_same_company(request, company_code)
+    profile = require_section_permission(
+        request, PRICE_TYPES_CATEGORY, PRICE_TYPES_EDIT_KEY)
+    try:
+        await price_types_core.add_price_type(db, company_code, body.name)
+    except PriceTypeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    payload = await _price_types_payload(db, company_code)
+    await _broadcast_price_types(company_code, payload, profile)
+    return payload
+
+
+# يعدّل نوع تسعير (اسم/تفعيل/ترتيب)
+@router.put("/price-types/{company_code}/{type_id}")
+async def put_price_type(
+    company_code: str,
+    type_id: int,
+    body: PriceTypeUpdatePayload,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    _require_same_company(request, company_code)
+    profile = require_section_permission(
+        request, PRICE_TYPES_CATEGORY, PRICE_TYPES_EDIT_KEY)
+    try:
+        await price_types_core.update_price_type(
+            db, company_code, type_id,
+            name=body.name,
+            is_active=body.is_active,
+            sort_order=body.sort_order,
+        )
+    except PriceTypeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    payload = await _price_types_payload(db, company_code)
+    await _broadcast_price_types(company_code, payload, profile)
+    return payload
+
+
+# يحذف نوع تسعير غير مقفول وغير مستخدم
+@router.delete("/price-types/{company_code}/{type_id}")
+async def delete_price_type(
+    company_code: str,
+    type_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    _require_same_company(request, company_code)
+    profile = require_section_permission(
+        request, PRICE_TYPES_CATEGORY, PRICE_TYPES_EDIT_KEY)
+    try:
+        await price_types_core.delete_price_type(db, company_code, type_id)
+    except PriceTypeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    payload = await _price_types_payload(db, company_code)
+    await _broadcast_price_types(company_code, payload, profile)
+    return payload
+
+
+# بث أنواع التسعير لكل أجهزة الشركة (حمولة صغيرة، بدون أي أسعار أصناف)
+async def _broadcast_price_types(company_code: str, payload: dict, profile: dict) -> None:
+    try:
+        await manager.broadcast(company_code, {
+            "type": "price_types",
+            "action": "update",
+            "suppress_notification": True,
+            "data": dict(payload),
+        })
+    except Exception as exc:  # noqa: BLE001 - البث ما يوقفش الحفظ
+        print(f"⚠️ تعذر بث أنواع التسعير | {exc}")

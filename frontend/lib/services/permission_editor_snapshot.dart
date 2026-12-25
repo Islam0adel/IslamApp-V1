@@ -42,7 +42,13 @@ class PermissionEditorSnapshot {
       CompanyPermissionPolicy.validateMap(value['delegable_permissions']);
       BranchScope.validate(value['delegable_branches']);
     }
-    return PermissionEditorSnapshot._(Map<String, dynamic>.from(value));
+    final data = Map<String, dynamic>.from(value);
+    // «الأسعار المعروضة»: شكل بايظ = تتشال (fail closed) والواجهة تعرض
+    // الافتراضي، من غير ما تمنع فتح المحرر.
+    if (data['price_display'] != null && data['price_display'] is! Map) {
+      data.remove('price_display');
+    }
+    return PermissionEditorSnapshot._(data);
   }
 
   // يعيد بريد المستخدم
@@ -93,6 +99,21 @@ class PermissionEditorSnapshot {
 
   // يعيد فرع البدء الافتراضي
   String get startup => (data['startup_branch_code'] ?? '').toString();
+
+  // «الأسعار المعروضة» المحفوظة للمستخدم: {قسم: [مفاتيح أنواع]}.
+  // القسم الغائب = مش محدد (الواجهة تعرض الافتراضي).
+  Map<String, List<String>> get priceDisplay {
+    final raw = data['price_display'];
+    if (raw is! Map) return const {};
+    final out = <String, List<String>>{};
+    for (final entry in raw.entries) {
+      final value = entry.value;
+      if (value is List) {
+        out[entry.key.toString()] = value.whereType<String>().toList();
+      }
+    }
+    return out;
+  }
 
   // يعيد خيارات الحقل المحدد
   List<Map<String, String>> choices(String field) =>

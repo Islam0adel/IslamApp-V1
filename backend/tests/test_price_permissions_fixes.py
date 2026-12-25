@@ -84,7 +84,31 @@ def test_clear_price_requires_edit_key(tmp_path):
     asyncio.run(_with_db(tmp_path, body))
 
 
+# التعديل + رؤية السعر نفسه (المسح بيتطلب الاتنين)
+WITH_EDIT_AND_SEE_OFFER = {
+    "role": "employee", "company_code": "C1", "uid": "u1",
+    "permissions": {"التكويد": {"عرض سعر الجملة": True,
+                                "عرض نص الجملة": True,
+                                "عرض سعر خاص": True,
+                                "تعديل الأسعار": True}},
+}
+
+
 def test_clear_price_works_with_edit_key(tmp_path):
+    from app.core.schemas import ItemModel
+
+    async def body(db):
+        data = ItemModel(company_code="C1", code="P1", name="صنف",
+                         clear_price_fields=["offer_price"])
+        await items_store.save_item(db, data, WITH_EDIT_AND_SEE_OFFER)
+        row = (await db.execute(select(models.Item))).scalars().one()
+        assert row.offer_price is None
+
+    asyncio.run(_with_db(tmp_path, body))
+
+
+def test_clear_blocked_when_price_not_visible(tmp_path):
+    """مين عنده تعديل ومش شايف السعر ما يقدرش يمسحه."""
     from app.core.schemas import ItemModel
 
     async def body(db):
@@ -92,7 +116,7 @@ def test_clear_price_works_with_edit_key(tmp_path):
                          clear_price_fields=["offer_price"])
         await items_store.save_item(db, data, WITH_EDIT)
         row = (await db.execute(select(models.Item))).scalars().one()
-        assert row.offer_price is None
+        assert row.offer_price is not None
 
     asyncio.run(_with_db(tmp_path, body))
 
@@ -187,3 +211,44 @@ def test_migration_marks_done_and_skips_next_startup():
     counts = asyncio.run(ppm.upgrade_user_permissions(client))
     assert counts["skipped"] == 1
     assert counts["users"] == 0
+
+
+def test_clear_custom_price_type_follows_cost_key(tmp_path):
+    """مسح نوع مضاف (مالوش مفتاح رؤية) يتبع مفتاح التكلفة — كان بيتجاهل بصمت."""
+    from app.core.schemas import ItemModel
+
+    async def body(db):
+        first = ItemModel(company_code="C1", code="P1", name="صنف",
+                          wholesale_price=100.0,
+                          prices={"gold": 130.0})
+        await items_store.save_item(db, first, WITH_EDIT)
+        row = (await db.execute(select(models.Item))).scalars().one()
+        assert (row.prices_json or {}).get("gold") == 130.0
+
+        clear = ItemModel(company_code="C1", code="P1", name="صنف",
+                          clear_price_fields=["gold"])
+        await items_store.save_item(db, clear, WITH_EDIT)
+        await db.refresh(row)
+        assert "gold" not in (row.prices_json or {})
+
+    asyncio.run(_with_db(tmp_path, body))
+
+
+def test_insert_reads_legacy_prices_from_prices_map(tmp_path):
+    """عميل جديد يبعت prices بس: القيمة توصل للعمود ومتضيعش."""
+    from app.core.schemas import ItemModel
+
+    async def body(db):
+        data = ItemModel(company_code="C1", code="P9", name="صنف",
+                         wholesale_price=100.0,
+                         prices={"half_wholesale_price": 120.0,
+                                 "gold": 130.0})
+        await items_store.save_item(db, data, WITH_EDIT_AND_SEE_OFFER)
+        rows = (await db.execute(select(models.Item))).scalars().all()
+        row = rows[-1]
+        assert row.half_wholesale_price == 120.0
+        assert (row.prices_json or {}).get("gold") == 130.0
+        # العمود هو المصدر: مفيش نسخة مكررة في prices_json
+        assert "half_wholesale_price" not in (row.prices_json or {})
+
+    asyncio.run(_with_db(tmp_path, body))

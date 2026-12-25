@@ -25,6 +25,7 @@ HREmployeeSettingsModel _settings({
   bool flexible = false,
   bool fixedMonthDays = true,
   Map<String, double>? rules,
+  int workHours = 8,
 }) {
   return HREmployeeSettingsModel(
     companyCode: 'C1',
@@ -33,6 +34,7 @@ HREmployeeSettingsModel _settings({
     flexibleHours: flexible,
     useFixedMonthDays: fixedMonthDays,
     delayRules: rules,
+    workHours: workHours,
   );
 }
 
@@ -93,7 +95,6 @@ Map<String, dynamic> _calc({
   List<HRVacationModel>? vacations,
   List<HRAdjustmentModel>? adjustments,
   HREmployeeSettingsModel? settings,
-  double workHours = 8.0,
   int graceMinutes = 15,
   double overtimeMultiplier = 1.5,
 }) {
@@ -108,7 +109,6 @@ Map<String, dynamic> _calc({
     attendanceByDate: attendance ?? const <String, HRAttendanceModel>{},
     vacations: vacations ?? const <HRVacationModel>[],
     adjustments: adjustments ?? const <HRAdjustmentModel>[],
-    workHours: workHours,
     graceMinutes: graceMinutes,
     overtimeMultiplier: overtimeMultiplier,
   );
@@ -415,15 +415,19 @@ void main() {
     expect(r['net_salary'], 3150.0);
   });
 
-  test('ساعات العمل = صفر: قيمة الساعة صفر ومفيش إضافي ولا انهيار', () {
+  test('ساعات العمل = صفر: بترجع للافتراضي ٩ (مفيش قسمة على صفر)', () {
     final attendance = _fill('2025-03');
     attendance['2025-03-03'] = _att('2025-03-03', overtime: 120);
 
-    final r = _calc(month: '2025-03', attendance: attendance, workHours: 0);
+    final r = _calc(
+      month: '2025-03',
+      attendance: attendance,
+      settings: _settings(workHours: 0),
+    );
 
-    // سطر 164: workHours > 0 ? dailyRate / workHours : 0.0
-    expect(r['overtime_bonus'], 0.0);
-    expect(r['net_salary'], 3100.0);
+    // صفر مش إعداد صالح: بنرجع للافتراضي ٩ ساعات، والقسمة على صفر مأمونة
+    // ١٢٠ دقيقة × (١٠٠ ÷ ٩ ÷ ٦٠) × ١.٥ = ٣٣.٣٣
+    expect(r['overtime_bonus'], 33.33);
   });
 
   // ============================================================
@@ -452,6 +456,37 @@ void main() {
     expect(r['net_salary'], 3128.12);
   });
 
+  test('ساعات مرنة: المدة بتتقرا من إعداد «ساعات العمل» (٩)', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] =
+        _att('2025-03-03', checkIn: '09:00', checkOut: '18:30', late: 90);
+
+    final r = _calc(
+      month: '2025-03',
+      attendance: attendance,
+      settings: _settings(flexible: true, workHours: 9),
+    );
+
+    // ٩ ساعات من ٩:٠٠ = ٦:٠٠ م → ٥٧٠ − ٥٤٠ = ٣٠ دقيقة إضافي
+    expect(r['overtime_minutes_total'], 30);
+    expect(r['late_minutes_total'], 0);
+  });
+
+  test('ساعات مرنة: خروج بعد منتصف الليل بيتقرأ +١٤٤٠', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] =
+        _att('2025-03-03', checkIn: '16:00', checkOut: '01:30');
+
+    final r = _calc(
+      month: '2025-03',
+      attendance: attendance,
+      settings: _settings(flexible: true, workHours: 9),
+    );
+
+    // ٩ ساعات من ٤ العصر = ١:٠٠ → ١:٣٠ = ٣٠ دقيقة إضافي (مش سالب)
+    expect(r['overtime_minutes_total'], 30);
+  });
+
   test('ساعات مرنة: مدة أقل من المطلوب = مفيش إضافي ومفيش خصم تأخير', () {
     final attendance = _fill('2025-03');
     attendance['2025-03-03'] =
@@ -470,6 +505,39 @@ void main() {
     expect(r['early_leave_minutes_total'], 0);
     expect(r['early_leave_deduction'], 0.0);
     expect(r['net_salary'], 3100.0);
+  });
+
+  test('أجر الإضافة على ٩ ساعات: ٩٠ دقيقة = ٢٥.٠ (مش ٢٨.١٢)', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] =
+        _att('2025-03-03', checkIn: '09:00', checkOut: '19:30');
+
+    final r = _calc(
+      month: '2025-03',
+      salary: 3000,
+      attendance: attendance,
+      settings: _settings(flexible: true, workHours: 9),
+    );
+
+    // يومية ١٠٠ (شهر ٣٠ يوم) ÷ ٩ ساعات = ١١.١١/ساعة → ٩٠ دقيقة × ١.٥
+    expect(r['overtime_minutes_total'], 90);
+    expect(r['overtime_bonus'], 25.0);
+  });
+
+  test('نفس الحالة بإعداد ٨ ساعات = ١٥٠ دقيقة و٤٦.٨٨', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] =
+        _att('2025-03-03', checkIn: '09:00', checkOut: '19:30');
+
+    final r = _calc(
+      month: '2025-03',
+      salary: 3000,
+      attendance: attendance,
+      settings: _settings(flexible: true, workHours: 8),
+    );
+
+    expect(r['overtime_minutes_total'], 150);
+    expect(r['overtime_bonus'], 46.88);
   });
 
   // ============================================================

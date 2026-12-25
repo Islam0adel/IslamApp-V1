@@ -35,17 +35,21 @@ def _item():
 def test_sections_only_include_held_sections():
     sales = items_store.item_price_sections(PROFILE_SALES_ONLY)
     assert sales["sales"] == ["selling_price", "wholesale_price"]
-    # الأقسام التانية مش موجودة، أو موجودة بسعر البيع العلني فقط
-    assert "purchases" not in sales and "inventory" not in sales
+    # المشتريات مش موجودة، والجرد موجود بسعر البيع العلني فقط
+    assert "purchases" not in sales
+    assert sales.get("inventory") == ["selling_price"]
     assert sales.get("coding") == ["selling_price"]
 
     purchases = items_store.item_price_sections(PROFILE_PURCHASES_ONLY)
     assert purchases["purchases"] == ["wholesale_price"]
     assert purchases.get("coding") == ["selling_price"]
-    assert purchases.get("inventory") is None
+    # الجرد: سعر البيع علني (قرار إسلام: القسم يفضل زي ما هو)
+    assert purchases.get("inventory") == ["selling_price"]
 
     none = items_store.item_price_sections(PROFILE_NONE)
+    # الجرد بياخد سعر البيع العلني كمان (قرار إسلام: القسم زي ما هو)
     assert none == {"sales": ["selling_price"], "coding": ["selling_price"],
+                    "inventory": ["selling_price"],
                     "stock": ["selling_price"], "reports": ["selling_price"]}
 
 
@@ -56,9 +60,9 @@ def test_payload_prices_map_is_scoped():
         row, visible=items_store.visible_prices(PROFILE_SALES_ONLY),
         sections=sections)
     assert data["prices"]["sales"]["wholesale_price"] == 10.0
-    # المشتريات والجرد مش في الحمولة خالص
+    # المشتريات مش في الحمولة، والجرد بسعر البيع العلني
     assert "purchases" not in data["prices"]
-    assert "inventory" not in data["prices"]
+    assert data["prices"]["inventory"] == {"selling_price": 25.0}
     # التكويد: سعر البيع العلني بس، من غير أي سعر تكلفة
     assert data["prices"]["coding"] == {"selling_price": 25.0}
 
@@ -78,8 +82,8 @@ def test_broadcast_map_is_stripped_per_recipient():
     stripped = _strip_payload_for_profile(
         PROFILE_PURCHASES_ONLY, "coding", dict(payload["data"]))
     assert set(stripped["prices"]) == {
-        "purchases", "coding", "stock", "sales", "reports"}
-    assert "inventory" not in stripped["prices"]
+        "purchases", "coding", "stock", "sales", "reports", "inventory"}
+    assert stripped["prices"]["inventory"] == {"selling_price": 25.0}
     assert stripped["prices"]["coding"] == {"selling_price": 25.0}
     assert stripped["prices"]["sales"] == {"selling_price": 25.0}
     # سعر التكلفة وصل من قسم المشتريات اللي بيملكه بس

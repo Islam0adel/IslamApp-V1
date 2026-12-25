@@ -7,7 +7,7 @@ NO_COST = {
 }
 COST_HOLDER = {
     "role": "employee", "company_code": "C1",
-    "permissions": {"التكويد": {"اضافة صنف": True, "سعر الشراء": True}},
+    "permissions": {"التكويد": {"اضافة صنف": True, "عرض سعر الجملة": True}},
 }
 
 DERIVED = (

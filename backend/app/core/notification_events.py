@@ -62,6 +62,9 @@ _SECTION_MAP = {
     "settlement": ("settlements", "التسويات"),
     "coding": ("coding", "التكويد"),
     "code_defaults": ("code_defaults", "الكود الافتراضى"),
+    # أنواع التسعير بتتبع صلاحية التكويد (البث suppress_notification
+    # فمفيش إشعار، المطلوب بس إن الحدث يوصل لأصحاب حق التكويد)
+    "price_types": ("coding", "التكويد"),
     "inventory": ("inventory", "الجرد"),
     "sale": ("sales", "المبيعات"),
     "sale_return": ("sales_returns", "مرتجعات المبيعات"),

@@ -12,6 +12,7 @@ import 'supplier_service.dart';
 import 'hr_service.dart';
 import 'employee_service.dart';
 import 'form_draft_store.dart';
+import 'price_types_service.dart';
 
 // خدمة إعادة ضبط البيانات المحلية للشركة
 class ResetDataService {
@@ -244,6 +245,13 @@ class ResetDataService {
     });
   }
 
+  // يمسح كاش أنواع التسعير وإعداد «السعر المعروض» للشركة
+  Future<void> resetPriceTypes(String companyCode) async {
+    return CachePartitions.run(() async {
+      await PriceTypesService.instance.clearCompany(companyCode);
+    });
+  }
+
   // ============================================================
   // إعادة تعيين الكل
   // ============================================================
@@ -255,6 +263,7 @@ class ResetDataService {
       await resetInventory(companyCode);
       await resetSupplier(companyCode);
       await resetHR(companyCode);
+      await resetPriceTypes(companyCode);
       await TreasuryTransferService().reset(companyCode);
       // كل مسودات الشركة بعد إعادة الضبط الكامل
       await FormDraftStore.clearCompany(companyCode);

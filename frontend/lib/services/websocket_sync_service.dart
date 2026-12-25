@@ -16,6 +16,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'daily_service.dart';
 import '../core/constants.dart';
 import 'code_defaults_service.dart';
+import 'price_types_service.dart';
 import 'notifications_service.dart';
 
 // خدمة مزامنة WebSocket: تستقبل الأحداث وتحدّث الذاكرة المحلية
@@ -504,6 +505,12 @@ class WebSocketSyncService {
           if (generation != _connectGeneration || !authorizationReady) return;
           _directoryChanged();
           if (!wasConnected) onConnected?.call();
+          // ملاحظة (قرار إسلام ٢٥ ديسمبر): ممنوع أي تحميل كتالوج كامل بعد
+          // الرجوع من أوفلاين/قفل — المزامنة التزايدية بالكيرسور هي المسار.
+          // تعديلات أنواع التسعير اللي اتعملت أوفلاين تترفع مع الرجوع
+          if (!wasConnected) {
+            unawaited(PriceTypesService.instance.flushPending(confirmedCompany));
+          }
         }()
             .catchError((Object error) {
           print('⚠️ Reconnect reconciliation failed: $error');
@@ -701,6 +708,14 @@ class WebSocketSyncService {
 
         case 'code_defaults':
           CodeDefaultsService.instance.applyBroadcast(payload);
+          break;
+
+        // ======================================================
+        // تكويد التسعير: أنواع الأسعار والسعر المعروض لكل صفحة
+        // ======================================================
+
+        case 'price_types':
+          PriceTypesService.instance.applyBroadcast(payload);
           break;
 
         // ======================================================

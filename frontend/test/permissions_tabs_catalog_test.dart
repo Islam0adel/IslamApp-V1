@@ -10,7 +10,8 @@ void main() {
     final catalog = emptyPermissionCatalog();
     final sections = permissionSectionsForDisplay();
     expect(sections.length, catalog.length);
-    expect(sections.length, 17);
+    // ١٨ بعد إضافة قسم «تكويد التسعير» (٢٥ ديسمبر)
+    expect(sections.length, 18);
     expect(sections.toSet(), catalog.keys.toSet());
     // الترتيب الحالي محفوظ: الأول حركة الخزينة والآخر إدارة المستخدمين
     expect(sections.first, 'حركة الخزينة');

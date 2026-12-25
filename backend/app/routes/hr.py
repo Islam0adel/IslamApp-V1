@@ -1290,6 +1290,7 @@ def serialize_employee_settings(
         "default_check_in": doc.default_check_in or "09:00",
         "default_check_out": doc.default_check_out or "17:00",
         "flexible_hours": bool(doc.flexible_hours),
+        "work_hours": int(doc.work_hours or 9),
         "delay_rules": doc.delay_rules or {},
         "use_fixed_month_days": bool(doc.use_fixed_month_days),
         "updated_at": (
@@ -1423,6 +1424,7 @@ async def get_employee_settings(
                 "default_check_in": "09:00",
                 "default_check_out": "17:00",
                 "flexible_hours": False,
+                "work_hours": 9,
                 "delay_rules": {},
                 "use_fixed_month_days": True,
             }
@@ -1441,6 +1443,19 @@ async def get_employee_settings(
 #
 # POST — مش بيتعارض مع GET routes، فترتيبه مش مهم
 # ------------------------------------------------------------
+
+
+def _clamp_work_hours(value) -> int:
+    """ساعات العمل اليومية: ٩ افتراضيًا، ومحصورة بين ١ و٢٤."""
+    try:
+        hours = int(value)
+    except (TypeError, ValueError):
+        return 9
+    if hours < 1:
+        return 1
+    if hours > 24:
+        return 24
+    return hours
 
 
 # مسار حفظ إعدادات موظف (يوم الإجازة والجدول والخصومات)
@@ -1479,6 +1494,19 @@ async def save_employee_settings(
             existing.default_check_in = data.default_check_in or "09:00"
             existing.default_check_out = data.default_check_out or "17:00"
             existing.flexible_hours = data.flexible_hours or False
+            # ساعات العمل: ١..٢٤ (نفس قيد الواجهة)، وتغييرها محتاج
+            # مفتاح «مواعيد العمل» بالتحديد — مش أي مفتاح من مفاتيح الراوت.
+            _new_work_hours = _clamp_work_hours(data.work_hours)
+            if _new_work_hours != int(existing.work_hours or 9):
+                if not _hr_has(_profile, "canEditWorkSchedule"):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=(
+                            "تغيير ساعات العمل اليومية يتطلب صلاحية "
+                            "تعديل مواعيد العمل"
+                        ),
+                    )
+            existing.work_hours = _new_work_hours
             existing.delay_rules = data.delay_rules or {}
             existing.use_fixed_month_days = (
                 data.use_fixed_month_days
@@ -1504,6 +1532,7 @@ async def save_employee_settings(
                 default_check_in=data.default_check_in or "09:00",
                 default_check_out=data.default_check_out or "17:00",
                 flexible_hours=data.flexible_hours or False,
+                work_hours=_clamp_work_hours(data.work_hours),
                 delay_rules=data.delay_rules or {},
                 use_fixed_month_days=(
                     data.use_fixed_month_days

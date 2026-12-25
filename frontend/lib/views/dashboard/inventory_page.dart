@@ -733,7 +733,10 @@ class _InventoryPageState extends State<InventoryPage> {
                     ? parsed.quantity.toInt().toString()
                     : parsed.quantity.toString();
           }
-          _controllers[index][0].text = parsed.itemCode;
+          // ما نعيدش كتابة خانة الكود وانت بتكتب: النص اللي كتبه المستخدم
+          // يفضل زي ما هو (زي المبيعات)، وكود الصنف للبحث/الحفظ في
+          // _items[index].code بس. إعادة الكتابة كانت بتعيد المؤشر
+          // فيتمسح آخر رقم ويتكتب تاني.
         });
       }
 

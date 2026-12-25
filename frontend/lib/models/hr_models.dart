@@ -502,6 +502,9 @@ class HREmployeeSettingsModel {
 
   /// مرونة المواعيد: لو true، حساب الحضور بالمدة مش بالتوقيت
   final bool flexibleHours;
+
+  /// ساعات العمل اليومية (٩ افتراضيًا) — مدة اليوم المتوقعة
+  final int workHours;
   final bool useFixedMonthDays;
 
   /// قواعد التأخير والغياب
@@ -517,6 +520,7 @@ class HREmployeeSettingsModel {
     this.defaultCheckIn = '09:00',
     this.defaultCheckOut = '17:00',
     this.flexibleHours = false,
+    this.workHours = 9,
     this.useFixedMonthDays = true,
     Map<String, double>? delayRules,
   }) : delayRules = delayRules ?? Map.from(HRConstants.defaultDelayRules);
@@ -547,6 +551,7 @@ class HREmployeeSettingsModel {
       defaultCheckIn: map['default_check_in']?.toString() ?? '09:00',
       defaultCheckOut: map['default_check_out']?.toString() ?? '17:00',
       flexibleHours: _toBool(map['flexible_hours']),
+      workHours: _toIntNullable(map['work_hours']) ?? 9,
       useFixedMonthDays: map['use_fixed_month_days'] == null
           ? true
           : _toBool(map['use_fixed_month_days']),
@@ -565,6 +570,7 @@ class HREmployeeSettingsModel {
       'default_check_in': defaultCheckIn,
       'default_check_out': defaultCheckOut,
       'flexible_hours': flexibleHours,
+      'work_hours': workHours,
       'use_fixed_month_days': useFixedMonthDays,
       'delay_rules': delayRules,
     };
@@ -581,6 +587,7 @@ class HREmployeeSettingsModel {
     String? defaultCheckIn,
     String? defaultCheckOut,
     bool? flexibleHours,
+    int? workHours,
     bool? useFixedMonthDays,
     Map<String, double>? delayRules,
   }) {
@@ -594,6 +601,7 @@ class HREmployeeSettingsModel {
       defaultCheckIn: defaultCheckIn ?? this.defaultCheckIn,
       defaultCheckOut: defaultCheckOut ?? this.defaultCheckOut,
       flexibleHours: flexibleHours ?? this.flexibleHours,
+      workHours: workHours ?? this.workHours,
       useFixedMonthDays: useFixedMonthDays ?? this.useFixedMonthDays,
       delayRules: delayRules ?? Map.from(this.delayRules),
     );

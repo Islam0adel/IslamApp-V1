@@ -32,6 +32,9 @@ def request(data, kind='sales', **changes):
     key='إضافة تحصيل' if kind=='customer-payments' else 'إضافة'
     profile={'uid':'owner','company_code':'C1','role':'employee','company_policy_active':True,
              'allowed_branches':['B1'],'permissions':{category:{key:True}}}
+    if kind=='returns':
+        # مرتجع بدون فاتورة يحتاج صلاحية صريحة (البرنامج هو الصح)
+        profile['permissions'][category]['قبول المرتجع بدون فاتورة']=True
     profile.update(changes)
     async def body(): return copy.deepcopy(data)
     return SimpleNamespace(state=SimpleNamespace(auth_user=profile),json=body)

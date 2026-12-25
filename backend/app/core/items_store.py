@@ -366,11 +366,22 @@ def _section_prices(doc, sections) -> dict:
     return out
 
 
+def expand_price_show(show, price_keys=None) -> set:
+    """القناع الموحّد لأسعار الصنف: أنواع الشركة الإضافية تتبع مفتاح
+    التكلفة (تظهر لمين يشوف سعر الجملة). يستخدمه serialize_item
+    وقناع البث في sync.py — منطق واحد في مكان واحد."""
+    result = set(show or ())
+    if "wholesale_price" in result and price_keys:
+        result |= {k for k in price_keys if k not in PRICE_FIELDS}
+    return result
+
+
 def serialize_item(
     doc: Item,
     action: str | None = None,
     visible=None,
     sections=None,
+    price_keys=None,
 ):
     """نفس شكل رد التكويد القديم بالحرف + الوحدة والأسعار الجديدة،
     حتى تقرأ الشاشات القديمة والجديدة نفس الشكل.
@@ -438,6 +449,51 @@ def serialize_item(
     # فوق تفضل للأجهزة القديمة (مقصورة على الأقسام اللي المستخدم مالكها).
     if sections is not None:
         data["prices"] = _section_prices(doc, sections)
+
+    # أنواع التسعير من تكويد التسعير: القيمة لكل نوع ظاهر للمستخدم،
+    # والفرق والنسبة لكل نوع إضافي مقابل سعر الجملة (نفس معادلة النظام).
+    if price_keys:
+        from app.core.price_types import item_price_value
+
+        # أنواع الشركة الإضافية بتورث مفتاح التكلفة (نفس القناع المشترك)
+        show = expand_price_show(show, price_keys)
+
+        base = getattr(doc, "wholesale_price", None)
+        values = {}
+        derived = {}
+        for key in price_keys:
+            value = item_price_value(doc, key)
+            visible_key = key in show
+            values[key] = value if visible_key else None
+            if key in ("selling_price", "wholesale_price"):
+                continue
+            # الفرق والنسبة مشتقان من سعر الجملة: ما يتحسبوش لنوع مقنّع،
+            # ولا لمين سعر الجملة نفسه مش ظاهر له (وإلا يتحسب عكسيًا)
+            if (
+                not visible_key
+                or "wholesale_price" not in show
+                or value is None
+                or base is None
+            ):
+                derived[key] = {"diff": None, "pct": None}
+                continue
+            diff = float(value) - float(base)
+            derived[key] = {
+                "diff": diff,
+                "pct": None if float(value) == 0.0
+                else diff / float(value) * 100.0,
+            }
+        data["price_values"] = values
+        data["price_derived"] = derived
+
+        # شاشة التكويد بتقرا prices.coding: نضيف فيها أنواع الشركة
+        # الظاهرة للمستخدم (نفس القناع) عشان الصنف يفتح بقيمه ويتعدل.
+        coding_row = (data.get("prices") or {}).get("coding")
+        if isinstance(coding_row, dict):
+            for key, value in values.items():
+                if key in ("selling_price", "wholesale_price"):
+                    continue
+                coding_row[key] = value
 
     if action is not None:
         data["action"] = action
@@ -546,17 +602,73 @@ async def save_item(db, data, profile: dict) -> dict:
                     if _new_price is None:
                         continue
                     setattr(existing, _field, _new_price)
+                    # العمود هو المصدر: نشيل أي نسخة قديمة من prices_json
+                    _mirror = dict(existing.prices_json or {})
+                    if _field in _mirror:
+                        _mirror.pop(_field, None)
+                        existing.prices_json = _mirror or None
 
                 # المسح الصريح (زرار «مسح السعر»): إشارة منفصلة عن NULL،
                 # ومحتاج مفتاح تعديل أسعار التكويد — مش حق العرض
                 if section_may_edit_prices("coding", profile):
-                    for _field in getattr(
-                            data, "clear_price_fields", None) or []:
-                        if _field in ITEM_NULL_PRICE_FIELDS:
-                            setattr(existing, _field, None)
+                    _cleared = [
+                        str(_f) for _f in (
+                            getattr(data, "clear_price_fields", None) or []
+                        )
+                    ]
+                    if _cleared:
+                        _prices_now = dict(existing.prices_json or {})
+                        _touched = False
+                        _seen = visible_prices(profile)
+                        for _field in _cleared:
+                            # المسح بيتطلب رؤية السعر نفسه (مش التعديل بس).
+                            # النوع المضاف مالهوش مفتاح رؤية: يتبع مفتاح
+                            # التكلفة (نفس قاعدة show |= extra_keys).
+                            _may_see = _field in _seen or (
+                                _field not in ITEM_NULL_PRICE_FIELDS
+                                and "wholesale_price" in _seen
+                            )
+                            if not _may_see:
+                                continue
+                            if _field in ITEM_NULL_PRICE_FIELDS:
+                                setattr(existing, _field, None)
+                            if _field in _prices_now:
+                                _prices_now.pop(_field, None)
+                                _touched = True
+                        if _touched:
+                            existing.prices_json = _prices_now or None
 
             if _provided(data, "selling_price"):
                 existing.selling_price = _value(data, "selling_price", 0.0)
+
+            # أنواع التسعير الإضافية: نفس شرط نص الجملة/عرض خاص
+            # (مفتاح التكلفة + مفتاح تعديل الأسعار)
+            _extra_prices = getattr(data, "prices", None)
+            if isinstance(_extra_prices, dict) and _may_costs and _may_edit_prices:
+                from app.core.price_types import set_item_price_value
+                _data_prices = dict(existing.prices_json or {})
+                for _key, _raw in _extra_prices.items():
+                    _key = str(_key)
+                    if _key in ("selling_price", "wholesale_price"):
+                        continue
+                    if _raw is None:
+                        _data_prices.pop(_key, None)
+                        # العمود القديم يتزامن مع prices_json (مصدر واحد
+                        # للشاشات القديمة اللي بتقرأه)
+                        if _key in ITEM_NULL_PRICE_FIELDS:
+                            setattr(existing, _key, None)
+                        continue
+                    try:
+                        _value_float = float(_raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if _key in ITEM_NULL_PRICE_FIELDS:
+                        # مصدرها العمود فقط — مش بنكررها في prices_json
+                        setattr(existing, _key, _value_float)
+                        _data_prices.pop(_key, None)
+                        continue
+                    _data_prices[_key] = _value_float
+                existing.prices_json = _data_prices or None
 
             if _may_costs:
                 if _provided(data, "profit_margin"):
@@ -604,13 +716,28 @@ async def save_item(db, data, profile: dict) -> dict:
                     else 0.0
                 ),
                 half_wholesale_price=(
-                    _value(data, "half_wholesale_price", None)
+                    _new_price_value(data, "half_wholesale_price")
                     if (_may_costs and _may_edit_prices)
                     else None
                 ),
                 offer_price=(
-                    _value(data, "offer_price", None)
+                    _new_price_value(data, "offer_price")
                     if (_may_costs and _may_edit_prices)
+                    else None
+                ),
+                prices_json=(
+                    {
+                        str(key): float(value)
+                        for key, value in (
+                            getattr(data, "prices", None) or {}).items()
+                        if value is not None
+                        and str(key) not in (
+                            "selling_price", "wholesale_price",
+                            *ITEM_NULL_PRICE_FIELDS,
+                        )
+                    }
+                    if (_may_costs and _may_edit_prices
+                        and isinstance(getattr(data, "prices", None), dict))
                     else None
                 ),
                 profit_margin=(
@@ -642,13 +769,28 @@ async def save_item(db, data, profile: dict) -> dict:
         # WebSocket: نفس نوع حدث التكويد عشان كل الأجهزة
         # (القديمة والجديدة) تعرف تحدّث كتالوج الأصناف
         # ------------------------------------------------------
+        # أنواع التسعير بتتبعت مع البث (نفس اللي الكتالوج بيبعته)،
+        # والقناع بيحصل لكل مستلم على حدة في طبقة الـWebSocket
+        # (_strip_payload_for_profile) — ممنوع سعر مش مسموح يوصل لحد.
+        from app.core.price_types import active_price_keys
+
+        # فشل قراءة الأنواع ما يفشّلش الحفظ: البث بيتشال منه الجزء ده بس
+        try:
+            _price_keys = await active_price_keys(db, company_code)
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ تعذر قراءة أنواع التسعير للبث | {exc}")
+            _price_keys = None
         await manager.broadcast(
             company_code,
             {
                 "type": "coding",
                 "action": action,
-                "data": serialize_item(row, action=action,
-                                       sections=all_price_sections()),
+                "data": serialize_item(
+                    row,
+                    action=action,
+                    sections=all_price_sections(),
+                    price_keys=_price_keys,
+                ),
             },
         )
 
@@ -690,6 +832,25 @@ async def save_item(db, data, profile: dict) -> dict:
         )
 
 
+def _new_price_value(data, field: str):
+    """قيمة سعر عند الإضافة: الحقل المسطّح أولًا، وإلا من data.prices.
+
+    (عميل جديد ممكن يبعت prices بس — والعمود هو المصدر الوحيد للاتنين.)
+    """
+    value = _value(data, field, None)
+    if value is not None:
+        return value
+    prices = getattr(data, "prices", None)
+    if isinstance(prices, dict):
+        raw = prices.get(field)
+        if raw is not None:
+            try:
+                return float(raw)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 # ============================================================
 # 2. قائمة الأصناف
 # ============================================================
@@ -700,6 +861,7 @@ async def list_items(
     company_code: str,
     visible=None,
     sections=None,
+    price_keys=None,
 ) -> list[dict]:
     stmt = (
         select(Item)
@@ -712,7 +874,8 @@ async def list_items(
     docs = (await db.execute(stmt)).scalars().all()
 
     results = [
-        serialize_item(doc, visible=visible, sections=sections)
+        serialize_item(doc, visible=visible, sections=sections,
+                       price_keys=price_keys)
         for doc in docs
     ]
 
@@ -853,6 +1016,7 @@ async def items_changes(
     since_dt: datetime.datetime,
     visible=None,
     sections=None,
+    price_keys=None,
 ) -> list[dict]:
     stmt = (
         select(Item)
@@ -869,7 +1033,7 @@ async def items_changes(
         action = "delete" if doc.is_deleted else "update"
         results.append(
             serialize_item(doc, action=action, visible=visible,
-                           sections=sections)
+                           sections=sections, price_keys=price_keys)
         )
     return results
 
@@ -908,6 +1072,7 @@ async def add_or_reactivate_item(
             existing.selling_price = 0.0
             existing.half_wholesale_price = None
             existing.offer_price = None
+            existing.prices_json = None
             existing.profit_margin = 0.0
             existing.profit_percent = 0.0
             existing.cost_pending = True

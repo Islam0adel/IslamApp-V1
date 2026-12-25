@@ -9,7 +9,8 @@ from app.routes import hr
 @pytest.mark.parametrize('own',[False,True])
 def test_branch_report_financial_fields_require_salary_right(salary,own,tmp_path,monkeypatch):
     async def calculate(**kwargs):
-        return {'net_salary':112.0,'base_pay':110.0,'present_days':12,'future_financial_value':555.0}
+        return {'net_salary':112.0,'base_pay':110.0,'present_days':12,
+                'window_days':30,'future_financial_value':555.0}
     monkeypatch.setattr(hr,'calculate_salary',calculate)
     async def run():
         async with notification_db(tmp_path,monkeypatch) as factory:
@@ -76,7 +77,8 @@ def test_personal_exception_does_not_expand_a_branch_aggregate(tmp_path,monkeypa
 
 
 def test_legacy_admin_branch_report_keeps_existing_role_policy(tmp_path,monkeypatch):
-    async def calculate(**kwargs):return {'net_salary':112.0}
+    # الموظف خارج نافذة الشهر لا يُحسب، فالمحاكاة لازم تدي window_days
+    async def calculate(**kwargs):return {'net_salary':112.0,'window_days':30}
     monkeypatch.setattr(hr,'calculate_salary',calculate)
     async def run():
         async with notification_db(tmp_path,monkeypatch) as factory:

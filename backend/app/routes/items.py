@@ -44,7 +44,9 @@ async def list_items_route(
     visible = visible_prices(request.state.auth_user)
     sections = item_price_sections(request.state.auth_user)
     try:
-        return await list_items(db, company_code, visible, sections)
+        from app.core.price_types import active_price_keys
+        return await list_items(db, company_code, visible, sections,
+                                await active_price_keys(db, company_code))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -100,9 +102,11 @@ async def items_changes_route(
             since_dt = since_dt.astimezone(datetime.timezone.utc)
             since_dt = since_dt.replace(tzinfo=None)
 
+        from app.core.price_types import active_price_keys
         return await items_changes(
             db, company_code, since_dt, visible,
             item_price_sections(request.state.auth_user),
+            await active_price_keys(db, company_code),
         )
 
     except ValueError:
