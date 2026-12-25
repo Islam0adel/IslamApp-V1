@@ -37,6 +37,22 @@ class DailyService {
   // ============================================================
 
   // يحسب ملخص اليومية محليًا
+  /// مفتاح أرصدة؟ (كود الشركة ثم all أو كود الفرع)
+  static bool isBalanceKey(dynamic key) =>
+      key is String && key.contains('_balances_');
+
+  // هل خريطة الأرصدة الجديدة زي المحفوظة؟
+  static bool _sameBalances(dynamic previous, Map<String, double> next) {
+    if (previous is! Map) return false;
+    if (previous.length != next.length) return false;
+    for (final entry in next.entries) {
+      final raw = previous[entry.key];
+      final old = raw is num ? raw.toDouble() : double.tryParse('${raw ?? ''}');
+      if (old == null || (old - entry.value).abs() > 0.0000001) return false;
+    }
+    return true;
+  }
+
   Future<Map<String, dynamic>> getDailySummaryLocal(
     String companyCode, {
     String? branchCode,
@@ -201,10 +217,15 @@ class DailyService {
             ? "${companyCode}_balances_all"
             : "${companyCode}_balances_${branchCode}";
 
-        await _transactionBox.put(
-          balanceKey,
-          treasuryBalances,
-        );
+        // ما نكتبش لو القيمة زي المحفوظة: كل put بيبعت إشعار لكل
+        // مستمع على البوكس، وده كان بيولّد إعادة تحميل بلا تغيير
+        final previous = _transactionBox.get(balanceKey);
+        if (!_sameBalances(previous, treasuryBalances)) {
+          await _transactionBox.put(
+            balanceKey,
+            treasuryBalances,
+          );
+        }
 
         return {
           "status": "success",

@@ -57,9 +57,9 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
 
 // يستجيب لتغيّر المبلغ
   void _onAmountChanged() {
-    if (mounted) {
-      setState(() {});
-    }
+    // الأرصدة الحية بس هي اللي بتتأثر بالمبلغ: نبلّغ كارت الأرصدة
+    // من غير إعادة بناء الصفحة كلها
+    _balanceTick.value++;
   }
 
   final _statementController = TextEditingController();
@@ -68,6 +68,10 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
   StreamSubscription<BoxEvent>? _treasuryEffectsSubscription;
   bool _isLoading = false;
   bool _isUpdating = false; // ✅ متغير علم لمنع التحديث المتكرر
+  // أول تحميل خلص: السبينر الكامل يظهر في الأول بس
+  bool _initialLoadDone = false;
+  // تنبيه موجّه لكارت الأرصدة: تغيير المبلغ يحدّث الأرصدة بدون rebuild للصفحة
+  final ValueNotifier<int> _balanceTick = ValueNotifier<int>(0);
 
   bool _saveBusy = false;
   bool _restoringJournal = true;
@@ -130,12 +134,15 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
       });
     } catch (_) {}
     WidgetsBinding.instance.addObserver(this); // ✅ إضافة المراقب
-    _amountController.addListener(() => setState(() {}));
+    _amountController.addListener(_onAmountChanged);
     _draft.bind([_amountController, _statementController, _dateController]);
 
     _loadInitialData();
     _journalSub =
-        CachePartitions.box('daily_transactions_box').watch().listen((_) {
+        CachePartitions.box('daily_transactions_box').watch().listen((event) {
+      // مفاتيح الأرصدة بتتكتب في نفس البوكس؛ مش صفوف يومية، فتحديثها
+      // ما يعملش إعادة تحميل (وإلا بندور في حلقة: تحميل → كتابة أرصدة → تحميل)
+      if (DailyService.isBalanceKey(event.key)) return;
       _journalDebounce?.cancel();
       _journalDebounce = Timer(
           const Duration(milliseconds: 400), _onJournalBoxChanged);
@@ -186,14 +193,26 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
 
         if (!mounted) return;
 
+        final next = Map<String, double>.from(summary['balances'] ?? {});
+        // نفس القيم: مفيش داعي لإعادة بناء
+        if (_sameBalances(_treasuryBalances, next)) return;
         setState(() {
-          _treasuryBalances =
-              Map<String, double>.from(summary['balances'] ?? {});
+          _treasuryBalances = next;
         });
       } catch (e) {
         print("❌ خطأ في تحديث الأرصدة: $e");
       }
     });
+  }
+
+  // هل الخريطتين بنفس القيم؟ (لمنع إعادة بناء بلا تغيير)
+  static bool _sameBalances(Map<String, double> a, Map<String, double> b) {
+    if (a.length != b.length) return false;
+    for (final entry in b.entries) {
+      final old = a[entry.key];
+      if (old == null || (old - entry.value).abs() > 0.0000001) return false;
+    }
+    return true;
   }
 
   // يحرّر الموارد المستخدمة عند إغلاق الشاشة
@@ -218,6 +237,7 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
     _ownerSubscription?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _amountController.removeListener(_onAmountChanged);
+    _balanceTick.dispose();
     _amountController.dispose();
     _statementController.dispose();
     _dateController.dispose();
@@ -502,6 +522,12 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
           _isUpdating = false;
         });
         print("خطأ في جلب البيانات الافتتاحية: $e");
+      } finally {
+        // العلم ما يفضلش مرفوع لو الحساب اتغير أو الصفحة اتقفلت وسط التحميل
+        _isUpdating = false;
+        if (mounted && !_initialLoadDone) {
+          setState(() => _initialLoadDone = true);
+        }
       }
     });
   }
@@ -635,7 +661,7 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
             ),
           ),
           child: SafeArea(
-            child: _isLoading
+            child: _isLoading && !_initialLoadDone
                 ? Center(
                     child: CircularProgressIndicator(
                         color: AppTheme.textMainFor(context)))
@@ -717,7 +743,10 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
   Widget _buildDynamicBalancesGrid() {
     if (_treasuries.isEmpty) return const SizedBox.shrink();
 
-    return LayoutBuilder(
+    // الكارت بيعيد بناء نفسه لما المبلغ يتغير، مش الصفحة كلها
+    return ValueListenableBuilder<int>(
+        valueListenable: _balanceTick,
+        builder: (context, _, __) => LayoutBuilder(
       builder: (context, constraints) {
         double availableWidth = constraints.maxWidth;
         if (availableWidth <= 0) return const SizedBox.shrink();
@@ -796,7 +825,7 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
           }).toList(),
         );
       },
-    );
+    ));
   }
 
   // يبني نموذج الإدخال

@@ -243,24 +243,33 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   // ───────────────────────── دورة الحياة ─────────────────────────
-  // اشتراك صندوق المبيعات: فاتورة من جهاز آخر تظهر بدون إعادة تحميل
-  StreamSubscription? _salesBoxSub;
-  Timer? _salesBoxDebounce;
-
   // يهيّئ حالة الشاشة عند إنشائها
   @override
   void initState() {
     super.initState();
+    // مفاتيح الكتالوج بس (اللي القوائم بتقرأها): أي مفتاح تاني ما يعملش حاجة
     _catalogSubscription = CachePartitions.box('coding_box')
         .watch()
-        .listen((_) => _onCatalogChanged());
-    _salesBoxSub =
-        CachePartitions.box('sales_box').watch().listen((_) {
-      _salesBoxDebounce?.cancel();
-      _salesBoxDebounce = Timer(
-          const Duration(milliseconds: 400), _onSalesBoxChanged);
+        .listen((event) {
+      if (!_isCatalogKey(event.key)) return;
+      _onCatalogChanged();
     });
     _load();
+  }
+
+  // مفاتيح الكتالوج اللي الشاشة بتقرأها (مش صفوف بيانات ولا مفاتيح مشتقة)
+  bool _isCatalogKey(dynamic key) {
+    final text = key?.toString() ?? '';
+    if (text.isEmpty) return false;
+    const suffixes = [
+      '_branches',
+      '_customers',
+      '_items',
+      '_payment_methods',
+      '_safes',
+      '_employees',
+    ];
+    return suffixes.any(text.endsWith) && text.startsWith(widget.companyCode);
   }
 
   // يحدّث القوائم عند تغيّر الكتالوج
@@ -308,8 +317,6 @@ class _SalesPageState extends State<SalesPage> {
     for (final p in _payments) {
       p.dispose();
     }
-    _salesBoxSub?.cancel();
-    _salesBoxDebounce?.cancel();
     super.dispose();
   }
 
@@ -330,15 +337,6 @@ class _SalesPageState extends State<SalesPage> {
   }
 
   // يحمّل بيانات الشاشة
-  // يتفاعل مع تغيير صندوق المبيعات من جهاز آخر
-  void _onSalesBoxChanged() {
-    if (!mounted) return;
-    if (ModalRoute.of(context)?.isCurrent != true) return;
-    // ما نعيدش التحميل لو فيه سطور مدخلة (نموذج مفتوح)
-    if (_lines.isNotEmpty) return;
-    unawaited(_load());
-  }
-
   Future<void> _load() async {
     return CachePartitions.run(() async {
       final company = widget.companyCode;

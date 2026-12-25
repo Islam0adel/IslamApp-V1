@@ -3,6 +3,7 @@ import '../../services/code_defaults_service.dart';
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 import '../../services/page_defaults_service.dart';
+import '../../services/item_catalog_merge.dart';
 import '../../services/item_price.dart';
 import '../../services/item_code_reader.dart';
 
@@ -100,11 +101,15 @@ class _InventoryPageState extends State<InventoryPage> {
         if (mounted) setState(() {});
       });
     });
+    // كتالوج الأصناف بس (مفتاح واحد معروف): بنطبّق الصنف اللي اتغير
+    // على القايمة المحلية، بدون إعادة تحميل ولا قراءة البوكس كله
     _inventoryBoxSub =
-        CachePartitions.box('inventory_box').watch().listen((_) {
+        CachePartitions.box('coding_box').watch().listen((event) {
+      if (!isItemsCatalogKey(event.key, widget.companyCode)) return;
       _inventoryBoxDebounce?.cancel();
-      _inventoryBoxDebounce = Timer(
-          const Duration(milliseconds: 400), _onInventoryBoxChanged);
+      _inventoryBoxDebounce = Timer(const Duration(milliseconds: 400), () {
+        _onItemsCatalogChanged(event.value);
+      });
     });
   }
 
@@ -343,10 +348,24 @@ class _InventoryPageState extends State<InventoryPage> {
 // تحميل قائمة الأصناف للاقتراحات (من التكويد)
 // ============================================================
 // يحمّل قائمة الأصناف للبحث
-  // يتفاعل مع تغيير صندوق الجرد من جهاز آخر
-  void _onInventoryBoxChanged() {
+  // تغيّر كتالوج الأصناف من جهاز آخر: نحدّث الصنف اللي اتغير بس
+  void _onItemsCatalogChanged(dynamic raw) {
     if (!mounted || _isSaving) return;
-    unawaited(_loadItemsLookup());
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    // ما نلمسش قايمة الأصناف وفيه كتابة في النموذج
+    if (_draftControllers().any((c) => c.text.trim().isNotEmpty)) return;
+    _applyItemsCatalog(raw);
+  }
+
+  // يطبّق تغيير الكتالوج على _itemsLookup: إضافة/تعديل/حذف الصنف المتأثر
+  void _applyItemsCatalog(dynamic raw) {
+    final incoming = itemLookupFromCatalog(
+      raw,
+      withSellingPrice: true,
+      price: (item, field) => catalogPriceField(item, field, 'inventory'),
+    );
+    if (!itemLookupChanged(_itemsLookup, incoming)) return; // مفيش تغيير حقيقي
+    setState(() => mergeItemLookup(_itemsLookup, incoming));
   }
 
   Future<void> _loadItemsLookup() async {
