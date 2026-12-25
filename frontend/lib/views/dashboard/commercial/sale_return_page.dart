@@ -865,6 +865,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
         child: ListView(padding: const EdgeInsets.all(16), children: [
           FormDraftBar(draft: _draft, onResolved: () => setState(() {})),
           DropdownButtonFormField<JMap>(
+            dropdownColor: AppTheme.dropdownBackground(context),
             initialValue: _sale,
             decoration: const InputDecoration(labelText: 'فاتورة البيع'),
             items: _sales
@@ -898,6 +899,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
             ),
             if (_sale == null) ...[
               DropdownButtonFormField<String>(
+                dropdownColor: AppTheme.dropdownBackground(context),
                 initialValue: _customers
                         .any((c) => '${c['code']}' == _customerCode)
                     ? _customerCode
@@ -934,6 +936,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
           ),
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(
+            dropdownColor: AppTheme.dropdownBackground(context),
             initialValue: _stores.any((store) => '${store['code']}' == _store)
                 ? _store
                 : null,
@@ -951,6 +954,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
           _buildReturnItemsTable(),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
+            dropdownColor: AppTheme.dropdownBackground(context),
             initialValue: _settlementMode,
             decoration:
                 const InputDecoration(labelText: 'طريقة تسوية قيمة المرتجع'),
@@ -975,6 +979,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
                       'رصيد العميل الآجل: ${money(_customerBalance)} · قيمة المرتجع: ${money(_returnTotal)} · تخصم من المديونية: ${money(_creditAmount)} · المردود من الخزينة: ${money(_refundAmount)}'),
                   if (_refundAmount > 0) ...[
                     DropdownButtonFormField<String>(
+                      dropdownColor: AppTheme.dropdownBackground(context),
                       initialValue: _methods
                               .any((method) => '${method['name']}' == _method)
                           ? _method
@@ -990,6 +995,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
                       onChanged: (value) => setState(() => _method = value),
                     ),
                     DropdownButtonFormField<String>(
+                      dropdownColor: AppTheme.dropdownBackground(context),
                       initialValue:
                           _safes.any((safe) => '${safe['name']}' == _safe)
                               ? _safe

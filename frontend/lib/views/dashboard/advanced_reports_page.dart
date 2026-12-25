@@ -1396,17 +1396,6 @@ class _AdvancedReportsPageState extends State<AdvancedReportsPage> {
         initialDate: isFrom ? _fromDate : _toDate,
         firstDate: DateTime(2020),
         lastDate: DateTime(2030),
-        builder: (context, child) => Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.dark(
-              primary: AppTheme.datePickerPrimary,
-              onPrimary: AppTheme.datePickerOnPrimary,
-              surface: AppTheme.datePickerSurface,
-              onSurface: AppTheme.datePickerOnSurface,
-            ),
-          ),
-          child: child!,
-        ),
       );
       if (picked != null) {
         setState(() {

@@ -191,8 +191,8 @@ class _SupplierPageState extends State<SupplierPage> {
       'add_to_store': _isAddToStore,
       'is_return': _isReturn,
       'add_to_coding': _isAddToCoding,
-      'default_unit': PageDefaultsService().valueOf(
-          widget.companyCode, 'code', 'unit'),
+      'default_unit':
+          CodeDefaultsService.instance.defaultUnit(widget.companyCode),
       'discount_pct': _discountPercentController.text,
       'discount_amount': _discountAmountController.text,
       'items': items,
@@ -1200,8 +1200,8 @@ class _SupplierPageState extends State<SupplierPage> {
           isAddToStore: _isAddToStore,
 
           isAddToCoding: _isAddToCoding,
-          defaultUnit: PageDefaultsService()
-              .valueOf(widget.companyCode, 'code', 'unit'),
+          defaultUnit:
+              CodeDefaultsService.instance.defaultUnit(widget.companyCode),
 
           employee:
               (widget.userName != null && widget.userName!.trim().isNotEmpty)

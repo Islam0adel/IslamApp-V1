@@ -908,6 +908,7 @@ class _SalesPageState extends State<SalesPage> {
   Widget _drop(String label, String? value, List<JMap> list,
           ValueChanged<String?> onChanged) =>
       DropdownButtonFormField<String>(
+        dropdownColor: AppTheme.dropdownBackground(context),
           isExpanded: true,
           style: _mini
               ? TextStyle(fontSize: 12, color: AppTheme.textMainFor(context))
@@ -931,6 +932,7 @@ class _SalesPageState extends State<SalesPage> {
         .toSet()
         .toList();
     return DropdownButtonFormField<String>(
+      dropdownColor: AppTheme.dropdownBackground(context),
         isExpanded: true,
         style: _mini
             ? TextStyle(fontSize: 12, color: AppTheme.textMainFor(context))
@@ -1482,6 +1484,7 @@ class _SalesPageState extends State<SalesPage> {
   Widget _payRow(int index) {
     final payment = _payments[index];
     final methodField = DropdownButtonFormField<String>(
+      dropdownColor: AppTheme.dropdownBackground(context),
       isExpanded: true,
       initialValue: _methods.any((item) => '${item['name']}' == payment.method)
           ? payment.method
@@ -1496,6 +1499,7 @@ class _SalesPageState extends State<SalesPage> {
       onChanged: (value) => setState(() => payment.method = value ?? ''),
     );
     final safeField = DropdownButtonFormField<String>(
+      dropdownColor: AppTheme.dropdownBackground(context),
       isExpanded: true,
       initialValue: _safes.any((item) => '${item['name']}' == payment.treasury)
           ? payment.treasury

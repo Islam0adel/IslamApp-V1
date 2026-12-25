@@ -11,6 +11,7 @@ import '../../services/permission_catalog.dart';
 import '../../services/company_permission_policy.dart';
 import '../../services/permissions_service.dart';
 import '../../services/read_authorization_snapshot.dart';
+import '../widgets/glass_card.dart';
 import '../widgets/permission_action_switch.dart';
 import 'company_users_page.dart';
 
@@ -413,7 +414,21 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
               changed(cleared) ? () => _change(() => update(cleared)) : null);
     }
 
-    return ExpansionTile(title: Text(title), children: [
+    return GlassCard(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
+        child: ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            iconColor: AppTheme.accentFor(context),
+            collapsedIconColor: AppTheme.textSoftFor(context),
+            title: Text(title,
+                style: TextStyle(
+                    color: AppTheme.textMainFor(context),
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14)),
+            children: [
       // نفس ترتيب شاشة الصلاحيات: قائمة الأقسام المشتركة من الكتالوج
       bulk({
         for (final section in permissionSectionsForDisplay())
@@ -450,7 +465,7 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
                     }).toList()
                   ]))
           .toList()
-    ]);
+    ]));
   }
 
   // يبني بطاقة المدير
@@ -556,7 +571,7 @@ class _CompanyPolicyReviewPageState extends State<CompanyPolicyReviewPage> {
       child: Scaffold(
           extendBodyBehindAppBar: true,
           appBar: AppBar(
-              backgroundColor: AppTheme.appBarBg,
+              backgroundColor: AppTheme.appBarBgGlass,
               elevation: 0,
               iconTheme: IconThemeData(color: AppTheme.textMainFor(context)),
               title: Text('مراجعة صلاحيات ${widget.companyName}',

@@ -1,5 +1,6 @@
 // frontend/lib/views/dashboard/commercial/customer_payments_page.dart
 import '../../../services/cache_partitions.dart';
+import '../../../core/theme.dart';
 import '../../../services/page_defaults_service.dart';
 import '../../widgets/transaction_date_field.dart';
 import 'package:flutter/material.dart';
@@ -236,6 +237,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
         ),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
+          dropdownColor: AppTheme.dropdownBackground(context),
             initialValue: _customers.any((c) => '${c['code']}' == _customer)
                 ? _customer
                 : null,
@@ -246,6 +248,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
                 .toList(),
             onChanged: (v) => setState(() => _customer = v)),
         DropdownButtonFormField<String>(
+          dropdownColor: AppTheme.dropdownBackground(context),
             initialValue: _branches.any((b) => '${b['code']}' == _branch)
                 ? _branch
                 : null,
@@ -260,6 +263,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(labelText: 'المبلغ المحصل')),
         DropdownButtonFormField<String>(
+          dropdownColor: AppTheme.dropdownBackground(context),
             initialValue:
                 _methods.any((m) => '${m['name']}' == _method) ? _method : null,
             decoration: const InputDecoration(labelText: 'طريقة الدفع'),
@@ -269,6 +273,7 @@ class _CustomerPaymentsPageState extends State<CustomerPaymentsPage> {
                 .toList(),
             onChanged: (v) => setState(() => _method = v)),
         DropdownButtonFormField<String>(
+          dropdownColor: AppTheme.dropdownBackground(context),
             initialValue:
                 _safes.any((s) => '${s['name']}' == _safe) ? _safe : null,
             decoration: const InputDecoration(labelText: 'الخزينة'),

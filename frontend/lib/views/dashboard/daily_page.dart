@@ -873,6 +873,7 @@ class _DailyPageState extends State<DailyPage> with WidgetsBindingObserver {
             ),
             if (_linkGoodsToSettlement)
               DropdownButtonFormField<String>(
+                dropdownColor: AppTheme.dropdownBackground(context),
                 initialValue: _supplierNames.contains(_selectedSupplierForGoods)
                     ? _selectedSupplierForGoods
                     : null,

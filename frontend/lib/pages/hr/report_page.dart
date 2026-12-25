@@ -783,6 +783,7 @@ class _HRReportPageState extends State<HRReportPage> {
       child: Padding(
         padding: const EdgeInsets.all(4),
         child: DropdownButtonFormField<EmployeeModel>(
+          dropdownColor: AppTheme.dropdownBackground(context),
           initialValue: _selectedEmployee,
           isExpanded: true,
           decoration: InputDecoration(

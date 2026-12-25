@@ -1126,6 +1126,7 @@ class _VacationsPageState extends State<VacationsPage>
           child: GlassCard(
             padding: const EdgeInsets.all(8),
             child: DropdownButtonFormField<EmployeeModel>(
+              dropdownColor: AppTheme.dropdownBackground(context),
               initialValue: _selectedEmployee,
               isExpanded: true,
               decoration: InputDecoration(
@@ -3292,6 +3293,7 @@ class _AddAdjustmentDialogState extends State<_AddAdjustmentDialog> {
             // النوع (مكافأة / سلفة)
             // ============================================
             DropdownButtonFormField<String>(
+              dropdownColor: AppTheme.dropdownBackground(context),
               initialValue: _type,
               decoration: InputDecoration(
                 labelText: 'النوع',

@@ -5,11 +5,11 @@ import '../../services/cache_partitions.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import '../../views/widgets/glass_card.dart';
+import '../../services/code_defaults_service.dart';
 import '../../services/coding_service.dart';
 import '../../models/coding_model.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../services/permissions_service.dart';
-import '../../services/page_defaults_service.dart';
 import '../../services/form_draft_store.dart';
 
 // امتداد يعيد أول عنصر أو null
@@ -79,6 +79,8 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    // الوحدة الافتراضية من إعداد الشركة في الكاش (قطعة/كيلو)
+    _unitValue = CodeDefaultsService.instance.defaultUnit(widget.companyCode);
     final rawBranches = CachePartitions.box('coding_box')
         .get('${widget.companyCode}_branches', defaultValue: []);
     if (rawBranches is List) {
@@ -391,6 +393,7 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
                                 if (_selectedCategory == "stores") ...[
                                   const SizedBox(height: 10),
                                   DropdownButtonFormField<String>(
+                                    dropdownColor: AppTheme.dropdownBackground(context),
                                     initialValue: _storeBranches.any((e) =>
                                             e['code'] == _selectedStoreBranch)
                                         ? _selectedStoreBranch
@@ -1134,10 +1137,8 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
     _halfWholesalePriceController.clear();
     _offerPriceController.clear();
     _clearedPrices.clear();
-    // وحدة الصنف الجديد من افتراضيات «الكود» (قطعة/كيلو)
-    _unitValue = PageDefaultsService()
-            .valueOf(widget.companyCode, 'code', 'unit') ??
-        "قطعة";
+    // وحدة الصنف الجديد: إعداد الشركة من الكاش ← افتراضي الصفحة ← «قطعة»
+    _unitValue = CodeDefaultsService.instance.defaultUnit(widget.companyCode);
     _selectedType = null;
     _editingCostPending = false;
     if (_selectedCategory == 'stores')
