@@ -133,7 +133,7 @@ def test_edit_implies_add_but_no_other_rights(category,add,edit):
     if category=='الموارد البشرية':
         assert has_hr_permission(edit_only,add)
         assert not has_hr_permission(add_only,edit)
-    for other in ['معاينة','حذف','تصدير','سعر الشراء','canViewAttendance','canDeleteAttendance']:
+    for other in ['معاينة','حذف','تصدير','canViewAttendance','canDeleteAttendance']:
         assert not has_section_permission(edit_only,category,other)
 
 def test_specialized_adjustment_add_rights_not_inferred():

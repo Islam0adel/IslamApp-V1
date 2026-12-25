@@ -16,7 +16,7 @@ from app.core.permissions import has_section_permission
 
 def test_union_cost_right_does_not_open_purchases_or_inventory():
     """حق التكلفة في التكويد ما يفتحش أرقام المشتريات/الجرد."""
-    perms = {"التكويد": {"سعر الشراء": True}}
+    perms = {"التكويد": {"عرض سعر الجملة": True}}
     profile = {"role": "employee", "permissions": perms}
     assert "wholesale_price" in items_store.section_visible_prices(
         "coding", profile)

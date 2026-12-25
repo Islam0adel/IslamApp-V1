@@ -199,8 +199,8 @@ void main() {
       (tester) async {
     PermissionsService().debugSetPermissionsForTest(
         {
-          'التقارير': {'التقرير الموسع (صافي الجرد)': true},
-          'التكويد': {'سعر الشراء': true},
+          'التقارير': {'التقرير الموسع (صافي الجرد)': true,
+              'عرض أسعار التكلفة': true},
         },
         role: 'employee',
         branches: ['all']);
@@ -220,8 +220,8 @@ void main() {
   testWidgets('بصلاحية التكلفة: كل الصفوف تظهر', (tester) async {
     PermissionsService().debugSetPermissionsForTest(
         {
-          'التقارير': {'التقرير الموسع (صافي الجرد)': true},
-          'التكويد': {'سعر الشراء': true},
+          'التقارير': {'التقرير الموسع (صافي الجرد)': true,
+              'عرض أسعار التكلفة': true},
           'حسابات العملاء': {'عرض الأرصدة': true},
         },
         role: 'employee',

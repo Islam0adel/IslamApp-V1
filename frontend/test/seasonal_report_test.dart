@@ -42,7 +42,7 @@ void main() {
     PermissionsService().debugSetPermissionsForTest(
         {
           'التقارير': {'تحليل الاتجاهات الموسمية': true},
-          'التكويد': {'سعر الشراء': true},
+          'التكويد': {'عرض سعر الجملة': true},
         },
         role: 'employee',
         branches: ['all']);

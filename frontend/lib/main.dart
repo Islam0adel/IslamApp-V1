@@ -2,6 +2,7 @@
 import 'services/sync_read_access.dart';
 import 'services/work_pool.dart';
 import 'services/cache_partitions.dart';
+import 'services/code_defaults_service.dart';
 import 'services/staged_inbox.dart';
 import 'services/scoped_sync_queue.dart';
 import 'services/read_authorization_snapshot.dart';
@@ -405,6 +406,14 @@ Future<bool> _runDataSync(String companyCode) async {
           succeeded = false;
           print("  ❌ $name: $e");
         }
+      }
+
+      // إعدادات الشركة اللي بتتقرأ من الكاش: الكود الافتراضي — طلب واحد
+      // في المزامنة، مش من الصفحات.
+      try {
+        await CodeDefaultsService.instance.loadFromServer(companyCode);
+      } catch (e) {
+        print("  ⚠️ الكود الافتراضي: $e");
       }
 
       final modules = WorkPool(3);

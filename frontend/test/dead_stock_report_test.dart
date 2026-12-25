@@ -43,7 +43,7 @@ void main() {
     PermissionsService().debugSetPermissionsForTest(
         {
           'التقارير': {'الأصناف بطيئة الحركة': true},
-          'التكويد': {'سعر الشراء': true},
+          'التكويد': {'عرض سعر الجملة': true},
         },
         role: 'employee',
         branches: ['all']);

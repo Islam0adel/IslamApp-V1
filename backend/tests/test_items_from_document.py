@@ -13,12 +13,12 @@ from app.routes import supplier
 
 BASE_PERMS = {
     "المشتريات": {"اضافة": True, "تعديل": True},
-    "التكويد": {"سعر الشراء": True},
+    "التكويد": {"عرض سعر الجملة": True},
 }
 WITH_PRICE_EDIT = {
     "المشتريات": {"اضافة": True, "تعديل": True,
                     "تعديل سعر الجملة": True, "عرض سعر الجملة": True},
-    "التكويد": {"سعر الشراء": True},
+    "التكويد": {"عرض سعر الجملة": True},
 }
 
 
@@ -154,7 +154,7 @@ def test_rejected_when_edit_right_without_wholesale_view(tmp_path, monkeypatch):
                    "permissions": {
                        "حسابات الموردين": {"اضافة": True, "تعديل": True,
                                             "تعديل سعر الجملة": True},
-                       "التكويد": {"سعر الشراء": True},
+                       "التكويد": {"عرض سعر الجملة": True},
                    }}
         with pytest.raises(HTTPException) as exc:
             await supplier.save_supplier_transaction(

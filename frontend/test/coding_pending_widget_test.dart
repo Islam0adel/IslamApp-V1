@@ -54,7 +54,7 @@ Future<void> _pumpPage(WidgetTester tester) async {
   PermissionsService().debugSetPermissionsForTest(
     {
       'التكويد': {
-        'سعر الشراء': true, 'اضافة صنف': true, 'معاينة': true,
+        'عرض سعر الجملة': true, 'اضافة صنف': true, 'معاينة': true,
       },
     },
     role: 'admin',

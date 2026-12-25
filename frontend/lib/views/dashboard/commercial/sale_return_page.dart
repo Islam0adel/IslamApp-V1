@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/commercial/sale_return_page.dart
+import '../../../services/code_defaults_service.dart';
 import '../../../services/cache_partitions.dart';
 import '../../../services/permissions_service.dart';
 import '../../../services/item_price.dart';
@@ -470,7 +471,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
     final options = _optionsFor(line);
     final resolved = resolveItemCode<JMap>(
       value.trim(),
-      PageDefaultsService().codeDefaults(widget.companyCode),
+      CodeDefaultsService.instance.value(widget.companyCode),
       (code) => options
           .where((item) =>
               item['code']?.toString().toLowerCase() == code.toLowerCase())
@@ -501,7 +502,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
     // الكود ممكن يكون ملصق وزن: نطابق جزء الصنف والكمية تيجي من الوزن
     final resolved = resolveItemCode<JMap>(
       value.trim(),
-      PageDefaultsService().codeDefaults(widget.companyCode),
+      CodeDefaultsService.instance.value(widget.companyCode),
       (code) => options
           .where((item) =>
               item['code']?.toString().toLowerCase() == code.toLowerCase())

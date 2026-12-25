@@ -50,7 +50,7 @@ Map<String, dynamic> fullPerms() => {
       'حسابات العملاء': {'اضافة تحصيل': true},
       'حركة الخزينة': {'اضافة حركة': true},
       'أرصدة خزائن المبيعات': {'معاينة': true},
-      'التكويد': {'سعر الشراء': true, 'اضافة صنف': true},
+      'التكويد': {'عرض سعر الجملة': true, 'اضافة صنف': true},
       'الموارد البشرية': {'معاينة': true},
     };
 
@@ -246,7 +246,9 @@ void main() {
 
     final oldPerms = fullPerms();
     final newPerms = fullPerms();
-    (newPerms['التكويد'] as Map)['سعر الشراء'] = false;
+    for (final key in ['عرض سعر الجملة', 'عرض نص الجملة', 'عرض سعر خاص']) {
+      (newPerms['التكويد'] as Map)[key] = false;
+    }
 
     await RevocationService.instance.applyTransition(
       email: 'a@b.c',

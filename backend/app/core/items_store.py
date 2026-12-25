@@ -48,7 +48,7 @@ ITEM_NULL_PRICE_FIELDS = ("half_wholesale_price", "offer_price")
 
 # صلاحيات بديلة بتخوّل رؤية سعر الشراء (الجملة) والأرباح
 COST_PERMISSION_CHECKS = [
-    ("التكويد", "سعر الشراء"),
+    ("التكويد", "عرض سعر الجملة"),
     ("المبيعات", "عرض سعر الجملة"),
     ("رصيد المخزون", "عرض سعر الجملة"),
 ]
@@ -112,7 +112,7 @@ SECTION_PRICES = {
 }
 
 # سعر البيع في المبيعات ظاهر للجميع بلا مفتاح (المفتاح موجود للتوثيق فقط)
-PUBLIC_PRICES = {("sales", "selling_price")}
+PUBLIC_PRICES = {("sales", "selling_price"), ("inventory", "selling_price")}
 
 # قسم «التقارير»: مفتاح واحد يحكم أرقام التكلفة في التقارير
 # (بديل canViewCostPrices على جانب التقارير)
@@ -123,10 +123,6 @@ REPORT_VIEW_CHECKS = [("التقارير", REPORT_COST_VIEW_KEY)]
 # صفحة «رصيد المخزون» مستقلة: مفتاحها القديم الوحيد
 STOCK_SECTION = "stock"
 STOCK_VIEW_CHECKS = [("رصيد المخزون", "عرض سعر الجملة")]
-
-# مفتاح قديم في نفس القسم: «التكويد/سعر الشراء» كان يفتح الأسعار كلها.
-# بيفضل يفتحها في التكويد وحده للتوافق مع الشركات اللي ترحيلها لسه ما جاش.
-CODING_LEGACY_COST_CHECK = ("التكويد", "سعر الشراء")
 
 # أسعار الصنف الأربعة
 PRICE_FIELDS = tuple(PRICE_VIEW_KEYS)
@@ -177,7 +173,8 @@ def section_visible_prices(section: str, profile: dict) -> set:
         ):
             out.add("wholesale_price")
         return out
-    visible = {"selling_price"} if section in ("coding", "sales") else set()
+    visible = ({"selling_price"}
+               if section in ("coding", "sales", "inventory") else set())
     if section == STOCK_SECTION:
         visible = {"selling_price"}
         if any(
@@ -195,10 +192,6 @@ def section_visible_prices(section: str, profile: dict) -> set:
             continue
         if has_section_permission(profile, category, PRICE_VIEW_KEYS[field]):
             visible.add(field)
-    if section == "coding" and has_section_permission(
-        profile, *CODING_LEGACY_COST_CHECK
-    ):
-        visible |= set(PRICE_VIEW_KEYS)
     return visible
 
 
@@ -519,7 +512,7 @@ async def save_item(db, data, profile: dict) -> dict:
             ):
                 raise HTTPException(
                     status_code=403,
-                    detail="تأكيد سعر الشراء الصفري يتطلب صلاحية سعر الشراء",
+                    detail="تأكيد سعر الشراء الصفري يتطلب صلاحية عرض سعر الجملة",
                 )
 
             # حقول التكلفة: من لا يملك حق التكلفة لا يغيّر القيم المخزنة

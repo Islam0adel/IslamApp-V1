@@ -1,4 +1,5 @@
 // frontend/lib/views/dashboard/inventory_page.dart
+import '../../services/code_defaults_service.dart';
 import '../widgets/page_refresh_button.dart';
 import '../../services/cache_partitions.dart';
 import '../../services/page_defaults_service.dart';
@@ -700,7 +701,7 @@ class _InventoryPageState extends State<InventoryPage> {
       await PageDefaultsService().ensureLoaded(widget.companyCode);
       // الكود ممكن يكون ملصق وزن: نفصل كود الصنف وناخد الكمية من الوزن
       final parsed = ItemCodeReader(
-              PageDefaultsService().codeDefaults(widget.companyCode))
+              CodeDefaultsService.instance.value(widget.companyCode))
           .parse(_items[index].code);
       if (parsed.hasWeight) {
         final quantityIndex = _fieldOrder.indexOf('quantity');

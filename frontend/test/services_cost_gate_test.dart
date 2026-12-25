@@ -28,11 +28,12 @@ void main() {
 
   test('حق التكلفة في التكويد ما يفتحش المشتريات ولا الجرد', () {
     final perms = <String, dynamic>{
-      'التكويد': {'سعر الشراء': true},
+      'التكويد': {'عرض سعر الجملة': true},
     };
-    // المفتاح القديم نفسه مسموح في التكويد (وفتحه للأسعار كلها بيحصل
-    // في visiblePricesFor('coding')، مش في التسلسل)
-    expect(PermissionHierarchy.allows(perms, 'التكويد', 'سعر الشراء'), isTrue);
+    // المفتاح القديم «سعر الشراء» اتشال من الكتالوج، فما بقاش بيمنح حاجة
+    expect(PermissionHierarchy.allows(perms, 'التكويد', 'سعر الشراء'), isFalse);
+    expect(PermissionHierarchy.allows(perms, 'التكويد', 'عرض سعر الجملة'),
+        isTrue);
     expect(PermissionHierarchy.allows(perms, 'المشتريات', 'عرض سعر الجملة'),
         isFalse);
     expect(PermissionHierarchy.allows(perms, 'حركة الجرد', 'عرض سعر الجملة'),

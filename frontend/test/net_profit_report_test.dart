@@ -48,7 +48,7 @@ void main() {
     PermissionsService().debugSetPermissionsForTest(
         {
           'التقارير': {'صافي ربح الفترة': true},
-          'التكويد': {'سعر الشراء': true},
+          'التكويد': {'عرض سعر الجملة': true},
         },
         role: 'employee',
         branches: ['all']);

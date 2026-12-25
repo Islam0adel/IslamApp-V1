@@ -1929,7 +1929,7 @@ class _ReportsPageState extends State<ReportsPage> {
 
       // أرقام التكلفة (الجرد بسعر الجملة وما يتفرع عنه) تُحسب فقط لمن
       // يملك صلاحية أسعار التكلفة؛ بدونها تختفي صفوفها وتبقى بقية الأرقام.
-      final canSeeCost = PermissionsService().canViewCostPrices;
+      final canSeeCost = PermissionsService().canViewReportCosts;
       double inventoryValue = 0.0;
       double customerTotal = 0.0;
       double assetsOwnedTotal = 0.0;
@@ -2141,7 +2141,7 @@ class _ReportsPageState extends State<ReportsPage> {
   // يبني التقرير الموسع
   // أرقام التكلفة تُعرض فقط لمن يملك صلاحية أسعار التكلفة؛ بدونها
   // تختفي صفوف التكلفة وتبقى بقية أرقام التقرير كما هي.
-  bool get _showCostFigures => PermissionsService().canViewCostPrices;
+  bool get _showCostFigures => PermissionsService().canViewReportCosts;
 
   // قيمة رقمية من ملخص التقرير الموسع (صفر لو المفتاح غير متاح)
   double _sum(String key) {

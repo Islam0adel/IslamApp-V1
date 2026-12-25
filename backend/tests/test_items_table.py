@@ -25,8 +25,7 @@ CLERK = {"role": "employee", "company_code": "C1", "uid": "clerk", "permissions"
 COST_HOLDER = {
     "role": "employee", "company_code": "C1", "uid": "holder",
     "permissions": {"التكويد": {
-        "اضافة صنف": True, "سعر الشراء": True,
-        "تعديل الأسعار": True,
+        "اضافة صنف": True, "تعديل الأسعار": True,
         "عرض سعر الجملة": True, "عرض نص الجملة": True, "عرض سعر خاص": True,
     }},
 }

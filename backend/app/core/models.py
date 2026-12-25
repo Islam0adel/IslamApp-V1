@@ -62,6 +62,20 @@ class Company(Base):
 # Stored separately so existing company rows remain on their current policy
 # until a reviewed configuration is explicitly activated by the new workflow.
 # جدول سياسة صلاحيات الشركة (مسوّدة ومفعّلة)
+# إعدادات الكود الافتراضي لكل شركة (تخص الشركة كلها، مش جهاز)
+class CompanyCodeDefaults(Base):
+    __tablename__ = "company_code_defaults"
+
+    company_code = Column(String(50), primary_key=True, nullable=False)
+    prefix = Column(String(20), nullable=False, default="2001")
+    item_digits = Column(Integer, nullable=False, default=5)
+    weight_digits = Column(Integer, nullable=False, default=5)
+    reserved_digits = Column(Integer, nullable=False, default=1)
+    decimals = Column(Integer, nullable=False, default=3)
+    updated_by = Column(String(255), nullable=True)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
 class CompanyPermissionPolicy(Base):
     __tablename__ = "company_permission_policies"
 

@@ -66,7 +66,7 @@ def test_idempotent():
     assert twice == once
 
 
-def test_ceiling_has_all_16_keys():
+def test_ceiling_has_trimmed_keys():
     ceiling, _ = ppm.upgrade_price_permissions(
         {"التكويد": {"سعر الشراء": True}}, ceiling=True)
     views = 0
@@ -76,7 +76,7 @@ def test_ceiling_has_all_16_keys():
                 views += 1
     edits = sum(1 for key in ppm.EDIT_KEYS.values()
                 if any(key in ceiling[c] for c in ceiling))
-    assert views == 11  # 11 مفتاح عرض في الأقسام الأربعة (+1 لرصيد المخزون القديم)
+    assert views == 10  # التكويد 4 + المبيعات 4 + المشتريات 1 + الجرد 1
     assert edits == 4
     # مفتاحا التعديل الجديدان يبدآن مفتوحين في السقف (قابلة للتفويض)
     assert ceiling["المشتريات"]["تعديل سعر الجملة"] is True

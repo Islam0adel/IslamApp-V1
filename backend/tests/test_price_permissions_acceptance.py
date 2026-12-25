@@ -26,14 +26,13 @@ def _profile(**sections):
 # 1) الـ16 مفتاحًا: العدد والأسماء من جهة الخادم
 # ------------------------------------------------------------
 
-def test_sixteen_keys_exact_names():
+def test_trimmed_keys_exact_names():
     views = []
     for section in SECTIONS:
         category = items_store.PRICE_SECTION_CATEGORIES[section]
         for field in items_store.SECTION_PRICES[section]:
             views.append((category, items_store.PRICE_VIEW_KEYS[field]))
-    # 4 + 4 + 1 + 2 = 11 مفتاح عرض جديد (منها سعر البيع في المبيعات
-    # والتكويد علني، لكن المفتاح موجود في الكتالوج للتوثيق)
+    # 4 + 4 + 1 + 2 = 11 حقلًا (الجرد بيصدر سعر البيع علنًا مع الجملة)
     assert len(views) == 11
     assert len(set(views)) == len(views)
     public = [v for v in views if v in (
@@ -47,12 +46,14 @@ def test_sixteen_keys_exact_names():
         ("المشتريات", "تعديل سعر الجملة"),
         ("حركة الجرد", "تعديل الأسعار"),
     ]
-    # 11 مفتاح عرض جديد + مفتاح رصيد المخزون القديم + مفتاح التقارير = 13
+    # 10 مفاتيح عرض + مفتاح رصيد المخزون القديم + مفتاح التقارير = 12
     assert items_store.STOCK_VIEW_CHECKS == [("رصيد المخزون", "عرض سعر الجملة")]
     assert items_store.REPORT_VIEW_CHECKS == [
         ("التقارير", "عرض أسعار التكلفة")]
     assert len(views) + 2 == 13 and len(edits) == 4
-    assert len(views) + 2 + len(edits) == 17  # الإجمالي النهائي
+    # الإجمالي 16 مفتاحًا في الكتالوج (12 عرض + 4 تعديل)، ومفتاح «سعر الشراء»
+    # القديم في التكويد موجود كمان = 17 خانة صلاحية للأسعار.
+    assert len(views) + 2 + len(edits) == 17
 
 
 # ------------------------------------------------------------
@@ -93,11 +94,13 @@ def test_edit_key_governs_only_its_section(section):
         assert not items_store.section_may_edit_prices(other, profile)
 
 
-def test_selling_price_in_sales_is_public():
+def test_selling_price_in_sales_and_inventory_is_public():
     assert "selling_price" in items_store.section_visible_prices(
         "sales", _profile())
-    # ومقفول في الجرد بدون مفتاحه
-    assert "selling_price" not in items_store.section_visible_prices(
+    # والجرد كذلك: سعر البيع ظاهر للجميع، الجملة هي اللي بمفتاح
+    assert "selling_price" in items_store.section_visible_prices(
+        "inventory", _profile())
+    assert "wholesale_price" not in items_store.section_visible_prices(
         "inventory", _profile())
 
 

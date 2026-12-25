@@ -6,11 +6,14 @@ def _profile(**sections):
             "permissions": sections}
 
 
-def test_fifteen_keys_only():
-    views = sum(len(items_store.SECTION_PRICES[section])
-                for section in ("coding", "sales", "purchases",
-                                "inventory"))
-    assert views == 11
+def test_trimmed_key_set():
+    # الحقول اللي عليها مفاتيح عرض: التكويد 4 + المبيعات 4 + المشتريات 1 + الجرد 1
+    # الحقول المُصدَّرة: التكويد 4 + المبيعات 4 + المشتريات 1 + الجرد 2
+    # (الجرد: جملة بمفتاح + سعر بيع علني)
+    fields = sum(len(items_store.SECTION_PRICES[section])
+                 for section in ("coding", "sales", "purchases",
+                                 "inventory"))
+    assert fields == 11
     assert len(items_store.SECTION_EDIT_KEYS) == 4
     assert len(items_store.PRICE_VIEW_KEYS) == 4
 
@@ -20,10 +23,10 @@ def test_selling_price_visible_in_coding_and_sales_without_key():
     for section in ("coding", "sales"):
         assert "selling_price" in items_store.section_visible_prices(
             section, nobody)
-    # المشتريات والجرد مالهمش سعر بيع أصلاً
+    # المشتريات مالها سعر بيع أصلاً؛ الجرد سعر البيع فيه ظاهر للجميع
     assert "selling_price" not in items_store.section_visible_prices(
         "purchases", nobody)
-    assert "selling_price" not in items_store.section_visible_prices(
+    assert "selling_price" in items_store.section_visible_prices(
         "inventory", nobody)
 
 
@@ -38,8 +41,9 @@ def test_no_cross_section_leak():
     purchases = _profile(المشتريات={"عرض سعر الجملة": True})
     assert items_store.section_visible_prices(
         "purchases", purchases) == {"wholesale_price"}
+    # الجرد: سعر البيع ظاهر للجميع، والجملة بمفتاحها
     assert items_store.section_visible_prices(
-        "inventory", purchases) == set()
+        "inventory", purchases) == {"selling_price"}
     assert items_store.section_visible_prices(
         "coding", purchases) == {"selling_price"}
 
@@ -79,8 +83,8 @@ def test_edit_key_governs_the_whole_page_only():
 
 def test_purchases_and_inventory_price_sets():
     assert items_store.SECTION_PRICES["purchases"] == ("wholesale_price",)
-    assert set(items_store.SECTION_PRICES["inventory"]) == {
-        "wholesale_price", "selling_price"}
+    assert items_store.SECTION_PRICES["inventory"] == (
+        "wholesale_price", "selling_price")
 
 
 def test_catalog_union_is_the_union_of_sections():

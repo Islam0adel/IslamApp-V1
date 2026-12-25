@@ -59,7 +59,7 @@ void main() {
     PermissionsService().debugSetPermissionsForTest(
         {
           'حركة الخزينة': {'ادخال اذون': true, 'المعاينة': true, 'التعديل': true, 'شاشات الارصدة': true},
-          'التكويد': {'سعر الشراء': true, 'اضافة صنف': true, 'معاينة': true},
+          'التكويد': {'عرض سعر الجملة': true, 'اضافة صنف': true, 'معاينة': true},
           'صلاحيات عامة': {'العمل أوفلاين': true}
         },
         role: 'employee',

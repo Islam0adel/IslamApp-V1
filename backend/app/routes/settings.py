@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.database import get_db
-from app.core.models import CodingRecord
+from app.core.models import CodingRecord, CompanyCodeDefaults, AuditLog
 from app.core.items_store import (
     ITEM_CATEGORY,
     add_or_reactivate_item,
@@ -60,6 +60,7 @@ _VALID_CATEGORIES = {
 from pydantic import BaseModel
 
 import datetime
+import uuid
 
 # راوتر الإعدادات
 router = APIRouter()
@@ -385,3 +386,146 @@ async def get_coding_items(
             status_code=500,
             detail=str(e),
         )
+
+
+# ============================================================
+# إعدادات الكود الافتراضي (لكل شركة، على السيرفر)
+# ============================================================
+
+# قسم صلاحيات الكود الافتراضي ومفتاحاه
+CODE_DEFAULTS_CATEGORY = "الكود الافتراضى"
+CODE_DEFAULTS_VIEW_KEY = "إظهار الكود الافتراضى"
+CODE_DEFAULTS_EDIT_KEY = "تعديل الكود الافتراضى"
+
+# القيم الافتراضية لو الشركة لسه مالهاش صف
+_CODE_DEFAULTS_FALLBACK = {
+    "prefix": "2001",
+    "item_digits": 5,
+    "weight_digits": 5,
+    "reserved_digits": 1,
+    "decimals": 3,
+}
+
+
+# نموذج الكتابة: نفس الحقول الخمسة
+class CodeDefaultsPayload(BaseModel):
+    prefix: str
+    item_digits: int
+    weight_digits: int
+    reserved_digits: int
+    decimals: int
+
+
+# يتحقق من الشركة المطلوبة مقابل حساب المستخدم
+def _require_same_company(request: Request, company_code: str) -> None:
+    from app.core.auth_middleware import _effective_role
+    profile = getattr(request.state, "auth_user", {}) or {}
+    if _effective_role(profile) != "super_admin" and str(
+        profile.get("company_code", "")
+    ) != str(company_code):
+        raise HTTPException(status_code=403, detail="غير مصرح لهذه الشركة")
+
+
+# يحوّل الصف إلى رد
+def _code_defaults_response(row) -> dict:
+    if row is None:
+        return {**_CODE_DEFAULTS_FALLBACK, "exists": False}
+    return {
+        "prefix": row.prefix,
+        "item_digits": row.item_digits,
+        "weight_digits": row.weight_digits,
+        "reserved_digits": row.reserved_digits,
+        "decimals": row.decimals,
+        "exists": True,
+        "updated_by": row.updated_by or "",
+    }
+
+
+# يقرأ إعدادات الكود الافتراضي للشركة
+@router.get("/code-defaults/{company_code}")
+async def get_code_defaults(
+    company_code: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    _require_same_company(request, company_code)
+    require_section_permission(request, CODE_DEFAULTS_CATEGORY, CODE_DEFAULTS_VIEW_KEY)
+    row = await db.get(CompanyCodeDefaults, company_code)
+    return _code_defaults_response(row)
+
+
+# يكتب إعدادات الكود الافتراضي ويبثّها لكل أجهزة الشركة
+@router.put("/code-defaults/{company_code}")
+async def put_code_defaults(
+    company_code: str,
+    body: CodeDefaultsPayload,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    _require_same_company(request, company_code)
+    profile = require_section_permission(
+        request, CODE_DEFAULTS_CATEGORY, CODE_DEFAULTS_EDIT_KEY
+    )
+
+    prefix = str(body.prefix or "").strip()
+    if not prefix.isdigit() or not (1 <= len(prefix) <= 20):
+        raise HTTPException(status_code=400, detail="بادئة الشركة لازم تكون أرقام (1-20)")
+    for name, value in (
+        ("item_digits", body.item_digits),
+        ("weight_digits", body.weight_digits),
+        ("reserved_digits", body.reserved_digits),
+    ):
+        if not (1 <= int(value) <= 8):
+            raise HTTPException(status_code=400, detail=f"{name} لازم يكون بين 1 و8")
+    if not (0 <= int(body.decimals) <= 6):
+        raise HTTPException(status_code=400, detail="decimals لازم يكون بين 0 و6")
+
+    row = await db.get(CompanyCodeDefaults, company_code)
+    before = _code_defaults_response(row)
+    if row is None:
+        row = CompanyCodeDefaults(company_code=company_code)
+        db.add(row)
+    row.prefix = prefix
+    row.item_digits = int(body.item_digits)
+    row.weight_digits = int(body.weight_digits)
+    row.reserved_digits = int(body.reserved_digits)
+    row.decimals = int(body.decimals)
+    row.updated_by = str(profile.get("email", "") or "")
+    await db.commit()
+    await db.refresh(row)
+
+    # سجل تدقيق: مين غيّر الكود الافتراضي وإيه القيم قبل وبعد
+    try:
+        db.add(AuditLog(
+            event_id=str(uuid.uuid4()),
+            company_code=str(company_code),
+            branch_code="",
+            actor_uid=str(profile.get("uid", "") or ""),
+            actor_email=str(profile.get("email", "") or ""),
+            actor_name=str(profile.get("name", "") or ""),
+            section=CODE_DEFAULTS_CATEGORY,
+            action="update",
+            entity_id=str(company_code),
+            details={
+                "before": {k: before.get(k) for k in _CODE_DEFAULTS_FALLBACK},
+                "after": {
+                    "prefix": row.prefix,
+                    "item_digits": row.item_digits,
+                    "weight_digits": row.weight_digits,
+                    "reserved_digits": row.reserved_digits,
+                    "decimals": row.decimals,
+                },
+            },
+        ))
+        await db.commit()
+    except Exception as exc:  # noqa: BLE001 - السجل ما يوقفش الحفظ
+        print(f"⚠️ تعذر حفظ سجل تدقيق الكود الافتراضي | {exc}")
+
+    payload = _code_defaults_response(row)
+    await manager.broadcast(company_code, {
+        "type": "code_defaults",
+        "action": "update",
+        "suppress_notification": True,
+        "data": {"company_code": company_code, **payload},
+    })
+    return payload

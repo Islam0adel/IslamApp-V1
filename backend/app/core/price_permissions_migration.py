@@ -52,18 +52,25 @@ EDIT_KEYS = {
     INVENTORY: "تعديل الأسعار",
 }
 
+# أقسام إعدادات الشركة (مش أسعار): مفاتيحها في السقف عشان تبقى قابلة
+# للتفويض وتشتغل مع سياسة شركة مفعّلة
+COMPANY_SETTING_SECTIONS = {
+    "الكود الافتراضى": ("إظهار الكود الافتراضى", "تعديل الكود الافتراضى"),
+}
+
 # مفتاح التقارير: أرقام التكلفة في التقارير (بديل canViewCostPrices)
 REPORT_COST_KEY = "عرض أسعار التكلفة"
 
 # مفاتيح التعديل اللي تبدأ مفتوحة (الجديدة فقط)
 EDIT_KEYS_OPEN = {PURCHASES, INVENTORY}
 
-# الأسعار اللي كل قسم عنده مفاتيحها (4 + 4 + 1 + 2 = 11 عرض)
+# الأسعار اللي كل قسم عنده مفاتيحها (4 + 4 + 1 + 1 = 10 حقول عرض)
+# سعر البيع في الجرد ظاهر للجميع (PUBLIC_PRICES) — مالوش مفتاح
 SECTION_PRICES = {
     CODING: tuple(VIEW_KEYS),
     SALES: tuple(VIEW_KEYS),
     PURCHASES: ("wholesale_price",),
-    INVENTORY: ("wholesale_price", "selling_price"),
+    INVENTORY: ("wholesale_price",),
 }
 
 
@@ -112,6 +119,30 @@ def _is_on(perms: dict, category: str, key: str) -> bool:
     return isinstance(section, dict) and section.get(key) is True
 
 
+# مفاتيح ملغاة من الكتالوج (نموذج 13 مفتاحًا): تتشال من أي بيانات مخزّنة
+RETIRED_KEYS = {
+    PURCHASES: ("عرض نص الجملة", "عرض سعر خاص"),
+    INVENTORY: ("عرض نص الجملة", "عرض سعر خاص", "عرض سعر البيع"),
+    # مفتاح التكويد القديم: بيتمنح المفاتيح المكافئة قبل شيله
+    CODING: ("سعر الشراء",),
+    SALES: ("تعديل الأسعار",),
+}
+
+
+def drop_retired_keys(perms: dict) -> int:
+    """يشيل المفاتيح الملغاة من خريطة مخزّنة ويرجّع عدد اللي اتشال."""
+    removed = 0
+    for category, keys in RETIRED_KEYS.items():
+        section = perms.get(category)
+        if not isinstance(section, dict):
+            continue
+        for key in keys:
+            if key in section:
+                section.pop(key, None)
+                removed += 1
+    return removed
+
+
 def upgrade_price_permissions(permissions, *, ceiling: bool = False):
     """يرجّع (خريطة جديدة، عدد المفاتيح اللي اتغيرت)."""
     if not isinstance(permissions, dict):
@@ -120,8 +151,11 @@ def upgrade_price_permissions(permissions, *, ceiling: bool = False):
     perms, renamed = rename_legacy_sections(permissions)
     perms = deepcopy(perms)
     changed = renamed
-
+    # نقرأ الحقوق القديمة قبل شيل المفاتيح الملغاة
     has_coding_cost = _is_on(perms, CODING, "سعر الشراء")
+
+    # المفاتيح الملغاة تتشال بعد قراءة الحقوق القديمة
+    changed += drop_retired_keys(perms)
     sales_wholesale = _is_on(perms, SALES, "عرض سعر الجملة")
     sales_half = _is_on(perms, SALES, "عرض نص الجملة")
     sales_offer = _is_on(perms, SALES, "عرض سعر خاص")
@@ -132,6 +166,16 @@ def upgrade_price_permissions(permissions, *, ceiling: bool = False):
         if REPORT_COST_KEY not in reports:
             reports[REPORT_COST_KEY] = False
             changed += 1
+        # أقسام إعدادات الشركة: مفاتيحها في السقف (قابلة للتفويض)
+        for section_name, keys in COMPANY_SETTING_SECTIONS.items():
+            section = perms.get(section_name)
+            if not isinstance(section, dict):
+                section = {}
+                perms[section_name] = section
+            for key in keys:
+                if key not in section:
+                    section[key] = False
+                    changed += 1
         for category in PRICE_SECTIONS:
             section = perms.get(category)
             if not isinstance(section, dict):

@@ -71,7 +71,8 @@ void main() {
 
     expect(find.text('افتراضيات الصفحات'), findsOneWidget);
     expect(find.text('مبيعات'), findsOneWidget);
-    expect(find.text('الكود الافتراضي'), findsOneWidget);
+    // تاب «الكود الافتراضي» اتشال: ليه صفحة مستقلة في الإعدادات
+    expect(find.text('الكود الافتراضي'), findsNothing);
     // الحقول الافتراضية لتبويب المبيعات
     expect(find.text('المخزن'), findsOneWidget);
     expect(find.text('العميل'), findsOneWidget);
@@ -95,61 +96,6 @@ void main() {
     expect(find.text('مخزن ج'), findsOneWidget);
   });
 
-  testWidgets('تبويب الكود بيعرض الحساب والنماذج', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(home: PageDefaultsPage(companyCode: 'C1')),
-    );
-    await tester.pumpAndSettle();
-
-    DefaultTabController.of(tester.element(find.byType(TabBar))).animateTo(9);
-    await tester.pumpAndSettle();
-
-    expect(find.text('بادئة الشركة'), findsOneWidget);
-    expect(find.text('200100001'), findsOneWidget);
-    expect(find.text('200100001100000'), findsOneWidget);
-    expect(find.text('99.999 كجم'), findsOneWidget);
-  });
-
-  testWidgets('تغيير البادئة بيغيّر النموذج', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(home: PageDefaultsPage(companyCode: 'C1')),
-    );
-    await tester.pumpAndSettle();
-
-    DefaultTabController.of(tester.element(find.byType(TabBar))).animateTo(9);
-    await tester.pumpAndSettle();
-
-    await tester.enterText(
-      find.widgetWithText(TextField, 'بادئة الشركة'),
-      '20',
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('2000001'), findsOneWidget);
-  });
-
-  testWidgets('الحفظ بيحفظ إعدادات الكود', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(home: PageDefaultsPage(companyCode: 'C1')),
-    );
-    await tester.pumpAndSettle();
-
-    DefaultTabController.of(tester.element(find.byType(TabBar))).animateTo(9);
-    await tester.pumpAndSettle();
-
-    await tester.enterText(
-      find.widgetWithText(TextField, 'بادئة الشركة'),
-      '55',
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byIcon(Icons.save_rounded));
-    await tester.pumpAndSettle();
-
-    expect(PageDefaultsService().codeDefaults('C1').prefix, '55');
-    expect(find.text('تم حفظ الافتراضيات'), findsOneWidget);
-  });
-
   testWidgets('مفيش overflow على عرض 390', (tester) async {
     tester.view.physicalSize = const Size(390 * 3, 844 * 3);
     tester.view.devicePixelRatio = 3.0;
@@ -163,10 +109,11 @@ void main() {
     // أي overflow بيرمي استثناء في التست، فمجرد المرور معناه الشاشة سليمة.
     expect(tester.takeException(), isNull);
 
-    DefaultTabController.of(tester.element(find.byType(TabBar))).animateTo(9);
+    final controller =
+        DefaultTabController.of(tester.element(find.byType(TabBar)));
+    controller.animateTo(controller.length - 1);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text('بادئة الشركة'), findsOneWidget);
   });
 
 }

@@ -28,7 +28,6 @@ Map<String, Map<String, bool>> emptyPermissionCatalog() {
     'التكويد': {
       'معاينة': false,
       'اضافة صنف': false,
-      'سعر الشراء': false,
       // مفاتيح الأسعار لكل صفحة (سعر البيع ظاهر للجميع بدون مفتاح)
       'عرض سعر الجملة': false,
       'عرض نص الجملة': false,
@@ -52,8 +51,6 @@ Map<String, Map<String, bool>> emptyPermissionCatalog() {
       'تصدير': false,
       // أسعار صفحة المشتريات (سعر البيع ظاهر للجميع)
       'عرض سعر الجملة': false,
-      'عرض نص الجملة': false,
-      'عرض سعر خاص': false,
       // مفتاح جديد: تعديل سعر الجملة يدويًا — يبدأ مفتوحًا
       'تعديل سعر الجملة': true,
     },
@@ -73,8 +70,6 @@ Map<String, Map<String, bool>> emptyPermissionCatalog() {
       'تصدير': false,
       // أسعار صفحة الجرد
       'عرض سعر الجملة': false,
-      'عرض نص الجملة': false,
-      'عرض سعر خاص': false,
       // مفتاح جديد: تعديل أسعار الجرد يدويًا — يبدأ مفتوحًا
       'تعديل الأسعار': true,
     },
@@ -89,7 +84,6 @@ Map<String, Map<String, bool>> emptyPermissionCatalog() {
       'عرض نص الجملة': false,
       'عرض سعر خاص': false,
       // تعديل أسعار الأصناف من صفحة المبيعات
-      'تعديل الأسعار': false,
       'طباعة': false,
       'مشاركة': false,
       'تصدير': false,
@@ -150,6 +144,11 @@ Map<String, Map<String, bool>> emptyPermissionCatalog() {
       'معاينة': false,
       'عرض سعر الجملة': false,
       'تصدير': false,
+    },
+    // إعدادات الكود الافتراضي: تخص الشركة كلها
+    'الكود الافتراضى': {
+      'إظهار الكود الافتراضى': false,
+      'تعديل الكود الافتراضى': false,
     },
     'صلاحيات عامة': {
       for (final key in PageVisibility.keys) key: false,

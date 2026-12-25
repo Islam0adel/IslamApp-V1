@@ -759,8 +759,6 @@ class CodingService {
     'wholesale_price',
     'half_wholesale_price',
     'offer_price',
-    'profit_margin',
-    'profit_percent',
     'price_diff',
     'margin_percent',
     'half_wholesale_diff',
@@ -773,7 +771,7 @@ class CodingService {
   bool _mayViewCosts() {
     final p = PermissionsService();
     return p.canBypassPermissions ||
-        p.hasPermission('التكويد', 'سعر الشراء') ||
+        p.hasPermission('التكويد', 'عرض سعر الجملة') ||
         p.hasPermission('المبيعات', 'عرض سعر الجملة') ||
         p.hasPermission('رصيد المخزون', 'عرض سعر الجملة');
   }

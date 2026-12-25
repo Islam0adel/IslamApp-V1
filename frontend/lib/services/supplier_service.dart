@@ -603,8 +603,6 @@ class SupplierService {
               'barcode': '',
               'wholesale_price': 0.0,
               'selling_price': 0.0,
-              'profit_margin': 0.0,
-              'profit_percent': 0.0,
             };
 
       // ----------------------------------------------------------
@@ -1144,7 +1142,7 @@ class SupplierService {
   bool _mayCosts() {
     final p = PermissionsService();
     return p.canBypassPermissions ||
-        p.hasPermission('التكويد', 'سعر الشراء') ||
+        p.hasPermission('التكويد', 'عرض سعر الجملة') ||
         p.hasPermission('المبيعات', 'عرض سعر الجملة') ||
         p.hasPermission('رصيد المخزون', 'عرض سعر الجملة');
   }
