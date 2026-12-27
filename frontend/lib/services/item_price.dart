@@ -44,30 +44,75 @@ const Map<String, String> _permissionSectionFor = {
 String permissionSectionFor(String section) =>
     _permissionSectionFor[section] ?? section;
 
-/// مفاتيح الأسعار الظاهرة في قسم: الأنواع الفعّالة بترتيبها ×
-/// `priceColumnVisible` (صلاحية ∩ عرض). **الدالة الوحيدة** اللي كل
-/// الصفحات بتسأل بيها — مفيش منطق عرض مكرر في أي صفحة.
+/// الأسعار الفعّالة في قسم — **القاعدة الوحيدة** اللي كل حاجة بتشتق منها.
+///
+/// قرار إسلام (٢٦ ديسمبر):
+///  * مفتاح العرض للقسم فاضي (أو مش محدد) → سعر البيع فقط.
+///  * مفتاح العرض فيه أسعار → سعر البيع يظهر **لو داخل المفتاح** (مالوش
+///    مفتاح صلاحية)، والباقي بشرط الصلاحية (والأنواع الإضافية اللي مالهاش
+///    مفتاح رؤية بتتبع سعر الجملة).
+///  * لو الناتج فاضي (المفتاح فيه سعر والصلاحية مقفولة) → سعر البيع
+///    كشبكة أمان عشان الصفحة ما تبقاش بلا سعر.
+List<String> effectivePriceKeysFor(String section, {String? companyCode}) {
+  final company = companyCode ?? '';
+  final display = company.isEmpty
+      ? (kDefaultPriceDisplay[section] ?? const <String>[])
+      : PriceTypesService.instance.displayKeys(company, section);
+  if (display.isEmpty) return const ['selling_price'];
+  final permissions = PermissionsService()
+      .visiblePricesFor(permissionSectionFor(section));
+  final types = company.isEmpty
+      ? kDefaultPriceTypes
+      : PriceTypesService.instance.types(company);
+  final out = <String>[];
+  for (final type in types) {
+    if (!display.contains(type.key)) continue;
+    // سعر البيع: الحاكم الوحيد ظهوره في مفتاح العرض (مفيش مفتاح صلاحية له)
+    if (type.key == 'selling_price') {
+      out.add(type.key);
+      continue;
+    }
+    if (permissions.contains(type.key)) {
+      out.add(type.key);
+      continue;
+    }
+    // أنواع الشركة الإضافية: مالهاش مفتاح رؤية → تتبع مفتاح التكلفة
+    final isLegacy = kDefaultPriceTypes.any((known) => known.key == type.key);
+    if (!isLegacy && permissions.contains('wholesale_price')) {
+      out.add(type.key);
+    }
+  }
+  if (out.isEmpty) return const ['selling_price'];
+  return out;
+}
+
+/// مفاتيح الأسعار الظاهرة في قسم (بأسمائها) — مشتقة من القاعدة الوحيدة.
 List<ItemPrice> visiblePriceKeysFor(String section, {String? companyCode}) {
   final company = companyCode ?? '';
-  final types =
-      company.isEmpty ? kDefaultPriceTypes : PriceTypesService.instance.types(company);
+  final types = company.isEmpty
+      ? kDefaultPriceTypes
+      : PriceTypesService.instance.types(company);
+  final keys = effectivePriceKeysFor(section, companyCode: company);
   return [
-    for (final type in types)
-      if (priceColumnVisible(section, type.key, companyCode: company))
-        ItemPrice(type.key, type.name),
+    for (final key in keys)
+      ItemPrice(
+        key,
+        types
+            .firstWhere((type) => type.key == key,
+                orElse: () => PriceTypeInfo(
+                    id: 0, key: key, name: key, sortOrder: 0))
+            .name,
+      ),
   ];
 }
 
-/// الأسعار اللي تظهر في قائمة اختيار السعر لصفحة معيّنة = نفس الدالة فوق.
-/// ضمان خيار واحد على الأقل (سعر البيع) عشان الصفحات اللي بتحتاج سعرًا
-/// دايمًا (المبيعات) ما تبقاش بلا سعر.
-List<ItemPrice> allowedItemPricesFor(String section, {String? companyCode}) {
-  final options = visiblePriceKeysFor(section, companyCode: companyCode);
-  if (options.isEmpty) {
-    return const [ItemPrice('selling_price', 'سعر البيع')];
-  }
-  return options;
-}
+/// نفس القائمة (القاعدة فيها شبكة الأمان)، ومحفوظة كاسم قديم للصفحات.
+List<ItemPrice> allowedItemPricesFor(String section, {String? companyCode}) =>
+    visiblePriceKeysFor(section, companyCode: companyCode);
+
+/// هل يظهر هذا السعر في صفحة معيّنة؟ (مشتقة من القاعدة الوحيدة)
+bool priceColumnVisible(String section, String key, {String? companyCode}) =>
+    effectivePriceKeysFor(section, companyCode: companyCode).contains(key);
 
 /// هل حقل **الإدخال** لهذا السعر متاح؟ (الصلاحية وحدها)
 ///
@@ -80,28 +125,6 @@ bool priceInputEnabled(String section, String key) {
   return PermissionsService()
       .visiblePricesFor(permissionSectionFor(section))
       .contains(key);
-}
-
-/// هل يظهر هذا السعر في صفحة معيّنة؟ (صلاحية ∩ مفتاح العرض)
-///
-/// شرطان مع بعض: إعداد «السعر المعروض» للصفحة هو الحاكم الأخير، ومفتاح
-/// الرؤية سقف — الإعداد بيقلّل بس وعمره ما بيمنح صلاحية حد.
-bool priceColumnVisible(String section, String key, {String? companyCode}) {
-  final company = companyCode ?? '';
-  final display = company.isEmpty
-      ? (kDefaultPriceDisplay[section] ?? const <String>[])
-      : PriceTypesService.instance.displayKeys(company, section);
-  if (!display.contains(key)) return false;
-  // سعر البيع متاح دائمًا في صفحاته (زي PUBLIC_PRICES في الباك إند)
-  if (key == 'selling_price') return true;
-  final permissions = PermissionsService()
-      .visiblePricesFor(permissionSectionFor(section));
-  if (permissions.contains(key)) return true;
-  // أنواع الشركة الإضافية مالهاش مفتاح رؤية في الكتالوج: تتبع مفتاح
-  // التكلفة (سعر الجملة) — نفس القاعدة القديمة، لكن في مكان واحد.
-  final isLegacy = kDefaultPriceTypes.any((type) => type.key == key);
-  if (isLegacy) return false;
-  return permissions.contains('wholesale_price');
 }
 
 /// دمج أسعار الصنف عند التحميل: `prices` أولًا، ولو النوع مش موجود

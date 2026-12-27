@@ -136,7 +136,8 @@ void main() {
     PermissionsService().debugSetPriceDisplayForTest({
       'purchases': <String>[],
     });
-    expect(_keys('purchases'), isEmpty);
+    // مفتاح عرض فاضي = سعر البيع (شبكة الأمان الجديدة)
+    expect(_keys('purchases'), ['selling_price']);
 
     _allPricesOpen('inventory');
     PermissionsService().debugSetPriceDisplayForTest({
@@ -154,7 +155,7 @@ void main() {
     PermissionsService().debugSetPriceDisplayForTest({
       'reports': <String>[],
     });
-    expect(_keys('reports'), isEmpty);
+    expect(_keys('reports'), ['selling_price']);
   });
 
   test('حالة سعر واحد: خيار واحد بس (الصفحة تخفي المنسدلة)', () {
@@ -167,22 +168,85 @@ void main() {
     expect(options.first.field, 'selling_price');
   });
 
-  test('حالة مفيش سعر: القاعدة بترجّع فاضي، والصفحات اللي بتحتاج سعر '
-      'بتحصل على سعر البيع كسقوط', () {
-    _allPricesOpen('sales');
-    PermissionsService().debugSetPriceDisplayForTest({
-      'sales': <String>[],
+  test('حالة مفيش سعر مختار: سعر البيع شبكة أمان في كل قسم', () {
+    for (final section in ['sales', 'returns', 'coding', 'purchases',
+                           'inventory', 'stock', 'reports']) {
+      _allPricesOpen(section);
+      PermissionsService().debugSetPriceDisplayForTest({
+        section: <String>[],
+      });
+      expect(_keys(section), ['selling_price'], reason: section);
+      expect(allowedItemPricesFor(section, companyCode: 'C1').single.field,
+          'selling_price', reason: section);
+    }
+  });
+
+  group('قاعدة سعر البيع (قرار إسلام ٢٦ ديسمبر)', () {
+    test('مفتاح العرض فاضي → سعر البيع بس', () {
+      _allPricesOpen('sales');
+      PermissionsService().debugSetPriceDisplayForTest({'sales': <String>[]});
+      expect(_keys('sales'), ['selling_price']);
     });
-    expect(_keys('sales'), isEmpty);
-    // المبيعات بتحتاج سعرًا دائمًا للسطر: سقوط لسعر البيع
-    expect(allowedItemPricesFor('sales', companyCode: 'C1').single.field,
-        'selling_price');
-    // والتكويد ما بيخترعش سعرًا: فاضي = مفيش حقول أسعار
-    _allPricesOpen('coding');
-    PermissionsService().debugSetPriceDisplayForTest({
-      'coding': <String>[],
+
+    test('مفتاح العرض [عرض خاص] → سعر البيع مخفي وعرض خاص ظاهر وخيار واحد',
+        () {
+      PermissionsService().debugSetPermissionsForTest({
+        'المبيعات': {'معاينة': true, 'عرض سعر خاص': true},
+      }, role: 'admin', branches: ['all']);
+      PermissionsService().debugSetPriceDisplayForTest({
+        'sales': ['offer_price'],
+      });
+      expect(_keys('sales'), ['offer_price']);
+      expect(priceColumnVisible('sales', 'selling_price', companyCode: 'C1'),
+          isFalse);
+      // خيار واحد → مفيش سهم منسدلة (الصفحة تفحص < 2)
+      expect(allowedItemPricesFor('sales', companyCode: 'C1').length, 1);
     });
-    expect(_keys('coding'), isEmpty);
+
+    test('مفتاح العرض [بيع + جملة] → الاتنين ظاهرين', () {
+      _allPricesOpen('sales');
+      PermissionsService().debugSetPriceDisplayForTest({
+        'sales': ['selling_price', 'wholesale_price'],
+      });
+      expect(_keys('sales'), ['selling_price', 'wholesale_price']);
+    });
+
+    test('مفتاح العرض [عرض خاص] والصلاحية مقفولة → شبكة أمان: سعر البيع', () {
+      PermissionsService().debugSetPermissionsForTest({
+        'المبيعات': {'معاينة': true},
+      }, role: 'admin', branches: ['all']);
+      PermissionsService().debugSetPriceDisplayForTest({
+        'sales': ['offer_price'],
+      });
+      expect(_keys('sales'), ['selling_price']);
+    });
+
+    test('سعر البيع داخل المفتاح → يظهر', () {
+      _allPricesOpen('sales');
+      PermissionsService().debugSetPriceDisplayForTest({
+        'sales': ['selling_price'],
+      });
+      expect(priceColumnVisible('sales', 'selling_price', companyCode: 'C1'),
+          isTrue);
+    });
+
+    test('نفس القاعدة في المرتجعات (قسمها)', () {
+      _allPricesOpen('returns');
+      PermissionsService().debugSetPriceDisplayForTest({
+        'returns': ['offer_price'],
+      });
+      expect(_keys('returns'), ['offer_price']);
+      PermissionsService().debugSetPriceDisplayForTest({
+        'returns': <String>[],
+      });
+      expect(_keys('returns'), ['selling_price']);
+    });
+
+    test('التكويد: مفتاح العرض فاضي → سعر البيع بس', () {
+      _allPricesOpen('coding');
+      PermissionsService().debugSetPriceDisplayForTest({'coding': <String>[]});
+      expect(_keys('coding'), ['selling_price']);
+    });
   });
 
   test('حقول الإدخال: الإعداد يخفي العرض ومش بيعطّل الإدخال', () {

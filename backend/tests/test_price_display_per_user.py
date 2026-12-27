@@ -184,3 +184,47 @@ def test_company_price_display_route_is_retired():
     paths = {getattr(route, "path", "") for route in settings.router.routes}
     assert "/price-display/{company_code}" not in paths
     assert not any("price-display" in path for path in paths)
+
+
+def test_session_profile_returns_price_display():
+    """الحقل لازم يوصل للجهاز فعلاً من /auth/session-profile.
+
+    ده السبب الجذري: الحقل كان بيتخزن على المستند وما بيطلعش في رد
+    البروفايل، فالجهاز كان بيفضل على الافتراضي (الأربعة).
+    """
+    import asyncio
+
+    import httpx
+    from fastapi import FastAPI, Request
+
+    from app.routes import auth
+
+    profile = {
+        "uid": "uid-1", "email": "u@example.invalid", "company_code": "",
+        "role": "employee", "job_code": "1", "is_active": True,
+        "permissions": {"التكويد": {"معاينة": True}},
+        "allowed_branches": ["all"],
+        "price_display": {"coding": ["selling_price"]},
+    }
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def identity(request: Request, call_next):
+        request.state.auth_user = dict(profile)
+        return await call_next(request)
+
+    app.include_router(auth.router, prefix="/auth")
+
+    async def run():
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://fixture") as client:
+            response = await client.get("/auth/session-profile")
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["price_display"] == {"coding": ["selling_price"]}
+            # وباقي الحقول زي ما هي
+            assert body["permissions"] == profile["permissions"]
+
+    asyncio.run(run())
