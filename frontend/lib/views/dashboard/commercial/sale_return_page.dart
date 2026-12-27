@@ -418,7 +418,7 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
         for (final price in options) {
           if (price.field != field) continue;
           final value = itemPriceOf(Map<String, dynamic>.from(product), price,
-              section: 'sales');
+              section: 'returns');
           if (value != null && mounted) {
             setState(() => line.price.text = plain(value));
           }
@@ -454,10 +454,14 @@ class _SaleReturnPageState extends State<SaleReturnPage> {
     } else if (n(line.qty.text) <= 0) {
       line.qty.text = '1';
     }
-    // السعر: المختار في الافتراضيات لو موجود، وإلا سعر الفاتورة/الكتالوج
+    // السعر: المختار في الافتراضيات، وإلا سعر الفاتورة (المرتجع لازم
+    // يطابق البيع)، وإلا **أول سعر فعّال** من مفتاح العرض.
     final chosen = savedPagePrice(widget.companyCode, 'returns', product);
+    final _effective =
+        effectivePriceKeysFor('returns', companyCode: widget.companyCode);
+    final _firstKey = _effective.isEmpty ? 'selling_price' : _effective.first;
     line.price.text = chosen == null
-        ? '${product['price'] ?? product['selling_price'] ?? ''}'
+        ? '${product['price'] ?? product[_firstKey] ?? product['selling_price'] ?? ''}'
         : plain(chosen);
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {

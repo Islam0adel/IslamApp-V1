@@ -653,13 +653,17 @@ class _SalesPageState extends State<SalesPage> {
     line.name.text = '${product['name'] ?? ''}';
     if (quantity != null) line.qty.text = plain(quantity);
     if (!sameProduct || oldPrice.isEmpty) {
-      // السعر المختار في الافتراضيات، وإلا سعر البيع زي الأصل
+      // السعر المختار في الافتراضيات، وإلا **أول سعر فعّال** من مفتاح
+      // العرض (مش سعر البيع ثابت): سعر البيع بيظهر بس لو داخل المفتاح
+      // أو مفيش أي سعر مختار.
+      final _effective =
+          effectivePriceKeysFor('sales', companyCode: widget.companyCode);
+      final _firstKey =
+          _effective.isEmpty ? 'selling_price' : _effective.first;
       line.price.text = plain(
           savedPagePrice(widget.companyCode, 'sales', product) ??
               n(catalogPriceField(
-                  Map<String, dynamic>.from(product),
-                  'selling_price',
-                  'sales')));
+                  Map<String, dynamic>.from(product), _firstKey, 'sales')));
     }
     if (mounted) setState(() {});
     if (focusQty) {

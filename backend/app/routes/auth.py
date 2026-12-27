@@ -1745,7 +1745,10 @@ async def current_session_profile(request: Request, db: AsyncSession = Depends(g
     fields = ("uid", "email", "company_code", "role", "job_code", "is_active",
               "permissions", "allowed_branches", "hr_viewable_employees",
               "company_policy_active", "company_policy_revision",
-              "company_permissions", "assigned_permissions", "delegable_permissions", "delegable_branches")
+              "company_permissions", "assigned_permissions", "delegable_permissions", "delegable_branches",
+              # «الأسعار المعروضة» لكل موظف: من غيرها الجهاز بيقع على
+              # الافتراضي، فالإعداد كان بيتحفظ وما بيوصلش أبدًا.
+              "price_display")
     out = {key: profile[key] for key in fields if key in profile}
     # EXPERIMENT: the transactions v2-feed scope fingerprint, returned with the
     # verified profile itself so the startup merge reuses this call instead of a
