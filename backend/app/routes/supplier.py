@@ -17,6 +17,7 @@ from app.core.save_locks import lock_save
 
 from typing import Optional
 import datetime
+import json
 import logging
 import uuid
 
@@ -128,6 +129,45 @@ def serialize_supplier(
 
 
 # مسار حفظ معاملة مورد (إضافة أو تعديل)
+def _same_payload_as_stored(existing, data, items_json: str) -> bool:
+    """هل الحمولة الواردة مطابقة تمامًا للسجل المخزَّن؟
+
+    بتُستخدم لإيقاف حلقة «رد ضاع»: العميل بيعيد رفع نفس التعديل لأن الرد
+    ما وصلوش، فبدل ما نكتب ونبعت إشعارات تاني، بنرد نجاح بالرقم الحالي.
+    أي شك في المطابقة (نوع مختلف، بيانات مش قابلة للقراءة، سجل محذوف)
+    بيرجّع False — فالتعديل الحقيقي بيكمّل مساره العادي وما بيتبلعش.
+    """
+    try:
+        if bool(getattr(existing, "is_deleted", False)):
+            return False
+        if (existing.branch_code, existing.store_code) != (
+                data.branch_code, data.store_code):
+            return False
+        if (existing.date, existing.supplier_name, existing.payment_method,
+                existing.treasury, existing.employee) != (
+                data.date, data.supplier_name, data.payment_method,
+                data.treasury, data.employee):
+            return False
+        if bool(existing.is_add_to_store) != bool(data.is_add_to_store):
+            return False
+        if bool(existing.is_add_to_coding) != bool(data.is_add_to_coding):
+            return False
+        if abs(float(existing.total_amount or 0)
+               - float(data.total_amount or 0)) > 0.005:
+            return False
+        if abs(float(existing.paid_amount or 0)
+               - float(data.paid_amount or 0)) > 0.005:
+            return False
+        stored_raw = existing.items
+        stored_items = (json.loads(stored_raw) if isinstance(stored_raw, str)
+                        else stored_raw)
+        incoming_items = (json.loads(items_json)
+                          if isinstance(items_json, str) else items_json)
+        return stored_items == incoming_items
+    except Exception:
+        return False
+
+
 @router.post("/save")
 async def save_supplier_transaction(
     request: Request,
@@ -381,6 +421,17 @@ async def save_supplier_transaction(
 
             # الفرع المخزَّن أيضاً: منع تعديل/نقل سجل فرع غير مسموح
             _check_branch(_profile, existing.branch_code)
+
+            # إعادة رفع نفس العملية (رد ضاع/مهلة): لو الحمولة مطابقة
+            # للمسجّل، نرد نجاح فورًا بلا كتابة وبلا بث أو إشعار.
+            if _same_payload_as_stored(existing, data, items_json):
+                return {
+                    "status": "success",
+                    "doc_id": str(existing.id),
+                    "serial": existing.serial,
+                    "action": "unchanged",
+                }
+
             existing.branch_code = data.branch_code
             existing.store_code = data.store_code
             # رقم الإذن الموجود ثابت: التعديل لا يعيد ترقيم سجل سبق

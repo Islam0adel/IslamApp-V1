@@ -405,6 +405,43 @@ class _SyncPageState extends State<SyncPage>
     );
   }
 
+  // تأكيد ثم تجاهل عملية مشتريات معلّقة (بلا رفع للخادم)
+  Future<void> _discardPendingPurchase(PendingOperation item) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تجاهل العملية؟'),
+        content: const Text(
+            'العملية دي هتتشال من الانتظار ومش هتترفع تاني. '
+            'استخدمها بس لو متأكد إنها خلصت على السيرفر.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('رجوع'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تجاهل'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await SupplierService().discardPendingPurchase(item.key);
+      _refresh();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذّر تجاهل العملية: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Widget _pendingList(BuildContext context) {
     if (_pending.isEmpty) {
       return const Center(child: Text('مفيش عمليات في الانتظار.'));
@@ -429,10 +466,24 @@ class _SyncPageState extends State<SyncPage>
                           TextStyle(color: Theme.of(context).colorScheme.error)),
               ],
             ),
-            trailing: IconButton(
-              tooltip: 'إعادة رفع',
-              icon: const Icon(Icons.refresh),
-              onPressed: _busy ? null : () => _reupload([item]),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'إعادة رفع',
+                  icon: const Icon(Icons.refresh),
+                  onPressed: _busy ? null : () => _reupload([item]),
+                ),
+                // تجاهل عملية مشتريات خلصت على الخادم والرد ضاع — القائمة
+                // أصلاً مفلترة على عمليات المستخدم الحالي وحده.
+                if (item.section == 'purchases')
+                  IconButton(
+                    tooltip: 'تجاهل',
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed:
+                        _busy ? null : () => _discardPendingPurchase(item),
+                  ),
+              ],
             ),
           ),
         );
