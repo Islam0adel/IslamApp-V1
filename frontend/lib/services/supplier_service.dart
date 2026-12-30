@@ -1552,6 +1552,12 @@ class SupplierService {
   }
 
   /// يستدعيه main.dart عند عودة الاتصال/المزامنة لدفع معلّقات المشتريات
+  /// يتجاهل عملية مشتريات معلّقة (اتطبّقت على الخادم والرد ضاع).
+  /// العملية بتفضل في الصندوق بعلامة discarded فما تترفعش تاني أبدًا.
+  Future<void> discardPendingPurchase(String key) async {
+    await OfflineWriteQueue.instance.discard(_purchasesAdapter, key);
+  }
+
   Future<void> syncPendingPurchases([String? companyCode]) {
     return OfflineWriteQueue.instance
         .syncPending(_purchasesAdapter, companyCode);
@@ -1774,11 +1780,14 @@ class PurchasesQueueAdapter extends QueueSectionAdapter {
     }
 
     try {
+      // الحفظ بيقعد على السيرفر بعد الكتابة يجهّز الإشعارات ويبثها، فمهلة
+      // ١٥ ثانية كانت بتقطع الرد بعد ما الحفظ يتم → العميل يعيد بلا نهاية
+      // (قرار إسلام ٢٠٢٦-١٢-٣٠).
       final r = await AuthHttp.post(
         Uri.parse('${ApiConstants.baseUrl}/supplier/save'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(data),
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 60));
 
       if (r.statusCode == 200) {
         // رد ناجح = العملية خلصت على الخادم. أي خطأ محلي في تثبيت
