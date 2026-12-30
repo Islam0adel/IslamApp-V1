@@ -11,6 +11,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from sqlalchemy import select, func
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 
 from app.core.auth_middleware import allowed_branches_for_profile
 from app.core.permissions import has_section_permission
@@ -311,17 +312,22 @@ async def save_kind(kind: str, request: Request, db: AsyncSession):
     try:
         values = data.model_dump()
         values.pop("base_updated_at", None)
-        if values.get("serial", 0) <= 0:
-            if existing:
-                values["serial"] = existing.serial
-            else:
-                branch_value = getattr(data, branch_field)
-                serial_field = record_model.serial
-                stmt = select(func.max(serial_field)).where(record_model.company_code == data.company_code)
-                if kind != "transfers":
-                    stmt = stmt.where(getattr(record_model, branch_field) == branch_value)
-                last = await db.scalar(stmt)
-                values["serial"] = int(last or 0) + 1
+        # رقم الحركة ثابت: التعديل لا يعيد ترقيم سجل سبق تسجيله
+        # (قرار المالك ٢٠٢٦-١٢-٣٠). الرقم المبعوت من العميل يُستخدم
+        # في الإنشاء فقط (وصفر = الخادم يخصص)، ومش بيتكتب فوق رقم موجود.
+        client_serial = values.pop("serial", 0) or 0
+        if existing:
+            values["serial"] = existing.serial
+        elif client_serial > 0:
+            values["serial"] = client_serial
+        else:
+            branch_value = getattr(data, branch_field)
+            serial_field = record_model.serial
+            stmt = select(func.max(serial_field)).where(record_model.company_code == data.company_code)
+            if kind != "transfers":
+                stmt = stmt.where(getattr(record_model, branch_field) == branch_value)
+            last = await db.scalar(stmt)
+            values["serial"] = int(last or 0) + 1
         if existing:
             for key, value in values.items():
                 setattr(existing, key, value)
@@ -344,6 +350,11 @@ async def save_kind(kind: str, request: Request, db: AsyncSession):
     except HTTPException:
         await db.rollback()
         raise
+    except IntegrityError as exc:
+        # تعارض قيد فريد = رفض نهائي مفهوم (409) لا خطأ 500 يُعاد للأبد.
+        await db.rollback()
+        raise HTTPException(status_code=409,
+            detail="تعارض مع حركة أخرى: رقم الحركة أو بياناتها متطابقة مع حركة موجودة. أعد تحميل البيانات ثم أعد المحاولة.")
     except Exception as exc:
         await db.rollback()
         raise HTTPException(status_code=500, detail=str(exc))

@@ -379,6 +379,13 @@ class CommercialService {
                 }
                 // A newer delete stays queued; it must follow this committed save.
               } else if (sameRevision) {
+                final rejected = response.statusCode >= 400 &&
+                    response.statusCode < 500;
+                if (deleting && rejected) {
+                  // السيرفر رفض الحذف (403/409/400): السجل لسه موجود
+                  // عنده، فنرجّعه محليًا بدل ما يفضل مخفي عندنا بس.
+                  await _restoreLocalDeleted(kind, op['id'].toString());
+                }
                 await _updateLocalSyncStatus(
                     kind,
                     op['id'].toString(),
@@ -576,6 +583,30 @@ class CommercialService {
       op['attempted'] = false;
       op['revision'] = newId();
       await queue.put(key, op);
+    });
+  }
+
+  // يرجّع سجلًا محليًا مخفي بحذف متفائل بعد رفض السيرفر للحذف
+  Future<void> _restoreLocalDeleted(String kind, String id) async {
+    return CachePartitions.run(() async {
+      final box = CachePartitions.box(_boxes[kind]!);
+      for (final key in box.keys.toList()) {
+        final raw = box.get(key);
+        if (raw is! List) continue;
+        final list = raw
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        bool changed = false;
+        for (final item in list) {
+          if (item['id']?.toString() == id && item['is_deleted'] == true) {
+            item['is_deleted'] = false;
+            item['sync_status'] = 'delete_rejected';
+            changed = true;
+          }
+        }
+        if (changed) await box.put(key, list);
+      }
     });
   }
 

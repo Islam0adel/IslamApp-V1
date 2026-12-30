@@ -293,7 +293,10 @@ async def save_transaction(
             _check_branch(_profile, tx.branch_code)
             _check_edit_version(data, tx)
             tx.branch_code = data.branch_code or tx.branch_code
-            tx.serial = new_serial if data.serial <= 0 else data.serial
+            # رقم الإذن الموجود ثابت: التعديل لا يعيد ترقيمه (قرار
+            # المالك ٢٠٢٦-١٢-٣٠). يتعبّأ فقط لو السجل بلا رقم أصلًا.
+            if (not tx.serial or tx.serial <= 0) and data.serial and data.serial > 0:
+                tx.serial = data.serial
             tx.treasury = data.treasury
             tx.amount = data.amount
             tx.statement = data.statement

@@ -13,6 +13,7 @@ import '../models/hr_models.dart';
 import '../models/hr_salary_report_model.dart';
 import 'auth_http.dart';
 import 'employee_service.dart';
+import 'hr_grace_cache.dart';
 import 'hr_service.dart';
 import 'hr_salary_calculator.dart';
 
@@ -311,6 +312,10 @@ class HRReportService {
       readScope.check();
 
       // -------- الحساب --------
+      // فترة السماح للتأخير: نفس اللي الباك حسب بيها، من الكاش المحلي
+      // (بتتخزن من رد تقرير السيرفر) — مفيش أي طلب سيرفر هنا.
+      final graceMinutes = await HRGraceCache.read(companyCode, branchCode);
+      readScope.check();
       final reportMap = HRSalaryCalculator.calculate(
         companyCode: companyCode,
         employeeCode: employeeCode,
@@ -325,6 +330,7 @@ class HRReportService {
         attendanceByDate: attendanceMap,
         vacations: vacations,
         adjustments: adjustments,
+        graceMinutes: graceMinutes,
       );
 
       return HRSalaryReportModel.fromMap(
@@ -371,6 +377,11 @@ class HRReportService {
             ? data
             : SalaryVisibility.report(data);
         final report = HRSalaryReportModel.fromMap(visible);
+
+        // فترة السماح الفعلية من السيرفر → كاش محلي، عشان الحساب
+        // المحلي (الأوفلاين) يستخدم نفس الرقم.
+        await HRGraceCache.write(
+            companyCode, report.branchCode, report.graceMinutes);
 
         // نخزن في الـ cache عشان النداء الجاي يكون فوري
         await _saveToCache(companyCode, employeeCode, month, report);
@@ -499,6 +510,7 @@ class HRReportService {
         'elapsed_days': report.elapsedDays,
         'future_days': report.futureDays,
         'use_fixed_month_days': report.useFixedMonthDays,
+        'grace_minutes': report.graceMinutes,
 
         // الأساسيات
         'base_salary': report.baseSalary,
