@@ -711,17 +711,88 @@ void main() {
     expect(otherMonth['absent_days'], 31);
   });
 
-  test('الخروج المبكر بيتجمع في الإجمالي بس مفيش خصم ليه', () {
+  // ============================================================
+  // خصم الانصراف المبكر (قرار المالك ٢٠٢٦-١٢-٣٠)
+  //
+  // القاعدة: دقائق × قيمة الدقيقة، بلا سماحية، بسقف قيمة يوم واحد،
+  // ويوم الإذن/الإجازة والموظف المرن مستثنين.
+  // قيمة الدقيقة هنا: 3000/30 = 100 يومي، /8 ساعات = 12.5، /60 = 0.208333
+  // ============================================================
+
+  test('الانصراف المبكر بيتخصم دقيقة بدقيقة', () {
     final attendance = _fill('2025-03');
     attendance['2025-03-03'] = _att('2025-03-03', early: 45);
 
     final r = _calc(month: '2025-03', attendance: attendance);
 
-    // سطر 333: مجموع دقائق الخروج المبكر
     expect(r['early_leave_minutes_total'], 45);
-    // سطر 418-419: early_leave_deduction ثابت صفر
+    expect(r['early_leave_deduction'] as double, closeTo(9.38, 0.01));
+    expect(r['net_salary'] as double, closeTo(3090.62, 0.01));
+  });
+
+  test('مفيش سماحية على الانصراف المبكر (عكس التأخير)', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] = _att('2025-03-03', early: 45);
+
+    final tight = _calc(month: '2025-03', attendance: attendance, graceMinutes: 0);
+    final wide = _calc(month: '2025-03', attendance: attendance, graceMinutes: 120);
+
+    expect(tight['early_leave_deduction'] as double, closeTo(9.38, 0.01));
+    expect(wide['early_leave_deduction'] as double, closeTo(9.38, 0.01),
+        reason: 'السماحية بتاعة التأخير مالهاش علاقة بالانصراف');
+  });
+
+  test('يوم الإذن: مفيش خصم انصراف، وخصم الإذن زي ما هو', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] = _att('2025-03-03',
+        status: 'permission', early: 45, checkOut: '');
+
+    final r = _calc(month: '2025-03', attendance: attendance);
+
     expect(r['early_leave_deduction'], 0.0);
-    expect(r['net_salary'], 3100.0);
+    expect(r['permission_days'], 1);
+    expect(r['permission_deduction'] as double, closeTo(100.0, 0.01),
+        reason: 'absence_with_permission = يوم واحد زي ما هو');
+  });
+
+  test('يوم من غير بصمة خروج: مفيش خصم انصراف', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] = _att('2025-03-03', early: 0, checkOut: '');
+
+    final r = _calc(month: '2025-03', attendance: attendance);
+    expect(r['early_leave_deduction'], 0.0);
+  });
+
+  test('سقف خصم اليوم = قيمة يوم واحد', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] = _att('2025-03-03', early: 100000);
+
+    final r = _calc(month: '2025-03', attendance: attendance);
+    expect(r['early_leave_deduction'] as double, closeTo(100.0, 0.01));
+  });
+
+  test('الدوام المرن مستثنى من خصم الانصراف', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] = _att('2025-03-03', early: 45);
+
+    final r = _calc(
+      month: '2025-03',
+      attendance: attendance,
+      settings: _settings(flexible: true),
+    );
+    expect(r['early_leave_deduction'], 0.0);
+  });
+
+  test('الصافي بينزل بمقدار الخصم بالظبط', () {
+    final without = _fill('2025-03');
+    final withEarly = _fill('2025-03');
+    withEarly['2025-03-03'] = _att('2025-03-03', early: 45);
+
+    final a = _calc(month: '2025-03', attendance: without);
+    final b = _calc(month: '2025-03', attendance: withEarly);
+
+    final diff = (a['net_salary'] as double) - (b['net_salary'] as double);
+    expect(diff, closeTo(b['early_leave_deduction'] as double, 0.01));
   });
 
   test('شهر بصيغة غلط بيرمي HRInvalidMonthException قبل أي حساب', () {

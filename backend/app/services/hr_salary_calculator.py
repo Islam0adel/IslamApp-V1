@@ -390,6 +390,11 @@ async def calculate_salary(
     absence_deduction_days = 0.0
     permission_deduction_days = 0.0
 
+    # ✅ خصم الانصراف المبكر (قرار المالك ٢٠٢٦-١٢-٣٠): دقيقة بدقيقة،
+    # بلا سماحية، بسقف قيمة يوم واحد في اليوم الواحد. يوم الإذن
+    # (permission) والإجازة والغياب بيتخطوا قبل الوصول هنا، والمرن مستثنى.
+    early_leave_deduction_total = 0.0
+
     attendance_details = []
 
     for day_num in range(1, days_in_month + 1):
@@ -506,6 +511,14 @@ async def calculate_salary(
             total_early_leave_minutes += early_leave
             total_overtime_minutes += overtime_min
 
+            # خصم الانصراف المبكر: الدقائق المخزّنة × قيمة الدقيقة،
+            # وبسقف قيمة يوم واحد. مفيش سماحية، والمرن مستثنى.
+            if not flexible_hours and early_leave > 0:
+                _early_amount = early_leave * minute_rate
+                if _early_amount > daily_rate:
+                    _early_amount = daily_rate
+                early_leave_deduction_total += _early_amount
+
             delay_deduction = 0.0
             if late > 0:
                 delay_deduction = _get_delay_deduction_days(late, delay_rules)
@@ -567,8 +580,8 @@ async def calculate_salary(
     delay_deduction = delay_deduction_days * daily_rate
     overtime_bonus = total_overtime_minutes * minute_rate * overtime_multiplier
 
-    # early_leave_deduction لم يعد مستخدمًا (مشمول في delay_rules)
-    early_leave_deduction = 0.0
+    # خصم الانصراف المبكر (قرار المالك ٢٠٢٦-١٢-٣٠)
+    early_leave_deduction = early_leave_deduction_total
 
     # ============================================================
     # 9) التسويات (مكافآت / خصومات / سلف)
@@ -627,6 +640,7 @@ async def calculate_salary(
         - absence_deduction
         - permission_deduction
         - delay_deduction
+        - early_leave_deduction
         - deductions_total
         - loans_total
         + overtime_bonus
@@ -700,4 +714,8 @@ async def calculate_salary(
 
         # ✅ قواعد التأخير المستخدمة (للمراجعة)
         'delay_rules': delay_rules,
+
+        # فترة السماح الفعلية اللي الحساب استخدمها (من hr_settings) —
+        # بترجع للعميل عشان حسابه المحلي يستخدم نفس الرقم أوفلاين.
+        'grace_minutes': grace_minutes,
     }

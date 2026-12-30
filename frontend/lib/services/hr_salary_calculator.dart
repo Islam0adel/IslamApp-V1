@@ -261,6 +261,11 @@ class HRSalaryCalculator {
     double absenceDeductionDays = 0.0;
     double permissionDeductionDays = 0.0;
 
+    // خصم الانصراف المبكر (قرار المالك ٢٠٢٦-١٢-٣٠): دقيقة بدقيقة، بلا
+    // سماحية، وبسقف قيمة يوم واحد في اليوم الواحد. يوم الإذن (permission)
+    // والإجازة والغياب بيتخطوا قبل الوصول هنا، والمرن مستثنى.
+    double earlyLeaveDeductionTotal = 0.0;
+
     final attendanceDetails = <Map<String, dynamic>>[];
 
     // ============================================================
@@ -381,6 +386,14 @@ class HRSalaryCalculator {
         totalEarlyLeaveMinutes += earlyLeave;
         totalOvertimeMinutes += overtimeMin;
 
+        // خصم الانصراف المبكر: الدقائق المخزّنة × قيمة الدقيقة، وبسقف
+        // قيمة يوم واحد. مفيش سماحية، والمرن مستثنى.
+        if (!flexibleHours && earlyLeave > 0) {
+          var earlyAmount = earlyLeave * minuteRate;
+          if (earlyAmount > dailyRate) earlyAmount = dailyRate;
+          earlyLeaveDeductionTotal += earlyAmount;
+        }
+
         double delayDeduction = 0.0;
         if (late > 0) {
           delayDeduction = _getDelayDeductionDays(late, delayRules);
@@ -463,8 +476,8 @@ class HRSalaryCalculator {
     final overtimeBonus =
         totalOvertimeMinutes * minuteRate * overtimeMultiplier;
 
-    // early_leave_deduction — مش مستخدم (مشمول في delay_rules)
-    const earlyLeaveDeduction = 0.0;
+    // خصم الانصراف المبكر (قرار المالك ٢٠٢٦-١٢-٣٠)
+    final earlyLeaveDeduction = earlyLeaveDeductionTotal;
 
     // ============================================================
     // 7) التسويات (مكافآت / خصومات / سلف)
@@ -525,6 +538,7 @@ class HRSalaryCalculator {
         absenceDeduction -
         permissionDeduction -
         delayDeduction -
+        earlyLeaveDeduction -
         deductionsTotal -
         loansTotal +
         overtimeBonus +

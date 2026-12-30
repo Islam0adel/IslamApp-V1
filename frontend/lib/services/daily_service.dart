@@ -1791,7 +1791,14 @@ class JournalQueueAdapter extends QueueSectionAdapter {
           }
           serial = int.tryParse(st['serial']?.toString() ?? '') ?? 0;
         }
-        if (serial <= 0) return const QueueUploadResult.ok();
+        // رقم غير معروف = الحذف مش هيوصل للسجل الصح. ما نسقطهاش
+        // بصمت (كانت بتتشال من الطابور كأنها نجحت والسجل يفضل على
+        // الخادم) — تظهر في شاشة الرفض بسبابها.
+        if (serial <= 0) {
+          return const QueueUploadResult.rejected(
+            'رقم الإذن غير معروف، فتعذّر حذفه. أعد تحميل البيانات ثم أعد الحذف.',
+          );
+        }
         final deleteBase = data['base_updated_at']?.toString();
         final r = await AuthHttp.delete(
             Uri.parse(
@@ -1807,7 +1814,8 @@ class JournalQueueAdapter extends QueueSectionAdapter {
           return const QueueUploadResult.ok();
         }
         if (r.statusCode >= 500 || r.statusCode == 408 || r.statusCode == 429) {
-          return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})');
+          return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})',
+              serverSide: true);
         }
         return QueueUploadResult.rejected(_detail(r.body));
       }
@@ -1837,7 +1845,8 @@ class JournalQueueAdapter extends QueueSectionAdapter {
       } else if (r.statusCode >= 500 ||
           r.statusCode == 408 ||
           r.statusCode == 429) {
-        return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})');
+        return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${r.statusCode})',
+              serverSide: true);
       } else {
         return QueueUploadResult.rejected(_detail(r.body));
       }
@@ -1849,7 +1858,8 @@ class JournalQueueAdapter extends QueueSectionAdapter {
       return const QueueUploadResult.ok();
     } on _StatusFailure catch (e) {
       if (e.code >= 500 || e.code == 408 || e.code == 429) {
-        return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${e.code})');
+        return QueueUploadResult.retry('خطأ خادم مؤقت (HTTP ${e.code})',
+          serverSide: true);
       }
       return QueueUploadResult.rejected(_detail(e.body));
     } catch (e) {

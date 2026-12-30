@@ -302,6 +302,8 @@ class _SyncPageState extends State<SyncPage>
     String? failure;
     try {
       await requireOfflineWritePermission();
+      // إعادة الرفع اليدوي بتتجاوز تباعد المحاولات لدورة واحدة
+      OfflineWriteQueue.instance.forceNextDrain = true;
       final sections = <String, Map<String, dynamic>>{};
       for (final i in items) {
         sections.putIfAbsent(i.section, () => i.op);

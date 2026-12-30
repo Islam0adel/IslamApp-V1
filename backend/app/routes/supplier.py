@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import true, select, desc, func
+from sqlalchemy.exc import IntegrityError
 
 from app.core.auth_middleware import allowed_branches_for_profile
 from app.core.database import get_db
@@ -382,8 +383,15 @@ async def save_supplier_transaction(
             _check_branch(_profile, existing.branch_code)
             existing.branch_code = data.branch_code
             existing.store_code = data.store_code
-            # الرقم 0 معناه "الخادم يخصص": لا يمسح رقمًا معطى في محاولة سابقة
-            if data.serial and data.serial > 0 and not resolved_from_ref:
+            # رقم الإذن الموجود ثابت: التعديل لا يعيد ترقيم سجل سبق
+            # تسجيله (قرار المالك ٢٠٢٦-١٢-٣٠). الرقم يتعبّأ فقط لو
+            # السجل بلا رقم أصلًا (سجل قديم ناقص) — لا كتابة فوق رقم موجود.
+            if (
+                (not existing.serial or existing.serial <= 0)
+                and data.serial
+                and data.serial > 0
+                and not resolved_from_ref
+            ):
                 existing.serial = data.serial
             if client_ref and not existing.client_ref:
                 existing.client_ref = client_ref
@@ -524,6 +532,24 @@ async def save_supplier_transaction(
                     },
                 )
 
+        except IntegrityError as e:
+            # تعارض قيد فريد = رفض نهائي مفهوم (409) لا خطأ خادم مؤقت؛
+            # الخطأ المؤقت كان يخلّي العملية تُعاد للأبد في طابور العميل.
+            await db.rollback()
+
+            logger.warning(
+                f"تعارض حفظ فاتورة مشتريات: {e}"
+            )
+
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "تعارض مع سجل آخر: رقم الإذن أو بيانات المستند "
+                    "متطابقة مع مستند موجود. أعد تحميل البيانات ثم "
+                    "أعد المحاولة."
+                ),
+            )
+
         except Exception as e:
             await db.rollback()
 
@@ -572,6 +598,24 @@ async def save_supplier_transaction(
 
     except HTTPException:
         raise
+
+    except IntegrityError as e:
+        # نفس معنى تعارض الحفظ أعلاه: أي فلاش/كوميت يقع في قيد فريد
+        # يُترجم لرفض 409 مفهوم، لا لخطأ 500 يُعاد للأبد.
+        await db.rollback()
+
+        logger.warning(
+            f"تعارض حفظ فاتورة مشتريات (خارج الكوميت): {e}"
+        )
+
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "تعارض مع سجل آخر: رقم الإذن أو بيانات المستند "
+                "متطابقة مع مستند موجود. أعد تحميل البيانات ثم "
+                "أعد المحاولة."
+            ),
+        )
 
     except Exception as e:
         await db.rollback()

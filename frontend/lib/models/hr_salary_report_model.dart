@@ -103,6 +103,10 @@ class HRSalaryReportModel {
   final int overtimeMinutesTotal;
   final int earlyLeaveMinutesTotal;
 
+  /// فترة السماح الفعلية للتأخير (دقائق) اللي الخادم حسب بيها.
+  /// الافتراضي 15 لو الرد قديم ومفيهوش الحقل.
+  final int graceMinutes;
+
   final double basePay;
   final double absenceDeduction;
   final double lateDeduction;
@@ -138,6 +142,7 @@ class HRSalaryReportModel {
     required this.lateMinutesTotal,
     required this.overtimeMinutesTotal,
     required this.earlyLeaveMinutesTotal,
+    this.graceMinutes = 15,
     required this.basePay,
     required this.absenceDeduction,
     required this.lateDeduction,
@@ -173,6 +178,9 @@ class HRSalaryReportModel {
       lateMinutesTotal: _toInt(map['late_minutes_total']),
       overtimeMinutesTotal: _toInt(map['overtime_minutes_total']),
       earlyLeaveMinutesTotal: _toInt(map['early_leave_minutes_total']),
+      graceMinutes: _toInt(map['grace_minutes']) > 0
+          ? _toInt(map['grace_minutes'])
+          : 15,
       basePay: _toDouble(map['base_pay']),
       absenceDeduction: _toDouble(map['absence_deduction']),
       lateDeduction: _toDouble(map['late_deduction']),

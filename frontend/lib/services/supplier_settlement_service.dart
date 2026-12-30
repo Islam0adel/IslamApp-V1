@@ -175,7 +175,9 @@ class SupplierSettlementService {
 
         final Map<String, dynamic> opData = _toMap(model.toMap());
         opData['doc_id'] = model.docId.toString();
-        if (isNewLocalDoc) {
+        // نفس قاعدة اليومية: الرقم المؤقت يتصفّر لو التسوية جديدة أو
+        // لسه ما وصلتش الخادم (doc_id لسه local-).
+        if (isNewLocalDoc || model.docId.toString().startsWith('local-')) {
           opData['provisional_serial'] = true;
         }
         await OfflineWriteQueue.instance.enqueueSave(
@@ -331,26 +333,19 @@ class SupplierSettlementService {
     return CachePartitions.run(() async {
       try {
         String? linkedDailyId;
+        Map<String, dynamic>? snapshot;
         for (final raw
             in _box.values.whereType<List>().expand((items) => items)) {
           if (raw is Map && raw['doc_id']?.toString() == docId) {
             linkedDailyId = raw['link_id']?.toString();
+            snapshot = Map<String, dynamic>.from(raw);
             break;
           }
         }
-        final response = await AuthHttp.delete(
-          Uri.parse(
-            '$baseUrl/supplier-settlement/delete/'
-            '$companyCode/$docId',
-          ),
-        );
 
-        if (response.statusCode != 200) {
-          print(
-            '❌ فشل حذف التسوية: ${response.statusCode}',
-          );
-          return false;
-        }
+        // حذف متفائل زي باقي الصفحات: يختفي فورًا + يدخل الطابور
+        // (الحذف يكسب)، والرفض النهائي من الخادم بيرجّع الصف
+        // المحلي (onRejected) عشان ما يفضلش مخفي وهو موجود عليه.
 
         // ============================================================
         // Soft Delete محلياً
@@ -411,12 +406,48 @@ class SupplierSettlementService {
           }
         }
 
+        await OfflineWriteQueue.instance.enqueueDelete(
+          _settlementAdapter,
+          key: docId,
+          companyCode: companyCode,
+          data: snapshot,
+        );
+        unawaited(
+          OfflineWriteQueue.instance
+              .syncPending(_settlementAdapter, companyCode),
+        );
+
         return true;
       } catch (e) {
         print(
           '❌ خطأ حذف التسوية: $e',
         );
         return false;
+      }
+    });
+  }
+
+  // يرجّع صف تسوية اتخفي بحذف متفائل بعد ما السيرفر رفض الحذف
+  // (403/409/400): الصف لسه موجود على الخادم، فما يفضلش مخفي هنا.
+  Future<void> restoreRejectedDelete(String docId) async {
+    return CachePartitions.run(() async {
+      for (final key in _box.keys.toList()) {
+        final raw = _box.get(key);
+        if (raw is! List) continue;
+        bool changed = false;
+        final List<dynamic> list = [];
+        for (final item in raw) {
+          if (item is Map && item['doc_id']?.toString() == docId.toString()) {
+            final m = _toMap(item);
+            m['is_deleted'] = false;
+            m['sync_status'] = 'delete_rejected';
+            list.add(m);
+            changed = true;
+          } else {
+            list.add(item);
+          }
+        }
+        if (changed) await _box.put(key, list);
       }
     });
   }
@@ -1101,12 +1132,48 @@ class SettlementQueueAdapter extends QueueSectionAdapter {
   String get section => 'supplier_settlement';
 
   @override
+  Future<void> onRejected(String key, Map<String, dynamic> op) async {
+    if (op['action'] != 'delete') return;
+    await _svc.restoreRejectedDelete(key);
+  }
+
+  @override
   Future<QueueUploadResult> upload(Map<String, dynamic> op) async {
     final rawData = op['data'];
     if (rawData is! Map) {
       return const QueueUploadResult.rejected('عملية بلا بيانات');
     }
     final data = Map<String, dynamic>.from(rawData);
+
+    if (op['action'] == 'delete') {
+      final company = op['company_code']?.toString() ?? '';
+      final docId = data['doc_id']?.toString() ?? '';
+      if (docId.isEmpty || docId.startsWith('local-')) {
+        // سجل لسه ما وصلش الخادم: مفيش حاجة تتحذف عنده
+        return const QueueUploadResult.ok();
+      }
+      try {
+        final r = await AuthHttp.delete(
+          Uri.parse(
+            '${ApiConstants.baseUrl}/supplier-settlement/delete/'
+            '$company/$docId',
+          ),
+        ).timeout(const Duration(seconds: 15));
+        if (r.statusCode == 200 || r.statusCode == 404) {
+          return const QueueUploadResult.ok();
+        }
+        if (r.statusCode >= 500) {
+          return QueueUploadResult.retry(
+            'خطأ خادم مؤقت (HTTP ${r.statusCode})',
+            serverSide: true,
+          );
+        }
+        return QueueUploadResult.rejected(_serverDetailSet(r.body));
+      } catch (e) {
+        return QueueUploadResult.retry(friendlyConnectivityError(e));
+      }
+    }
+
     if (data['provisional_serial'] == true) {
       data['serial'] = 0; // الخادم يخصص الرقم الرسمي (المرحلة 1ب)
     }
@@ -1127,17 +1194,25 @@ class SettlementQueueAdapter extends QueueSectionAdapter {
       ).timeout(const Duration(seconds: 15));
 
       if (r.statusCode == 200) {
-        final result = jsonDecode(r.body) as Map<String, dynamic>;
-        await _svc._applySaveAck(
-          hasLocalRef ? localRef : (data['doc_id']?.toString() ?? ''),
-          result,
-          data,
-        );
+        // رد ناجح = العملية خلصت على الخادم. أي خطأ محلي في تثبيت
+        // الإيصال ما يخلّيش العملية تفضل في الطابور وتترفع للأبد.
+        try {
+          final result = jsonDecode(r.body) as Map<String, dynamic>;
+          await _svc._applySaveAck(
+            hasLocalRef ? localRef : (data['doc_id']?.toString() ?? ''),
+            result,
+            data,
+          );
+        } catch (_) {
+          // العملية خلصت على الخادم: خطأ محلي في تثبيت الإيصال
+          // ما يخلّيهاش تفضل في الطابور وتترفع للأبد.
+        }
         return const QueueUploadResult.ok();
       }
       if (r.statusCode >= 500) {
         return QueueUploadResult.retry(
           'خطأ خادم مؤقت (HTTP ${r.statusCode})',
+          serverSide: true,
         );
       }
       return QueueUploadResult.rejected(_serverDetailSet(r.body));

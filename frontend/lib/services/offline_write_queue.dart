@@ -24,16 +24,21 @@ class QueueUploadResult {
   final bool ok;
   final bool retryable; // true = خطأ شبكة/خادم مؤقت؛ false = رفض نهائي (4xx)
   final String? error;  // سبب نصي صالح للعرض
+  /// true = الخادم رد بخطأ مؤقت (5xx/408/429): نُبطّئ المحاولات.
+  /// false = مشكلة شبكة عند الجهاز: نعيد فورًا عند أول اتصال.
+  final bool serverSide;
   const QueueUploadResult.ok()
       : ok = true,
         retryable = false,
-        error = null;
-  const QueueUploadResult.retry(this.error)
+        error = null,
+        serverSide = false;
+  const QueueUploadResult.retry(this.error, {this.serverSide = false})
       : ok = false,
         retryable = true;
   const QueueUploadResult.rejected(this.error)
       : ok = false,
-        retryable = false;
+        retryable = false,
+        serverSide = false;
 }
 
 /// موائم القسم: كيف تُرفع عملية وتُطبَّق إجابتها محليًا
@@ -44,6 +49,11 @@ abstract class QueueSectionAdapter {
   /// يرفع العملية للخادم. عند النجاح يطبّق الإيصال (serial/doc_id/updated_at)
   /// على الكاش المحلي للقسم قبل العودة. لا يرمي — يعيد QueueUploadResult.
   Future<QueueUploadResult> upload(Map<String, dynamic> op);
+
+  /// نداء اختياري بعد رفض نهائي (4xx): الأقسام اللي بتعمل حذفًا
+  /// متفائلًا (بتخفي الصف محليًا قبل تأكيد الخادم) بترجّع صفها هنا
+  /// عشان ما يفضلش مخفي وموجود على الخادم. الافتراضي: لا شيء.
+  Future<void> onRejected(String key, Map<String, dynamic> op) async {}
 }
 
 class OfflineWriteQueue {
@@ -52,6 +62,9 @@ class OfflineWriteQueue {
 
   final Map<String, Future<void>> _keyLanes = {};
   final Set<String> _sectionFlights = {};
+
+  /// زر «إعادة رفع» اليدوي يتجاوز تباعد المحاولات لدورة دفع واحدة.
+  bool forceNextDrain = false;
 
   /// للاختبار فقط: يحقن هوية المستخدم بدل FirebaseAuth
   static String Function()? uidOverrideForTest;
@@ -143,7 +156,9 @@ class OfflineWriteQueue {
       final next = Map<String, dynamic>.from(raw)
         ..['blocked_conflict'] = false
         ..['revision'] = ((raw['revision'] as num?)?.toInt() ?? 0) + 1
-        ..remove('last_error');
+        ..remove('last_error')
+        ..remove('attempts')
+        ..remove('next_attempt_at');
       await box.put(key, next);
     });
   }
@@ -186,10 +201,27 @@ class OfflineWriteQueue {
         op['blocked_conflict'] != true;
   }
 
+  /// تباعد المحاولات بعد فشل مؤقت: ١،٢،٣،٤ ثم ٥ دقائق كحد أقصى.
+  static int _backoffMinutes(int attempts) {
+    if (attempts <= 0) return 0;
+    return attempts < 5 ? attempts : 5;
+  }
+
+  /// هل العملية في فترة تباعد بعد فشل مؤقت؟ (لا تُحذف أبدًا — تتأجل فقط)
+  bool _inBackoff(Map op) {
+    final raw = op['next_attempt_at']?.toString();
+    if (raw == null || raw.isEmpty) return false;
+    final at = DateTime.tryParse(raw);
+    if (at == null) return false;
+    return at.toUtc().isAfter(DateTime.now().toUtc());
+  }
+
   /// يدفع كل معلّقات قسم (أو شركة واحدة داخله). أحادي التسلسل لكل قسم.
   Future<void> syncPending(QueueSectionAdapter adapter,
       [String? companyCode]) async {
     if (_sectionFlights.contains(adapter.section)) return;
+    final force = forceNextDrain;
+    forceNextDrain = false;
     _sectionFlights.add(adapter.section);
     try {
       await CachePartitions.run(() async {
@@ -217,6 +249,7 @@ class OfflineWriteQueue {
             continue;
           }
           if (!_mayUpload(op)) continue;
+          if (!force && _inBackoff(op)) continue;
           await _lane(adapter.section, key, () => _pushOne(adapter, key, op));
         }
       });
@@ -268,9 +301,34 @@ class OfflineWriteQueue {
         ...Map<String, dynamic>.from(latest),
         'blocked_conflict': true,
         'last_error': result.error ?? 'رفض الخادم العملية',
-      });
+        'attempts': ((latest['attempts'] as num?)?.toInt() ?? 0) + 1,
+      }..remove('next_attempt_at'));
+      // رفض نهائي: القسم بيرجّع صفه المحلي لو كان عمل حذفًا متفائلًا
+      try {
+        await adapter.onRejected(key, op);
+      } catch (_) {}
+    } else {
+      // خطأ مؤقت: العملية تفضل للدفعة القادمة (ما بتتحذفش أبدًا)،
+      // بس بنسجّل سبب آخر فشل وعدد المحاولات ونباعد المحاولات.
+      final attempts = ((latest['attempts'] as num?)?.toInt() ?? 0) + 1;
+      final next = <String, dynamic>{
+        ...Map<String, dynamic>.from(latest),
+        'attempts': attempts,
+        'last_error': result.error ?? 'تعذر رفع العملية',
+        'last_attempt_at': DateTime.now().toUtc().toIso8601String(),
+      };
+      if (result.serverSide) {
+        // خطأ من الخادم: نباعد المحاولات. مشكلة شبكة عند الجهاز ما
+        // بتتباعدش — أول ما الاتصال يرجع بنرفع فورًا.
+        next['next_attempt_at'] = DateTime.now()
+            .toUtc()
+            .add(Duration(minutes: _backoffMinutes(attempts)))
+            .toIso8601String();
+      } else {
+        next.remove('next_attempt_at');
+      }
+      await box.put(key, next);
     }
-    // retryable: تبقى كما هي للدفعة القادمة
   }
 }
 

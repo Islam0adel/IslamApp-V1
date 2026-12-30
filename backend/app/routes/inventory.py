@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc, func
+from sqlalchemy.exc import IntegrityError
 
 from app.core.auth_middleware import allowed_branches_for_profile
 from app.core.database import get_db
@@ -352,6 +353,32 @@ async def save_inventory(
         if existing:
             # الفرع المخزَّن أيضاً: منع تعديل/نقل سجل فرع غير مسموح
             _check_branch(_profile, existing.branch_code)
+            # نفس فحص الإنشاء (شركة+فرع+مخزن+تاريخ): نقل جرد لتاريخ
+            # عليه جرد نشط آخر يتوضّح برفض 409 بدل ما يقع على القيد
+            # الفريد وقت الكوميت ويطلع خطأ خادم مؤقت يعيد للأبد.
+            _conflict = await db.scalar(
+                select(InventoryRecord).where(
+                    InventoryRecord.company_code == data.company_code,
+                    InventoryRecord.branch_code == data.branch_code,
+                    InventoryRecord.store_code == data.store_code,
+                    InventoryRecord.date == data.date,
+                    InventoryRecord.is_deleted.is_(False),
+                    InventoryRecord.id != existing.id,
+                )
+            )
+
+            if _conflict is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "INVENTORY_EXISTS",
+                        "message": "يوجد جرد بالفعل لهذا التاريخ بنفس الفرع والمخزن",
+                        "existing_doc_id": str(_conflict.id),
+                        "existing_serial": _conflict.serial,
+                        "existing_date": _conflict.date,
+                    },
+                )
+
             existing.branch_code = data.branch_code
             existing.store_code = data.store_code
             existing.date = data.date
@@ -359,8 +386,15 @@ async def save_inventory(
             existing.items = items_json
             existing.total_wholesale = data.total_wholesale
             existing.total_retail = data.total_retail
-            # الرقم 0 معناه "الخادم يخصص": لا يمسح رقمًا معطى في محاولة سابقة
-            if data.serial and data.serial > 0 and not resolved_from_ref:
+            # رقم الجرد الموجود ثابت: التعديل لا يعيد ترقيم سجل سبق
+            # تسجيله (قرار المالك ٢٠٢٦-١٢-٣٠). يتعبّأ فقط لو السجل
+            # بلا رقم أصلًا.
+            if (
+                (not existing.serial or existing.serial <= 0)
+                and data.serial
+                and data.serial > 0
+                and not resolved_from_ref
+            ):
                 existing.serial = data.serial
             if client_ref and not existing.client_ref:
                 existing.client_ref = client_ref
@@ -525,6 +559,22 @@ async def save_inventory(
 
     except HTTPException:
         raise
+
+    except IntegrityError as e:
+        # تعارض قيد فريد = رفض نهائي مفهوم (409) لا خطأ 500 يُعاد للأبد.
+        await db.rollback()
+
+        logger.warning(
+            f"تعارض حفظ الجرد: {e}"
+        )
+
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "تعارض مع جرد آخر: نفس التاريخ أو المخزن مسجل بالفعل. "
+                "أعد تحميل البيانات ثم أعد المحاولة."
+            ),
+        )
 
     except Exception as e:
         await db.rollback()

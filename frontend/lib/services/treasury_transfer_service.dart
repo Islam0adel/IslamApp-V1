@@ -806,6 +806,18 @@ class TreasuryTransferService implements QueueSectionAdapter {
   // ============================================================
 
   @override
+  Future<void> onRejected(String key, Map<String, dynamic> op) async {
+    // رفض نهائي لحذف: السجل لسه موجود على الخادم، نرجّعه في اللقطة
+    if (op['action'] != 'delete') return;
+    final data = op['data'];
+    if (data is! Map) return;
+    final record = Map<String, dynamic>.from(data);
+    final company = record['company_code']?.toString() ?? '';
+    if (company.isEmpty) return;
+    await _upsertLocalRecord(company, {...record, 'is_deleted': false});
+  }
+
+  @override
   Future<QueueUploadResult> upload(Map<String, dynamic> op) async {
     final data = op['data'] is Map
         ? Map<String, dynamic>.from(op['data'] as Map)

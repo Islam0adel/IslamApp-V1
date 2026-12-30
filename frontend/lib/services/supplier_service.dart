@@ -230,7 +230,11 @@ class SupplierService {
         // الخادم يحتاجها؛ الحفظ المحلي أعلاه هو الذي يخفيها.
         final Map<String, dynamic> opData = _toMapString(model.toMap());
         opData['doc_id'] = docId;
-        if (isNewLocalDoc) {
+        // الرقم المؤقت بيتصفّر عند الرفع في حالتين: سند جديد، أو
+        // تعديل سند لسه ما وصلش الخادم (doc_id لسه local-) — زي
+        // قاعدة اليومية. بدونه كان بيتشحن رقم ثابت والخادم ياخده
+        // زي ما هو بدل ما يخصص رقمه الرسمي.
+        if (isNewLocalDoc || docId.startsWith('local-')) {
           opData['provisional_serial'] = true;
         }
 
@@ -249,11 +253,12 @@ class SupplierService {
 
         // --------------------------------------------------------
         // حفظ محلي
+        //
+        // الصف اتكتب فوق بحالة pending. مش بنكتبه تاني هنا: الكتابة
+        // التانية كانت بتعاد بنفس القيمة القديمة للرقم، فممكن تكتب
+        // فوق الرقم الرسمي اللي رجع في إيصال الرفع. الإيصال نفسه هو
+        // اللي بيحوّله لـsynced (‏_applySaveAck).
         // --------------------------------------------------------
-
-        await _saveLocalTransaction(
-          model,
-        );
 
         // --------------------------------------------------------
         // تحديث التكويد
@@ -1576,6 +1581,31 @@ class SupplierService {
     await _softDeleteLocalTransaction(companyCode, docId);
   }
 
+  /// يرجّع صفًا محليًا اتخفي بحذف متفائل بعد ما السيرفر رفض الحذف
+  /// (403/409/400): الصف يفضل موجود على الخادم، فما يفضلش مخفي هنا.
+  Future<void> restoreRejectedDelete(String docId) async {
+    return CachePartitions.run(() async {
+      for (final key in _supplierBox.keys.toList()) {
+        final raw = _supplierBox.get(key);
+        if (raw is! List) continue;
+        bool changed = false;
+        final List<dynamic> list = [];
+        for (final item in raw) {
+          if (item is Map && item['doc_id']?.toString() == docId.toString()) {
+            final m = _toMapString(item);
+            m['is_deleted'] = false;
+            m['sync_status'] = 'delete_rejected';
+            list.add(m);
+            changed = true;
+          } else {
+            list.add(item);
+          }
+        }
+        if (changed) await _supplierBox.put(key, list);
+      }
+    });
+  }
+
   /// عند إجابة الخادم: يثبّت doc_id/الرقم الرسميين على الصف المحلي
   Future<void> _applySaveAck(
     String oldDocId,
@@ -1689,6 +1719,12 @@ class PurchasesQueueAdapter extends QueueSectionAdapter {
   String get section => 'purchases';
 
   @override
+  Future<void> onRejected(String key, Map<String, dynamic> op) async {
+    if (op['action'] != 'delete') return;
+    await _svc.restoreRejectedDelete(key);
+  }
+
+  @override
   Future<QueueUploadResult> upload(Map<String, dynamic> op) async {
     final company = op['company_code']?.toString() ?? '';
 
@@ -1711,6 +1747,7 @@ class PurchasesQueueAdapter extends QueueSectionAdapter {
         if (r.statusCode >= 500) {
           return QueueUploadResult.retry(
             'خطأ خادم مؤقت (HTTP ${r.statusCode})',
+            serverSide: true,
           );
         }
         return QueueUploadResult.rejected(_serverDetail(r.body));
@@ -1744,24 +1781,32 @@ class PurchasesQueueAdapter extends QueueSectionAdapter {
       ).timeout(const Duration(seconds: 15));
 
       if (r.statusCode == 200) {
-        final result = jsonDecode(r.body) as Map<String, dynamic>;
-        final newDocId = result['doc_id']?.toString() ?? '';
-        final newSerial =
-            (result['serial'] as num?)?.toInt() ??
-                _svc._toIntLocal(data['serial']);
-        if (newDocId.isNotEmpty) {
-          await _svc._applySaveAck(
-            hasLocalRef ? localRef : (data['doc_id']?.toString() ?? ''),
-            newDocId,
-            newSerial,
-            result['updated_at']?.toString(),
-          );
+        // رد ناجح = العملية خلصت على الخادم. أي خطأ محلي في تثبيت
+        // الإيصال ما يخلّيش العملية تفضل في الطابور وتترفع للأبد.
+        try {
+          final result = jsonDecode(r.body) as Map<String, dynamic>;
+          final newDocId = result['doc_id']?.toString() ?? '';
+          final newSerial =
+              (result['serial'] as num?)?.toInt() ??
+                  _svc._toIntLocal(data['serial']);
+          if (newDocId.isNotEmpty) {
+            await _svc._applySaveAck(
+              hasLocalRef ? localRef : (data['doc_id']?.toString() ?? ''),
+              newDocId,
+              newSerial,
+              result['updated_at']?.toString(),
+            );
+          }
+        } catch (_) {
+          // العملية خلصت على الخادم: خطأ محلي في تثبيت الإيصال
+          // ما يخلّيهاش تفضل في الطابور وتترفع للأبد.
         }
         return const QueueUploadResult.ok();
       }
       if (r.statusCode >= 500) {
         return QueueUploadResult.retry(
           'خطأ خادم مؤقت (HTTP ${r.statusCode})',
+          serverSide: true,
         );
       }
       return QueueUploadResult.rejected(_serverDetail(r.body));

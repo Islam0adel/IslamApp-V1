@@ -388,7 +388,9 @@ class InventoryService {
         final Map<String, dynamic> opData =
             Map<String, dynamic>.from(model.toMap());
         opData['doc_id'] = docId;
-        if (isNewLocalDoc) {
+        // نفس قاعدة اليومية: الرقم المؤقت يتصفّر لو السند جديد أو لسه
+        // ما وصلش الخادم (doc_id لسه local-) — الخادم هو اللي يخصص.
+        if (isNewLocalDoc || docId.startsWith('local-')) {
           opData['provisional_serial'] = true;
         }
         await OfflineWriteQueue.instance.enqueueSave(
@@ -483,11 +485,27 @@ class InventoryService {
     return CachePartitions.run(() async {
       try {
         // حذف متفائل: يُزال محليًا فورًا + يدخل الطابور (الحذف يكسب)
+        // نحتفظ بصف السجل في العملية عشان نرجّعه لو السيرفر رفض
+        // الحذف (403/409/400) — السجل وقتها لسه موجود عنده.
+        Map<String, dynamic>? snapshot;
+        for (final key in _inventoryBox.keys.toList()) {
+          final raw = _inventoryBox.get(key);
+          if (raw is! List) continue;
+          for (final item in raw) {
+            if (item is Map &&
+                item['doc_id']?.toString() == docId.toString()) {
+              snapshot = Map<String, dynamic>.from(item);
+              break;
+            }
+          }
+          if (snapshot != null) break;
+        }
         await _removeLocalInventory(docId);
         await OfflineWriteQueue.instance.enqueueDelete(
           _inventoryAdapter,
           key: docId,
           companyCode: companyCode,
+          data: snapshot,
         );
         unawaited(
           OfflineWriteQueue.instance
@@ -501,6 +519,29 @@ class InventoryService {
 
         return false;
       }
+    });
+  }
+
+  // إرجاع صف جرد اتشال بحذف متفائل بعد ما السيرفر رفض الحذف
+  Future<void> restoreRejectedDelete(Map<String, dynamic> row) async {
+    return CachePartitions.run(() async {
+      final docId = row['doc_id']?.toString() ?? '';
+      if (docId.isEmpty) return;
+      final key = '${row['company_code']}_${row['branch_code']}_'
+          '${row['store_code']}_${row['date']}';
+      final raw = _inventoryBox.get(key);
+      final list = raw is List
+          ? raw
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : <Map<String, dynamic>>[];
+      list.removeWhere((e) => e['doc_id']?.toString() == docId);
+      final restored = Map<String, dynamic>.from(row);
+      restored['is_deleted'] = false;
+      restored['sync_status'] = 'delete_rejected';
+      list.add(restored);
+      await _inventoryBox.put(key, list);
     });
   }
 
@@ -1304,6 +1345,14 @@ class InventoryQueueAdapter extends QueueSectionAdapter {
   String get section => 'inventory';
 
   @override
+  Future<void> onRejected(String key, Map<String, dynamic> op) async {
+    if (op['action'] != 'delete') return;
+    final data = op['data'];
+    if (data is! Map) return;
+    await _svc.restoreRejectedDelete(Map<String, dynamic>.from(data));
+  }
+
+  @override
   Future<QueueUploadResult> upload(Map<String, dynamic> op) async {
     final company = op['company_code']?.toString() ?? '';
 
@@ -1327,6 +1376,7 @@ class InventoryQueueAdapter extends QueueSectionAdapter {
         if (r.statusCode >= 500) {
           return QueueUploadResult.retry(
             'خطأ خادم مؤقت (HTTP ${r.statusCode})',
+            serverSide: true,
           );
         }
         return QueueUploadResult.rejected(_serverDetailInv(r.body));
@@ -1360,24 +1410,32 @@ class InventoryQueueAdapter extends QueueSectionAdapter {
       ).timeout(const Duration(seconds: 15));
 
       if (r.statusCode == 200) {
-        final result = jsonDecode(r.body) as Map<String, dynamic>;
-        final newDocId = result['doc_id']?.toString() ?? '';
-        final newSerial =
-            (result['serial'] as num?)?.toInt() ??
-                (int.tryParse(data['serial']?.toString() ?? '0') ?? 0);
-        if (newDocId.isNotEmpty) {
-          await _svc._applySaveAck(
-            hasLocalRef ? localRef : (data['doc_id']?.toString() ?? ''),
-            newDocId,
-            newSerial,
-            result['updated_at']?.toString(),
-          );
+        // رد ناجح = العملية خلصت على الخادم. أي خطأ محلي في تثبيت
+        // الإيصال ما يخلّيش العملية تفضل في الطابور وتترفع للأبد.
+        try {
+          final result = jsonDecode(r.body) as Map<String, dynamic>;
+          final newDocId = result['doc_id']?.toString() ?? '';
+          final newSerial =
+              (result['serial'] as num?)?.toInt() ??
+                  (int.tryParse(data['serial']?.toString() ?? '0') ?? 0);
+          if (newDocId.isNotEmpty) {
+            await _svc._applySaveAck(
+              hasLocalRef ? localRef : (data['doc_id']?.toString() ?? ''),
+              newDocId,
+              newSerial,
+              result['updated_at']?.toString(),
+            );
+          }
+        } catch (_) {
+          // العملية خلصت على الخادم: خطأ محلي في تثبيت الإيصال
+          // ما يخلّيهاش تفضل في الطابور وتترفع للأبد.
         }
         return const QueueUploadResult.ok();
       }
       if (r.statusCode >= 500) {
         return QueueUploadResult.retry(
           'خطأ خادم مؤقت (HTTP ${r.statusCode})',
+          serverSide: true,
         );
       }
       // 409 تكرار جرد نفس اليوم/المخزن وغيره → شاشة الرفض بسبب الخادم

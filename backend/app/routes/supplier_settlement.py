@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
+from sqlalchemy.exc import IntegrityError
 
 from app.core.auth_middleware import allowed_branches_for_profile
 from app.core.database import get_db
@@ -186,8 +187,15 @@ async def save_settlement(
             # الفرع المخزَّن أيضاً: منع تعديل/نقل سجل فرع غير مسموح
             _check_branch(_profile, existing.branch_code)
             existing.branch_code = data.branch_code
-            # الرقم 0 معناه "الخادم يخصص": لا يمسح رقمًا معطى في محاولة سابقة
-            if data.serial and data.serial > 0 and not resolved_from_ref:
+            # رقم التسوية الموجودة ثابت: التعديل لا يعيد ترقيم سجل سبق
+            # تسجيله (قرار المالك ٢٠٢٦-١٢-٣٠). يتعبّأ فقط لو السجل
+            # بلا رقم أصلًا.
+            if (
+                (not existing.serial or existing.serial <= 0)
+                and data.serial
+                and data.serial > 0
+                and not resolved_from_ref
+            ):
                 existing.serial = data.serial
             if client_ref and not existing.client_ref:
                 existing.client_ref = client_ref
@@ -309,6 +317,22 @@ async def save_settlement(
             if linked_transaction is not None:
                 await db.refresh(linked_transaction)
 
+        except IntegrityError as e:
+            # تعارض قيد فريد = رفض نهائي مفهوم (409) لا خطأ 500 يُعاد للأبد.
+            await db.rollback()
+
+            logger.warning(
+                f"تعارض حفظ التسوية: {e}"
+            )
+
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "تعارض مع تسوية أو حركة أخرى: رقم التسوية مستخدم "
+                    "بالفعل. أعد تحميل البيانات ثم أعد المحاولة."
+                ),
+            )
+
         except Exception as e:
             await db.rollback()
 
@@ -369,6 +393,21 @@ async def save_settlement(
 
     except HTTPException:
         raise
+
+    except IntegrityError as e:
+        await db.rollback()
+
+        logger.warning(
+            f"تعارض حفظ التسوية (خارج الكوميت): {e}"
+        )
+
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "تعارض مع تسوية أو حركة أخرى: رقم التسوية مستخدم "
+                "بالفعل. أعد تحميل البيانات ثم أعد المحاولة."
+            ),
+        )
 
     except Exception as e:
         await db.rollback()
