@@ -587,6 +587,9 @@ class AppTheme {
         style: OutlinedButton.styleFrom(
             foregroundColor: primaryLight,
             side: const BorderSide(color: lightBorder))),
+    // مؤشر الكتابة: لون وعرض موحّدين في كل الحقول (قرار إسلام ٢٠٢٦-١٢-٣٠)
+    textSelectionTheme: TextSelectionThemeData(
+        cursorColor: primaryLight),
     // حقول الإدخال
     inputDecorationTheme: _inputTheme(lightText, lightSurface, lightBorder),
     // الأزرار المرتفعة
@@ -663,6 +666,9 @@ class AppTheme {
     // خلفية القوائم المنسدلة/الأسطح الافتراضية: كحلي بدل الأسود
     canvasColor: dropdownBgNavy,
     fontFamily: 'Cairo',
+    // مؤشر الكتابة: لون وعرض موحّدين في كل الحقول (قرار إسلام ٢٠٢٦-١٢-٣٠)
+    textSelectionTheme: TextSelectionThemeData(
+        cursorColor: primaryDark),
     inputDecorationTheme: _inputTheme(
         Colors.white, Colors.white.withValues(alpha: 0.05), Colors.transparent),
     // القوائم المنسدلة والمنبثقة والكالندر في الداكن: كحلي/جلاس بدل الأسود

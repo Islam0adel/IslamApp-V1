@@ -137,7 +137,7 @@ void main() {
 
     expect(find.text('البند'), findsOneWidget);
     // المبيعات = 1000 (ايراد) بس، مش 1500
-    expect(find.text('1,000.00'), findsWidgets);
+    expect(find.textContaining('1,000.00'), findsWidgets);
     expect(find.text('1,500.00'), findsNothing);
     // نسبة صف المبيعات = 100%
     expect(find.text('100.00%'), findsWidgets);

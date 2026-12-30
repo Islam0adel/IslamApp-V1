@@ -2695,11 +2695,12 @@ class _InventoryPageState extends State<InventoryPage> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: TextFormField(
+        cursorWidth: 3,
         controller: _controllers[rowIndex][fieldIndex],
         focusNode: _focusNodes[rowIndex][fieldIndex],
         style: TextStyle(
           color: AppTheme.textMainFor(context),
-          fontSize: 13,
+          fontSize: 16,
           fontFamily: 'Cairo',
         ),
         textAlign: TextAlign.center,
@@ -2761,11 +2762,12 @@ class _InventoryPageState extends State<InventoryPage> {
             // ✅ اربط الحقل بالرابط
             link: _nameFieldLinks[rowIndex],
             child: TextFormField(
+              cursorWidth: 3,
               controller: controller,
               focusNode: focusNode,
               style: TextStyle(
                 color: AppTheme.textMainFor(context),
-                fontSize: 13,
+                fontSize: 16,
                 fontFamily: 'Cairo',
               ),
               textAlign: TextAlign.center,

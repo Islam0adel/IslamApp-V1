@@ -42,11 +42,18 @@ void main() {
     }
     PermissionsService().debugSetPermissionsForTest(
         {
-          'التقارير': {'الأصناف بطيئة الحركة': true},
+          // عمود «القيمة» في التقرير بيظهر بمفتاح التكلفة + مفتاح العرض
+          'التقارير': {
+            'الأصناف بطيئة الحركة': true,
+            'عرض أسعار التكلفة': true,
+          },
           'التكويد': {'عرض سعر الجملة': true},
         },
         role: 'employee',
         branches: ['all']);
+    PermissionsService().debugSetPriceDisplayForTest({
+      'reports': ['selling_price', 'wholesale_price'],
+    });
     final now = DateTime.now();
     final today = day(now);
     final in3 = day(now.subtract(const Duration(days: 3)));

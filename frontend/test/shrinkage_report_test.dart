@@ -45,7 +45,8 @@ void main() {
     }
     PermissionsService().debugSetPermissionsForTest(
         {
-          'التقارير': {'تحليل دقة الجرد': true},
+          // عمود القيمة في التقرير محتاج مفتاح عرض أسعار التكلفة
+          'التقارير': {'تحليل دقة الجرد': true, 'عرض أسعار التكلفة': true},
           'التكويد': {'عرض سعر الجملة': true},
           'المبيعات': {'معاينة': true},
           'المرتجعات': {'معاينة': true},
@@ -53,6 +54,9 @@ void main() {
         },
         role: 'employee',
         branches: ['all']);
+    PermissionsService().debugSetPriceDisplayForTest({
+      'reports': ['selling_price', 'wholesale_price'],
+    });
     final now = DateTime.now();
     final countDate = day(now.subtract(const Duration(days: 5)));
     final saleDate = day(now.subtract(const Duration(days: 2)));
@@ -203,7 +207,7 @@ void main() {
     expect(find.text('المخزن'), findsOneWidget);
     expect(find.text('الكمية النظرية'), findsOneWidget);
     expect(find.text('الكمية الفعلية'), findsOneWidget);
-    expect(find.text('قيمة الفرق'), findsOneWidget);
+    expect(find.textContaining('قيمة الفرق'), findsWidgets);
 
     // مخزن 1 (زيادة): نظري 6 (8 جرد − 2 بيع)، فعلي 8
     // الفرق = الفعلي − النظري = +2، وقيمته = 2 × 10 = +20

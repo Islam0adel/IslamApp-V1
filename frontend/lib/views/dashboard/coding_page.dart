@@ -750,10 +750,11 @@ class _CodingPageState extends State<CodingPage> with TickerProviderStateMixin {
   Widget _buildField(String lbl, TextEditingController ctrl, IconData ico,
       {bool enabled = true, bool readOnly = false, Widget? suffix}) {
     return TextField(
+      cursorWidth: 3,
       controller: ctrl,
       enabled: enabled,
       readOnly: readOnly,
-      style: TextStyle(color: AppTheme.textMainFor(context), fontSize: 14),
+      style: TextStyle(color: AppTheme.textMainFor(context), fontSize: 16),
       decoration: InputDecoration(
         labelText: lbl,
         labelStyle:

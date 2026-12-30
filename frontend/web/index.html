@@ -44,6 +44,8 @@
     html, body {
       overflow: hidden;
       -webkit-tap-highlight-color: transparent;
+      /* لمسة واحدة = تكبير/تصغير بالضغطتين ملغي (قرار إسلام ٢٠٢٦-١٢-٣٠) */
+      touch-action: manipulation;
       background-color: #020617;
       background-image: linear-gradient(135deg, #020617 0%, #2f36be 50%, #020617 100%);
       background-repeat: no-repeat;
@@ -60,6 +62,11 @@
       height: 100dvh;
       min-height: 100lvh;
     }
+
+    /* iOS بيكبّر الصفحة لما حقل الإدخال خطه أقل من ١٦px. العنصر المخفي
+       اللي فلاتر بيكتب فيه (input/textarea) مش ظاهر على الشاشة، فالقاعدة
+       دي مش بتغيّر شكل أي حاجة مرئية — بتمنع التكبير بس. */
+    input, textarea { font-size: 16px !important; }
 
     .loading-container {
       display: flex;

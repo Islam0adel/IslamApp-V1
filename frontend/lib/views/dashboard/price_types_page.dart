@@ -111,10 +111,11 @@ class _PriceTypesPageState extends State<PriceTypesPage> {
                       Row(children: [
                         Expanded(
                           child: TextField(
+                            cursorWidth: 3,
                             controller: _name,
                             style: TextStyle(
                                 color: AppTheme.textMainFor(context),
-                                fontSize: 14,
+                                fontSize: 16,
                                 fontFamily: 'Cairo'),
                             decoration: InputDecoration(
                               labelText: 'نوع تسعير جديد',

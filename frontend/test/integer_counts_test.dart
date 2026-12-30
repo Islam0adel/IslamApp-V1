@@ -49,11 +49,16 @@ void main() {
           'التقارير': {
             'تحليل أداء الموردين': true,
             'تحليل هامش الربح الفعلي': true,
+            // عمود الهامش عمود تكلفة: محتاج مفتاح عرض أسعار التكلفة
+            'عرض أسعار التكلفة': true,
           },
           'التكويد': {'عرض سعر الجملة': true},
         },
         role: 'employee',
         branches: ['all']);
+    PermissionsService().debugSetPriceDisplayForTest({
+      'reports': ['selling_price', 'wholesale_price'],
+    });
     final now = DateTime.now();
     await Hive.box('coding_box').put('C1_items', [
       {'code': 'A-1', 'name': 'صنف A', 'wholesale_price': 10.0, 'selling_price': 15.0},

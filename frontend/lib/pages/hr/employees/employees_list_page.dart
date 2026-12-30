@@ -534,12 +534,13 @@ class _EmployeesListPageState extends State<EmployeesListPage> {
     return GlassCard(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: TextField(
+        cursorWidth: 3,
         controller: _searchController,
         onChanged: _onSearchChanged,
         style: TextStyle(
           color: AppTheme.textMainFor(context),
           fontFamily: 'Cairo',
-          fontSize: 14,
+          fontSize: 16,
         ),
         decoration: InputDecoration(
           hintText: 'بحث بالاسم، الكود، الهاتف، الإيميل...',

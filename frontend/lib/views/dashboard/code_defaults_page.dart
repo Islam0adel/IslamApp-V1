@@ -161,6 +161,7 @@ class _CodeDefaultsPageState extends State<CodeDefaultsPage> {
           int maxLength = 2,
           String? Function()? errorOf}) =>
       TextField(
+        cursorWidth: 3,
         controller: controller,
         enabled: _canEdit,
         keyboardType: TextInputType.number,
@@ -168,7 +169,7 @@ class _CodeDefaultsPageState extends State<CodeDefaultsPage> {
           FilteringTextInputFormatter.digitsOnly,
           LengthLimitingTextInputFormatter(maxLength),
         ],
-        style: TextStyle(color: AppTheme.textMainFor(context), fontSize: 14),
+        style: TextStyle(color: AppTheme.textMainFor(context), fontSize: 16),
         decoration: InputDecoration(
           labelText: label,
           errorText: _canEdit
