@@ -192,9 +192,8 @@ class HRSalaryCalculator {
     if (endDay != null && endDay.isBefore(windowEnd)) windowEnd = endDay;
 
     final outsideEmployment = windowEnd.isBefore(windowStart);
-    final windowDays = outsideEmployment
-        ? 0
-        : windowEnd.difference(windowStart).inDays + 1;
+    final windowDays =
+        outsideEmployment ? 0 : _calendarDays(windowStart, windowEnd);
 
     // ⭐ تاريخ سريان الإجازة الأسبوعية (لا أثر رجعي)
     DateTime? weeklyFrom;
@@ -214,7 +213,7 @@ class HRSalaryCalculator {
       } else if (todayDate.isAfter(effEnd)) {
         elapsedDays = windowDays;
       } else {
-        elapsedDays = todayDate.difference(windowStart).inDays + 1;
+        elapsedDays = _calendarDays(windowStart, todayDate);
       }
     }
 
@@ -470,9 +469,27 @@ class HRSalaryCalculator {
     // 6) الحسابات المالية (بناءً على الأيام)
     // ============================================================
 
-    final absenceDeduction = absenceDeductionDays * dailyRate;
+    // سقف خصم الحضور = شهر واحد (٣٠ يومًا بقيمة اليوم) — قرار إسلام ٢٠٢٦-١٢-٣٠
+    // السقف بيتطبق على (الغياب + التأخير) مجموعين مع بعض، مش كل واحد لوحده.
+    // بره السقف تمامًا: الإذن، الانصراف المبكر، السلف، الخصومات المالية والإدارية.
+    final attendanceDaysRaw = absenceDeductionDays + delayDeductionDays;
+    // السقف شغال في الحالتين (قرار إسلام ٢٠٢٦-١٢-٣١): مع الشهر الثابت السقف
+    // ٣٠ يومًا، ولما الشهر مش ثابت السقف = أيام الشهر نفسها (شهر واحد برضه).
+    final capDays = useFixedMonthDays
+        ? HRConstants.daysPerMonth.toDouble()
+        : daysInMonth.toDouble();
+    final attendanceCapApplied = attendanceDaysRaw > capDays;
+    var absenceDaysCharged = absenceDeductionDays;
+    var delayDaysCharged = delayDeductionDays;
+    if (attendanceCapApplied) {
+      // توزيع السقف بنسبة كل بند من الإجمالي، عشان السطرين يفضلوا ظاهرين
+      final factor = capDays / attendanceDaysRaw;
+      absenceDaysCharged = absenceDeductionDays * factor;
+      delayDaysCharged = delayDeductionDays * factor;
+    }
+    final absenceDeduction = absenceDaysCharged * dailyRate;
     final permissionDeduction = permissionDeductionDays * dailyRate;
-    final delayDeduction = delayDeductionDays * dailyRate;
+    final delayDeduction = delayDaysCharged * dailyRate;
     final overtimeBonus =
         totalOvertimeMinutes * minuteRate * overtimeMultiplier;
 
@@ -531,7 +548,17 @@ class HRSalaryCalculator {
     // (elapsedDays × dailyRate) — بدل baseSalary الكامل
     // ============================================================
 
-    final basePay = elapsedDays * dailyRate;
+    // ⭐ الشهر الثابت ٣٠ (قرار إسلام ٢٠٢٦-١٢-٣٠): الشهر الكامل = ٣٠ يومًا
+    // مهما كان طوله، فمرتب ٦٠٠٠ يفضل ٦٠٠٠. الشهور الجزئية زي ما هي.
+    double payDays = elapsedDays.toDouble();
+    if (useFixedMonthDays) {
+      if (elapsedDays >= daysInMonth) {
+        payDays = HRConstants.daysPerMonth.toDouble();
+      } else if (payDays > HRConstants.daysPerMonth) {
+        payDays = HRConstants.daysPerMonth.toDouble();
+      }
+    }
+    final basePay = payDays * dailyRate;
 
     // ⭐ الباك مبقاش بيقص لصفر — نطابق نفس السلوك
     final netSalary = basePay -
@@ -593,6 +620,12 @@ class HRSalaryCalculator {
       'absence_deduction_days': _round2(absenceDeductionDays),
       'delay_deduction_days': _round2(delayDeductionDays),
       'permission_deduction_days': _round2(permissionDeductionDays),
+      // سقف خصم الحضور (غياب + تأخير مجموعين)
+      'attendance_deduction_days_raw': _round2(attendanceDaysRaw),
+      'attendance_deduction_days_charged':
+          _round2(absenceDaysCharged + delayDaysCharged),
+      'attendance_cap_days': capDays,
+      'attendance_cap_applied': attendanceCapApplied,
 
       // البنود المالية
       'base_pay': _round2(basePay),
@@ -667,6 +700,18 @@ class HRSalaryCalculator {
 
     return units.toDouble() / scale.toDouble();
   }
+
+  /// عدد الأيام التقويمية بين تاريخين شاملًا الطرفين.
+  ///
+  /// الحساب بيتم على UTC عشان تحويل التوقيت الصيفي (ساعة قدّام/ورا) ما
+  /// ينقصش يوم: الفارق بين ١ أبريل و٣٠ أبريل في القاهرة ٢٨ يوم و٢٣ ساعة،
+  /// و`inDays` بيقص الكسر فيطلع ٢٩ يوم بدل ٣٠.
+  static int _calendarDays(DateTime from, DateTime to) {
+    final a = DateTime.utc(from.year, from.month, from.day);
+    final b = DateTime.utc(to.year, to.month, to.day);
+    return b.difference(a).inDays + 1;
+  }
+
 }
 
 // ============================================================

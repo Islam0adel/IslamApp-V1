@@ -113,6 +113,11 @@ class HRSalaryReportModel {
   final double earlyLeaveDeduction;
   final double overtimeBonus;
 
+  /// ⭐ سقف خصم الحضور (غياب + تأخير): هل اشتغل، وأيام الخصم قبل/بعد السقف
+  final bool attendanceCapApplied;
+  final double attendanceDeductionDaysRaw;
+  final double attendanceDeductionDaysCharged;
+
   final double bonusesTotal;
   final double deductionsTotal;
   final double loansTotal;
@@ -148,6 +153,9 @@ class HRSalaryReportModel {
     required this.lateDeduction,
     required this.earlyLeaveDeduction,
     required this.overtimeBonus,
+    this.attendanceCapApplied = false,
+    this.attendanceDeductionDaysRaw = 0,
+    this.attendanceDeductionDaysCharged = 0,
     required this.bonusesTotal,
     required this.deductionsTotal,
     required this.loansTotal,
@@ -186,6 +194,11 @@ class HRSalaryReportModel {
       lateDeduction: _toDouble(map['late_deduction']),
       earlyLeaveDeduction: _toDouble(map['early_leave_deduction']),
       overtimeBonus: _toDouble(map['overtime_bonus']),
+      attendanceCapApplied: map['attendance_cap_applied'] == true,
+      attendanceDeductionDaysRaw:
+          _toDouble(map['attendance_deduction_days_raw']),
+      attendanceDeductionDaysCharged:
+          _toDouble(map['attendance_deduction_days_charged']),
       bonusesTotal: _toDouble(map['bonuses_total']),
       deductionsTotal: _toDouble(map['deductions_total']),
       loansTotal: _toDouble(map['loans_total']),
@@ -208,6 +221,15 @@ class HRSalaryReportModel {
 
   // يحوّل التقرير إلى نص عادي للنسخ أو المشاركة
   /// نص التقرير للنسخ / المشاركة
+  /// سطر السقف اللي بيتعرض في الشاشة وملفات التصدير
+  String get capLabel =>
+      'اتطبق سقف خصم الحضور (${_fmtDays(attendanceDeductionDaysCharged)} من '
+      '${_fmtDays(attendanceDeductionDaysRaw)} يوم)';
+
+  static String _fmtDays(double value) => value == value.roundToDouble()
+      ? value.toStringAsFixed(0)
+      : value.toStringAsFixed(2);
+
   String toPlainText() {
     final buffer = StringBuffer();
 
@@ -241,6 +263,9 @@ class HRSalaryReportModel {
     if (lateDeduction > 0) {
       buffer.writeln(
           '  - تأخير ($lateMinutesTotal د): -${lateDeduction.toStringAsFixed(2)}');
+    }
+    if (attendanceCapApplied) {
+      buffer.writeln('  ⛔ $capLabel');
     }
     if (earlyLeaveDeduction > 0) {
       buffer.writeln(

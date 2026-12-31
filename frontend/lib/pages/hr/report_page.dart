@@ -424,6 +424,7 @@ class _HRReportPageState extends State<HRReportPage> {
                   'خصم غياب (${r.absentDays} يوم)': -r.absenceDeduction,
                 if (r.lateDeduction > 0)
                   'خصم تأخير (${r.lateMinutesTotal} د)': -r.lateDeduction,
+                if (r.attendanceCapApplied) r.capLabel: 0.0,
                 if (r.earlyLeaveDeduction > 0)
                   'خصم انصراف مبكر (${r.earlyLeaveMinutesTotal} د)':
                       -r.earlyLeaveDeduction,
@@ -541,6 +542,7 @@ class _HRReportPageState extends State<HRReportPage> {
                       -(r.baseSalary - r.basePay),
                 if (r.absenceDeduction > 0) 'خصم غياب': -r.absenceDeduction,
                 if (r.lateDeduction > 0) 'خصم تأخير': -r.lateDeduction,
+                if (r.attendanceCapApplied) r.capLabel: 0.0,
                 if (r.earlyLeaveDeduction > 0)
                   'خصم انصراف مبكر': -r.earlyLeaveDeduction,
                 if (r.overtimeBonus > 0) 'إضافي': r.overtimeBonus,
@@ -1072,6 +1074,12 @@ class _HRReportPageState extends State<HRReportPage> {
                     'خصم تأخير (${r.lateMinutesTotal} د)',
                     -r.lateDeduction,
                     AppTheme.dangerFor(context),
+                  ),
+                if (r.attendanceCapApplied)
+                  _salaryLine(
+                    r.capLabel,
+                    0.0,
+                    AppTheme.textMutedFor(context),
                   ),
                 if (r.earlyLeaveDeduction > 0)
                   _salaryLine(

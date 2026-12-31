@@ -978,6 +978,7 @@ class _SalesPageState extends State<SalesPage> {
           ValueChanged<String>? onChanged,
           ValueChanged<String>? onSubmitted}) =>
       TextField(
+        cursorWidth: 3,
         controller: controller,
         focusNode: focusNode,
         enabled: enabled,
@@ -986,7 +987,7 @@ class _SalesPageState extends State<SalesPage> {
         textAlign: TextAlign.center,
         onChanged: onChanged,
         onSubmitted: onSubmitted,
-        style: const TextStyle(fontSize: 14, fontFamily: 'Cairo'),
+        style: const TextStyle(fontSize: 16, fontFamily: 'Cairo'),
         decoration: InputDecoration(
             hintText: compact ? null : label,
             labelText: compact ? label : null,

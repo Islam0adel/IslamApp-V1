@@ -815,6 +815,7 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
     String? hint,
   }) {
     return TextFormField(
+      cursorWidth: 3,
       controller: controller,
       readOnly: readOnly,
       keyboardType: keyboardType,
@@ -826,7 +827,7 @@ class _EmployeeFormPageState extends State<EmployeeFormPage> {
       style: TextStyle(
         color: AppTheme.textMainFor(context),
         fontFamily: 'Cairo',
-        fontSize: 13,
+        fontSize: 16,
       ),
       decoration: InputDecoration(
         labelText: label,

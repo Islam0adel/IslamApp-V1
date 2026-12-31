@@ -1827,13 +1827,14 @@ class _SupplierPageState extends State<SupplierPage> {
     final priceField = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: TextFormField(
+        cursorWidth: 3,
         controller: _controllers[rowIndex][fieldIndex],
         focusNode: _focusNodes[rowIndex][fieldIndex],
         style: TextStyle(
           color: field == 'total'
               ? AppTheme.textSoftFor(context)
               : AppTheme.textMainFor(context),
-          fontSize: 12,
+          fontSize: 16,
         ),
         textAlign: TextAlign.center,
         keyboardType: keyboard,
@@ -1896,11 +1897,12 @@ class _SupplierPageState extends State<SupplierPage> {
           return CompositedTransformTarget(
             link: _nameFieldLinks[rowIndex],
             child: TextFormField(
+              cursorWidth: 3,
               controller: controller,
               focusNode: focusNode,
               style: TextStyle(
                 color: AppTheme.textMainFor(context),
-                fontSize: 12,
+                fontSize: 16,
               ),
               textAlign: TextAlign.center,
               keyboardType: TextInputType.text,
@@ -2674,6 +2676,7 @@ class _SupplierPageState extends State<SupplierPage> {
                                     child: Column(
                                       children: [
                                         TextFormField(
+                                          cursorWidth: 3,
                                           controller:
                                               _discountPercentController,
                                           onChanged: (_) =>
@@ -2681,7 +2684,7 @@ class _SupplierPageState extends State<SupplierPage> {
                                           style: TextStyle(
                                             color:
                                                 AppTheme.textMainFor(context),
-                                            fontSize: 13,
+                                            fontSize: 16,
                                           ),
                                           textAlign: TextAlign.center,
                                           keyboardType: TextInputType.number,
@@ -2710,13 +2713,14 @@ class _SupplierPageState extends State<SupplierPage> {
                                           height: 6,
                                         ),
                                         TextFormField(
+                                          cursorWidth: 3,
                                           controller: _discountAmountController,
                                           onChanged: (_) =>
                                               _onDiscountAmountChanged(),
                                           style: TextStyle(
                                             color:
                                                 AppTheme.textMainFor(context),
-                                            fontSize: 13,
+                                            fontSize: 16,
                                           ),
                                           textAlign: TextAlign.center,
                                           keyboardType: TextInputType.number,

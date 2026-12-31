@@ -127,7 +127,12 @@ async def _get_settings(
         settings = result.scalar_one_or_none()
         if settings:
             return {
-                'grace_minutes': settings.late_grace_minutes or DEFAULT_LATE_GRACE_MINUTES,
+                # صفر سماحية قيمة صحيحة (قرار إسلام ٢٠٢٦-١٢-٣١): بنفرّق بين
+                # «مفيش إعداد» (None) و«السماحية صفر»
+                'grace_minutes': (
+                    settings.late_grace_minutes
+                    if settings.late_grace_minutes is not None
+                    else DEFAULT_LATE_GRACE_MINUTES),
                 'overtime_multiplier': settings.overtime_multiplier or DEFAULT_OVERTIME_MULTIPLIER,
                 'weekly_vacation_day': settings.weekly_vacation_day if settings.weekly_vacation_day is not None else DEFAULT_WEEKLY_VACATION_DAY,
             }
@@ -141,7 +146,12 @@ async def _get_settings(
     settings = result.scalar_one_or_none()
     if settings:
         return {
-            'grace_minutes': settings.late_grace_minutes or DEFAULT_LATE_GRACE_MINUTES,
+            # صفر سماحية قيمة صحيحة (قرار إسلام ٢٠٢٦-١٢-٣١): بنفرّق بين
+            # «مفيش إعداد» (None) و«السماحية صفر»
+            'grace_minutes': (
+                settings.late_grace_minutes
+                if settings.late_grace_minutes is not None
+                else DEFAULT_LATE_GRACE_MINUTES),
             'overtime_multiplier': settings.overtime_multiplier or DEFAULT_OVERTIME_MULTIPLIER,
             'weekly_vacation_day': settings.weekly_vacation_day if settings.weekly_vacation_day is not None else DEFAULT_WEEKLY_VACATION_DAY,
         }
@@ -199,6 +209,41 @@ def _is_weekly_vacation(date_str: str, weekly_day: int) -> bool:
 
 
 # يحسب راتب الموظف الشهري من الحضور والإجازات والتسويات
+def pay_days_for(elapsed_days: int, days_in_month: int,
+                 use_fixed_month_days: bool) -> float:
+    """عدد الأيام المدفوعة في الشهر.
+
+    الشهر الثابت ٣٠ (قرار إسلام ٢٠٢٦-١٢-٣٠): الشهر الكامل = ٣٠ يومًا مهما
+    كان طوله (٢٨/٢٩/٣٠/٣١)، فمرتب ٦٠٠٠ يفضل ٦٠٠٠. الشهور الجزئية بتفضل
+    بالتقسيم على ٣٠ زي ما هي.
+    """
+    if not use_fixed_month_days:
+        return float(elapsed_days)
+    if elapsed_days >= days_in_month:
+        return float(DEFAULT_DAYS_PER_MONTH)
+    return float(min(elapsed_days, DEFAULT_DAYS_PER_MONTH))
+
+
+def attendance_days_charged_for(absence_days: float, delay_days: float,
+                                use_fixed_month_days: bool,
+                                days_in_month: int):
+    """أيام خصم الحضور بعد السقف — السقف شهر واحد على (الغياب + التأخير).
+
+    السقف شغال سواء الشهر الثابت مفعّل أو لأ (قرار إسلام ٢٠٢٦-١٢-٣١):
+    مع الشهر الثابت السقف ٣٠ يومًا، ومن غيره السقف أيام الشهر نفسها.
+    السقف بيتطبق على مجموع البندين مع بعض، مش كل واحد لوحده، وبيتوزع
+    بنسبة كل بند من الإجمالي عشان السطرين يفضلوا ظاهرين.
+    بيرجع (أيام الغياب المحسوبة، أيام التأخير المحسوبة، هل السقف اشتغل).
+    """
+    cap = float(DEFAULT_DAYS_PER_MONTH if use_fixed_month_days
+                else days_in_month)
+    total = float(absence_days) + float(delay_days)
+    if total <= cap:
+        return float(absence_days), float(delay_days), False
+    factor = cap / total
+    return (float(absence_days) * factor, float(delay_days) * factor, True)
+
+
 async def calculate_salary(
     db: AsyncSession,
     company_code: str,
@@ -575,9 +620,16 @@ async def calculate_salary(
     # ============================================================
     # 8) حساب البنود المالية (بناءً على الأيام)
     # ============================================================
-    absence_deduction = absence_deduction_days * daily_rate
+    # خصم الغياب بسقف ٣٠ يومًا لما الشهر ثابت ٣٠ (قرار إسلام ٢٠٢٦-١٢-٣٠)
+    attendance_cap_days = float(DEFAULT_DAYS_PER_MONTH
+                                if use_fixed_month_days else days_in_month)
+    absence_days_charged, delay_days_charged, attendance_cap_applied = (
+        attendance_days_charged_for(
+            absence_deduction_days, delay_deduction_days,
+            use_fixed_month_days, days_in_month))
+    absence_deduction = absence_days_charged * daily_rate
     permission_deduction = permission_deduction_days * daily_rate
-    delay_deduction = delay_deduction_days * daily_rate
+    delay_deduction = delay_days_charged * daily_rate
     overtime_bonus = total_overtime_minutes * minute_rate * overtime_multiplier
 
     # خصم الانصراف المبكر (قرار المالك ٢٠٢٦-١٢-٣٠)
@@ -633,7 +685,11 @@ async def calculate_salary(
     # ============================================================
     # 10) صافي الراتب
     # ============================================================
-    base_pay = elapsed_days * daily_rate
+    # ⭐ الشهر الثابت ٣٠ (قرار إسلام ٢٠٢٦-١٢-٣٠): الشهر الكامل = ٣٠ يومًا
+    # مهما كان طوله (٢٨/٢٩/٣٠/٣١)، فمرتب ٦٠٠٠ يفضل ٦٠٠٠. الشهور الجزئية
+    # (تعيين/ترك في نص الشهر) بتفضل بالتقسيم على ٣٠ زي ما هي.
+    base_pay = pay_days_for(
+        elapsed_days, days_in_month, use_fixed_month_days) * daily_rate
 
     net_salary = (
         base_pay
@@ -692,6 +748,13 @@ async def calculate_salary(
         'absence_deduction_days': round(absence_deduction_days, 2),
         'delay_deduction_days': round(delay_deduction_days, 2),
         'permission_deduction_days': round(permission_deduction_days, 2),
+        # سقف خصم الحضور (غياب + تأخير مجموعين)
+        'attendance_deduction_days_raw': round(
+            absence_deduction_days + delay_deduction_days, 2),
+        'attendance_deduction_days_charged': round(
+            absence_days_charged + delay_days_charged, 2),
+        'attendance_cap_days': attendance_cap_days,
+        'attendance_cap_applied': attendance_cap_applied,
 
         # البنود المالية
         'base_pay': round(base_pay, 2),
