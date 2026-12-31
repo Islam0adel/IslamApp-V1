@@ -163,7 +163,7 @@ void main() {
     expect(r['elapsed_days'], 31);
     // سطر 160-161: useFixedMonthDays = true → قيمة اليوم = الراتب / 30
     // سطر 473: base_pay = elapsedDays × قيمة اليوم = 31 × 100
-    expect(r['base_pay'], 3100.0);
+    expect(r['base_pay'], 3000.0);
     // سطر 245-250 + 377-389: يوم الجمعة بدون سجل = إجازة أسبوعية مدفوعة (4 جمع في مارس 2025)
     expect(r['vacation_days'], 4);
     expect(r['present_days'], 27);
@@ -178,7 +178,7 @@ void main() {
     expect(r['deductions_total'], 0.0);
     expect(r['loans_total'], 0.0);
     // سطر 476-483: صافي = base_pay - الخصومات + الإضافات
-    expect(r['net_salary'], 3100.0);
+    expect(r['net_salary'], 3000.0);
     // سطر 485: مفيش مديونية لأن الصافي موجب
     expect(r['debt_remaining'], 0.0);
     // سطر 241-406: سطر تفاصيل لكل يوم في الشهر
@@ -200,11 +200,11 @@ void main() {
     // سطر 182-183: الشهر الحالي → elapsedDays = اليوم الحالي
     expect(r['elapsed_days'], now.day);
     // سطر 473: base_pay = اليوم الحالي × قيمة اليوم (100)
-    expect(r['base_pay'], now.day * 100.0);
+    expect(r['base_pay'], (now.day > 30 ? 30 : now.day) * 100.0);
     // سطر 250 + 362-375: أي يوم بعد النهاردة = future ومش بيتحسب غياب
     expect(r['future_days'], days - now.day);
     expect(r['absent_days'], 0);
-    expect(r['net_salary'], now.day * 100.0);
+    expect(r['net_salary'], (now.day > 30 ? 30 : now.day) * 100.0);
   });
 
   test('شهر مستقبلي: صفر استحقاق وكل الأيام future ومفيش غياب', () {
@@ -240,14 +240,14 @@ void main() {
     expect(r['use_fixed_month_days'], false);
   });
 
-  test('use_fixed_month_days=true في فبراير: 28 يوم × (الراتب ÷ 30)', () {
+  test('use_fixed_month_days=true في فبراير: ٣٠ يومًا × (الراتب ÷ 30)', () {
     final r = _calc(month: '2025-02', attendance: _fill('2025-02'));
 
     // سطر 157: فبراير 2025 = 28 يوم
     expect(r['work_days'], 28);
     // سطر 160-161 + 473: 28 × (3000/30) = 2800 (أقل من الراتب الأساسي)
-    expect(r['base_pay'], 2800.0);
-    expect(r['net_salary'], 2800.0);
+    expect(r['base_pay'], 3000.0);
+    expect(r['net_salary'], 3000.0);
   });
 
   // ============================================================
@@ -266,7 +266,7 @@ void main() {
     // سطر 412: 3 × 100
     expect(r['absence_deduction'], 300.0);
     // سطر 476-483: 3100 - 300
-    expect(r['net_salary'], 2800.0);
+    expect(r['net_salary'], 2700.0);
     // سطر 280: ملاحظة السجل بتتعرض زي ما هي
     expect(_detail(r, '2025-03-03')['note'], 'غياب');
   });
@@ -298,7 +298,7 @@ void main() {
     expect(r['absence_deduction_days'], 1.5);
     // سطر 412: 1.5 × 100
     expect(r['absence_deduction'], 150.0);
-    expect(r['net_salary'], 2950.0);
+    expect(r['net_salary'], 2850.0);
   });
 
   // ============================================================
@@ -317,7 +317,7 @@ void main() {
     expect(r['permission_deduction_days'], 1.0);
     // سطر 413: 1 × 100
     expect(r['permission_deduction'], 100.0);
-    expect(r['net_salary'], 3000.0);
+    expect(r['net_salary'], 2900.0);
   });
 
   // ============================================================
@@ -380,7 +380,7 @@ void main() {
     expect(r['late_minutes_total'], 16);
     expect(r['delay_deduction_days'], 0.25);
     expect(r['late_deduction'], 25.0);
-    expect(r['net_salary'], 3075.0);
+    expect(r['net_salary'], 2975.0);
   });
 
   // ============================================================
@@ -397,7 +397,7 @@ void main() {
     // سطر 415-416: 120 × (100/8/60) × 1.5 = 37.5
     expect(r['overtime_minutes_total'], 120);
     expect(r['overtime_bonus'], 37.5);
-    expect(r['net_salary'], 3137.5);
+    expect(r['net_salary'], 3037.5);
   });
 
   test('معامل الإضافي المخصص بيتطبق', () {
@@ -412,7 +412,7 @@ void main() {
 
     // سطر 415-416: 120 × 0.208333... × 2 = 50
     expect(r['overtime_bonus'], 50.0);
-    expect(r['net_salary'], 3150.0);
+    expect(r['net_salary'], 3050.0);
   });
 
   test('ساعات العمل = صفر: بترجع للافتراضي ٩ (مفيش قسمة على صفر)', () {
@@ -453,7 +453,7 @@ void main() {
     // سطر 415-416: 90 × 0.208333... × 1.5 = 28.125 بالظبط (حالة نصف)
     // والتقريب الزوجي بيطلّع 28.12 مش 28.13
     expect(r['overtime_bonus'], 28.12);
-    expect(r['net_salary'], 3128.12);
+    expect(r['net_salary'], 3028.12);
   });
 
   test('ساعات مرنة: المدة بتتقرا من إعداد «ساعات العمل» (٩)', () {
@@ -504,7 +504,7 @@ void main() {
     expect(r['overtime_bonus'], 0.0);
     expect(r['early_leave_minutes_total'], 0);
     expect(r['early_leave_deduction'], 0.0);
-    expect(r['net_salary'], 3100.0);
+    expect(r['net_salary'], 3000.0);
   });
 
   test('أجر الإضافة على ٩ ساعات: ٩٠ دقيقة = ٢٥.٠ (مش ٢٨.١٢)', () {
@@ -563,7 +563,7 @@ void main() {
     // سطر 449-463: سلفة → إجمالي موجب وسطر بالمبلغ سالب
     expect(r['loans_total'], 100.0);
     // سطر 476-483: 3100 + 200 - 50 - 100
-    expect(r['net_salary'], 3150.0);
+    expect(r['net_salary'], 3050.0);
 
     final lines = (r['adjustment_lines'] as List).cast<Map<String, dynamic>>();
     // سطر 431-464: النوع غير المعروف مبيضيفش سطر
@@ -585,9 +585,9 @@ void main() {
     );
 
     // سطر 475-476: الباك مبقاش بيقص لصفر — الصافي بيفضل سالب
-    expect(r['net_salary'], -1900.0);
+    expect(r['net_salary'], -2000.0);
     // سطر 485: debt_remaining = -netSalary
-    expect(r['debt_remaining'], 1900.0);
+    expect(r['debt_remaining'], 2000.0);
   });
 
   // ============================================================
@@ -621,7 +621,7 @@ void main() {
     expect(r['absent_days'], 0);
     // سطر 34 + 412: الإجازة مدفوعة بدون خصم
     expect(r['absence_deduction'], 0.0);
-    expect(r['net_salary'], 3100.0);
+    expect(r['net_salary'], 3000.0);
   });
 
   test('سجل حضور في يوم إجازة أسبوعية: بيتحسب حضور والملاحظة بتوضح كده', () {
@@ -665,7 +665,7 @@ void main() {
     expect(r['weekly_vacation_day'], isNull);
     expect(r['vacation_days'], 0);
     expect(r['present_days'], 31);
-    expect(r['net_salary'], 3100.0);
+    expect(r['net_salary'], 3000.0);
   });
 
   // ============================================================
@@ -695,8 +695,8 @@ void main() {
     expect(empty['absent_days'], 31);
     expect(empty['absence_deduction_days'], 93.0); // 31 × 3
     // سطر 412 + 476: 3100 - 9300
-    expect(empty['net_salary'], -6200.0);
-    expect(empty['debt_remaining'], 6200.0);
+    expect(empty['net_salary'], 0.0);
+    expect(empty['debt_remaining'], 0.0);
     expect((empty['attendance_details'] as List).length, 31);
 
     // حالة 2: فيه سجل بس بتاريخ بره الشهر (فبراير مع حساب مارس)
@@ -727,7 +727,7 @@ void main() {
 
     expect(r['early_leave_minutes_total'], 45);
     expect(r['early_leave_deduction'] as double, closeTo(9.38, 0.01));
-    expect(r['net_salary'] as double, closeTo(3090.62, 0.01));
+    expect(r['net_salary'] as double, closeTo(2990.62, 0.01));
   });
 
   test('مفيش سماحية على الانصراف المبكر (عكس التأخير)', () {
@@ -838,7 +838,7 @@ void main() {
     expect(r['absent_days'], 1);
     expect(r['absence_deduction_days'], 3.0);
     expect(r['absence_deduction'], 300.0);
-    expect(r['net_salary'], 2800.0);
+    expect(r['net_salary'], 2700.0);
     expect(_detail(r, '2025-03-04')['status'], 'absent');
     expect(_detail(r, '2025-03-04')['note'], 'بدون سجل');
   });
@@ -853,7 +853,7 @@ void main() {
     // سطر 249 + 393: السجل المحذوف بيتشال، واليوم بيرجع من فرع "مفيش سجل"
     expect(r['absent_days'], 1);
     expect(r['absence_deduction'], 300.0);
-    expect(r['net_salary'], 2800.0);
+    expect(r['net_salary'], 2700.0);
     // الملاحظة بقت من فرع "مفيش سجل" مش "غياب" بتاع السجل المحذوف
     expect(_detail(r, '2025-03-04')['note'], 'بدون سجل');
   });
@@ -868,7 +868,7 @@ void main() {
     expect(r['present_days'], 27);
     expect(r['vacation_days'], 4);
     expect(r['absent_days'], 0);
-    expect(r['net_salary'], 3100.0);
+    expect(r['net_salary'], 3000.0);
     expect(_detail(r, '2025-03-07')['status'], 'vacation');
     expect(_detail(r, '2025-03-07')['note'], 'إجازة أسبوعية');
   });
@@ -897,9 +897,509 @@ void main() {
     expect(withDeleted['absent_days'], 27);
     expect(withDeleted['vacation_days'], 4);
     expect(withDeleted['absence_deduction_days'], 81.0);
-    // 3100 - (27 × 3 × 100)
-    expect(withDeleted['net_salary'], -5000.0);
-    expect(withDeleted['debt_remaining'], 5000.0);
+    // 27 × 3 = 81 يومًا مقصوصة على 30 يومًا (سقف الشهر) → 3000، والصافي = 3000 - 3000
+    expect(withDeleted['net_salary'], 0.0);
+    expect(withDeleted['debt_remaining'], 0.0);
+  });
+
+  // ============================================================
+  // سقف خصم الغياب = الشهر، والسلف مش داخلة في السقف
+  // ============================================================
+
+  test('السقف: 15 يوم غياب لوحده = شهر كامل خصم مش أكتر', () {
+    final attendance = _fill('2025-04');
+    final keys = attendance.keys.toList()..sort();
+    for (final d in keys.take(15)) {
+      attendance[d] = _att(d, status: 'absent');
+    }
+
+    final r = _calc(month: '2025-04', salary: 6000, attendance: attendance);
+
+    // 15 × 3 = 45 يوم خصم، مقصوصة على 30 يومًا؛ قيمة اليوم 6000 ÷ 30 = 200
+    expect(r['absent_days'], 15);
+    expect(r['absence_deduction_days'], 45.0);
+    expect(r['attendance_deduction_days_raw'], 45.0);
+    expect(r['attendance_deduction_days_charged'], 30.0);
+    expect(r['attendance_cap_applied'], true);
+    expect(r['base_pay'], 6000.0);
+    expect(r['absence_deduction'], 6000.0);
+    expect(r['late_deduction'], 0.0);
+    expect(r['net_salary'], 0.0);
+    expect(r['debt_remaining'], 0.0);
+  });
+
+  test('السقف: تأخير كتير لوحده = شهر كامل خصم مش أكتر', () {
+    final attendance = _fill('2025-04');
+    final keys = attendance.keys.toList()..sort();
+    for (final d in keys.take(15)) {
+      attendance[d] = _att(d, late: 5);
+    }
+
+    final r = _calc(
+      month: '2025-04',
+      salary: 6000,
+      attendance: attendance,
+      settings: _settings(rules: {'delay_10min': 3.0}),
+      graceMinutes: 0,
+    );
+
+    // 15 يوم × 3 أيام خصم تأخير = 45 → بسقف 30 يومًا
+    expect(r['delay_deduction_days'], 45.0);
+    expect(r['attendance_deduction_days_charged'], 30.0);
+    expect(r['absence_deduction'], 0.0);
+    expect(r['late_deduction'], 6000.0);
+    expect(r['net_salary'], 0.0);
+    expect(r['debt_remaining'], 0.0);
+  });
+
+  test('السقف: الغياب والتأخير مجموعين مع بعض مش كل واحد لوحده', () {
+    final attendance = _fill('2025-04');
+    final keys = attendance.keys.toList()..sort();
+    for (final d in keys.take(10)) {
+      attendance[d] = _att(d, status: 'absent');
+    }
+    for (final d in keys.skip(10).take(5)) {
+      attendance[d] = _att(d, late: 5);
+    }
+
+    final r = _calc(
+      month: '2025-04',
+      salary: 6000,
+      attendance: attendance,
+      settings: _settings(rules: {'delay_10min': 3.0}),
+      graceMinutes: 0,
+    );
+
+    // غياب 10 × 3 = 30 + تأخير 5 × 3 = 15 → 45، بسقف 30
+    // التوزيع بنسبة كل بند: 30 × 30/45 = 20 يومًا و 15 × 30/45 = 10 أيام
+    expect(r['absence_deduction_days'], 30.0);
+    expect(r['delay_deduction_days'], 15.0);
+    expect(r['attendance_deduction_days_raw'], 45.0);
+    expect(r['attendance_deduction_days_charged'], 30.0);
+    expect(r['absence_deduction'], 4000.0);
+    expect(r['late_deduction'], 2000.0);
+    expect(r['absence_deduction'] + r['late_deduction'], 6000.0);
+    expect(r['net_salary'], 0.0);
+  });
+
+  test('السقف شغال والشهر الثابت مقفول: غياب 15 يوم في شهر 30 يوم', () {
+    final attendance = _fill('2025-04');
+    final keys = attendance.keys.toList()..sort();
+    for (final d in keys.take(15)) {
+      attendance[d] = _att(d, status: 'absent');
+    }
+
+    final r = _calc(
+      month: '2025-04',
+      salary: 6000,
+      attendance: attendance,
+      settings: _settings(fixedMonthDays: false),
+    );
+
+    // الشهر مش ثابت: قيمة اليوم 6000 ÷ 30 = 200، والسقف أيام الشهر = 30
+    expect(r['absence_deduction_days'], 45.0);
+    expect(r['attendance_cap_days'], 30.0);
+    expect(r['attendance_cap_applied'], true);
+    expect(r['absence_deduction'], 6000.0);
+    expect(r['net_salary'], 0.0);
+    expect(r['debt_remaining'], 0.0);
+  });
+
+  test('السقف شغال والشهر الثابت مقفول: شهر 31 يوم السقف 31 يوم', () {
+    final attendance = _fill('2025-03');
+    final keys = attendance.keys.toList()..sort();
+    for (final d in keys.take(15)) {
+      attendance[d] = _att(d, status: 'absent');
+    }
+
+    final r = _calc(
+      month: '2025-03',
+      salary: 6000,
+      attendance: attendance,
+      settings: _settings(fixedMonthDays: false),
+    );
+
+    // قيمة اليوم 6000 ÷ 31، والسقف أيام الشهر 31 → خصم = المرتب كامل
+    expect(r['attendance_cap_days'], 31.0);
+    expect(r['attendance_cap_applied'], true);
+    expect(r['absence_deduction'] as double, closeTo(6000.0, 0.01));
+    expect(r['net_salary'] as double, closeTo(0.0, 0.01));
+  });
+
+  test('السلف بره السقف: سلفة أكبر من الصافي بتخلي الصافي سالب', () {
+    final attendance = _fill('2025-04');
+    final keys = attendance.keys.toList()..sort();
+    for (final d in keys.take(15)) {
+      attendance[d] = _att(d, status: 'absent');
+    }
+
+    final r = _calc(
+      month: '2025-04',
+      salary: 6000,
+      attendance: attendance,
+      adjustments: [_adj('loan', 2000)],
+    );
+
+    // السقف على الحضور بس: 6000 خصم حضور + 2000 سلفة → صافي -2000
+    expect(r['absence_deduction'], 6000.0);
+    expect(r['loans_total'], 2000.0);
+    expect(r['net_salary'], -2000.0);
+    expect(r['debt_remaining'], 2000.0);
+  });
+
+  // ============================================================
+  // 10) نطاق الإجازات
+  // ============================================================
+
+  test('الإجازات: عامة / فرع / موظف — وكل واحدة بتطبق على نطاقها بس', () {
+    final attendance = _fill('2025-03', skipWeekday: null);
+    // بنشيل سجلات الأيام اللي عليها إجازة مطبقة عشان تتحسب إجازة مش حضور
+    attendance.remove('2025-03-05');
+    attendance.remove('2025-03-06');
+    attendance.remove('2025-03-10');
+
+    final r = _calc(
+      month: '2025-03',
+      attendance: attendance,
+      // من غير إجازة أسبوعية عشان الحساب يبقى صافي
+      settings: _settings(weeklyDay: null),
+      vacations: [
+        _vac('2025-03-05', branch: 'B1', name: 'إجازة الفرع'), // تطبق
+        _vac('2025-03-06', name: 'إجازة عامة'), // تطبق
+        _vac('2025-03-10', employee: 'E1', name: 'إجازة الموظف'), // تطبق
+        _vac('2025-03-11', employee: 'E2', name: 'موظف تاني'), // متطبقش
+        _vac('2025-03-12', branch: 'B2', name: 'فرع تاني'), // متطبقش
+      ],
+    );
+
+    // سطر 197-209: إجازة الموظف لازم تطابق الكود، إجازة الفرع لازم تطابق الفرع، العامة للجميع
+    expect(r['vacation_days'], 3);
+    expect(r['present_days'], 28);
+    expect(r['absent_days'], 0);
+    // سطر 34 + 412: الإجازة مدفوعة بدون خصم
+    expect(r['absence_deduction'], 0.0);
+    expect(r['net_salary'], 3000.0);
+  });
+
+  test('سجل حضور في يوم إجازة أسبوعية: بيتحسب حضور والملاحظة بتوضح كده', () {
+    final attendance = _fill('2025-03');
+    // 2025-03-07 جمعة، وبنجيب لها سجل حضور
+    attendance['2025-03-07'] = _att('2025-03-07');
+
+    final r = _calc(month: '2025-03', attendance: attendance);
+
+    // سطر 255-357: سجل الحضور له الأولوية المطلقة حتى لو اليوم إجازة
+    expect(r['present_days'], 28);
+    expect(r['vacation_days'], 3);
+    expect(_detail(r, '2025-03-07')['status'], 'present');
+    // سطر 342-349: لاحقة الملاحظة " (عمل في يوم إجازة)"
+    expect(_detail(r, '2025-03-07')['note'], contains('عمل في يوم إجازة'));
+  });
+
+  test('يوم الإجازة الأسبوعي في الناتج = يوم إعدادات الموظف اللي الحساب استخدمه', () {
+    // إعدادات الموظف الأحد (0)، والحضور مليان ما عدا الأحد
+    final r = _calc(
+      month: '2025-03',
+      attendance: _fill('2025-03', skipWeekday: 0),
+      settings: _settings(weeklyDay: 0),
+    );
+
+    // سطر 150: اليوم بيتقرا من الإعدادات وبيرجع زي ما هو
+    expect(r['weekly_vacation_day'], 0);
+    // مارس 2025 فيه 5 أحد → إجازة أسبوعية 5 أيام
+    expect(r['vacation_days'], 5);
+    expect(r['present_days'], 26);
+  });
+
+  test('مفيش يوم إجازة أسبوعي في الإعدادات: الناتج null ومفيش إجازة أسبوعية', () {
+    final r = _calc(
+      month: '2025-03',
+      attendance: _fill('2025-03', skipWeekday: null),
+      settings: _settings(weeklyDay: null),
+    );
+
+    // سطر 150: الحساب والناتج الاتنين null
+    expect(r['weekly_vacation_day'], isNull);
+    expect(r['vacation_days'], 0);
+    expect(r['present_days'], 31);
+    expect(r['net_salary'], 3000.0);
+  });
+
+  // ============================================================
+  // 11) الحدود والحالات الفارغة والاستثناءات
+  // ============================================================
+
+  test('راتب أساسي صفر: كل البنود صفر ومفيش مديونية', () {
+    final r = _calc(
+      month: '2025-03',
+      salary: 0,
+      attendance: _fill('2025-03'),
+    );
+
+    // سطر 160-162: قيمة اليوم = 0
+    expect(r['base_pay'], 0.0);
+    expect(r['net_salary'], 0.0);
+    expect(r['debt_remaining'], 0.0);
+    expect(r['present_days'], 27);
+  });
+
+  test('مفيش سجل مطابق للشهر: كل الأيام غياب (وسجل بره الشهر بيتجاهل)', () {
+    // حالة 1: مفيش أي سجل خالص
+    final empty = _calc(month: '2025-03', settings: _settings(weeklyDay: null));
+
+    // سطر 392-405: مفيش سجل + مفيش إجازة = غياب
+    expect(empty['present_days'], 0);
+    expect(empty['absent_days'], 31);
+    expect(empty['absence_deduction_days'], 93.0); // 31 × 3
+    // سطر 412 + 476: 3100 - 9300
+    expect(empty['net_salary'], 0.0);
+    expect(empty['debt_remaining'], 0.0);
+    expect((empty['attendance_details'] as List).length, 31);
+
+    // حالة 2: فيه سجل بس بتاريخ بره الشهر (فبراير مع حساب مارس)
+    final otherMonth = _calc(
+      month: '2025-03',
+      attendance: {'2025-02-28': _att('2025-02-28')},
+      settings: _settings(weeklyDay: null),
+    );
+
+    // سطر 242-249: المفتاح المقروء من attendanceByDate هو "$month-DD" بس
+    expect(otherMonth['present_days'], 0);
+    expect(otherMonth['absent_days'], 31);
+  });
+
+  // ============================================================
+  // خصم الانصراف المبكر (قرار المالك ٢٠٢٦-١٢-٣٠)
+  //
+  // القاعدة: دقائق × قيمة الدقيقة، بلا سماحية، بسقف قيمة يوم واحد،
+  // ويوم الإذن/الإجازة والموظف المرن مستثنين.
+  // قيمة الدقيقة هنا: 3000/30 = 100 يومي، /8 ساعات = 12.5، /60 = 0.208333
+  // ============================================================
+
+  test('الانصراف المبكر بيتخصم دقيقة بدقيقة', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] = _att('2025-03-03', early: 45);
+
+    final r = _calc(month: '2025-03', attendance: attendance);
+
+    expect(r['early_leave_minutes_total'], 45);
+    expect(r['early_leave_deduction'] as double, closeTo(9.38, 0.01));
+    expect(r['net_salary'] as double, closeTo(2990.62, 0.01));
+  });
+
+  test('مفيش سماحية على الانصراف المبكر (عكس التأخير)', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] = _att('2025-03-03', early: 45);
+
+    final tight = _calc(month: '2025-03', attendance: attendance, graceMinutes: 0);
+    final wide = _calc(month: '2025-03', attendance: attendance, graceMinutes: 120);
+
+    expect(tight['early_leave_deduction'] as double, closeTo(9.38, 0.01));
+    expect(wide['early_leave_deduction'] as double, closeTo(9.38, 0.01),
+        reason: 'السماحية بتاعة التأخير مالهاش علاقة بالانصراف');
+  });
+
+  test('يوم الإذن: مفيش خصم انصراف، وخصم الإذن زي ما هو', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] = _att('2025-03-03',
+        status: 'permission', early: 45, checkOut: '');
+
+    final r = _calc(month: '2025-03', attendance: attendance);
+
+    expect(r['early_leave_deduction'], 0.0);
+    expect(r['permission_days'], 1);
+    expect(r['permission_deduction'] as double, closeTo(100.0, 0.01),
+        reason: 'absence_with_permission = يوم واحد زي ما هو');
+  });
+
+  test('يوم من غير بصمة خروج: مفيش خصم انصراف', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] = _att('2025-03-03', early: 0, checkOut: '');
+
+    final r = _calc(month: '2025-03', attendance: attendance);
+    expect(r['early_leave_deduction'], 0.0);
+  });
+
+  test('سقف خصم اليوم = قيمة يوم واحد', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] = _att('2025-03-03', early: 100000);
+
+    final r = _calc(month: '2025-03', attendance: attendance);
+    expect(r['early_leave_deduction'] as double, closeTo(100.0, 0.01));
+  });
+
+  test('الدوام المرن مستثنى من خصم الانصراف', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-03'] = _att('2025-03-03', early: 45);
+
+    final r = _calc(
+      month: '2025-03',
+      attendance: attendance,
+      settings: _settings(flexible: true),
+    );
+    expect(r['early_leave_deduction'], 0.0);
+  });
+
+  test('الصافي بينزل بمقدار الخصم بالظبط', () {
+    final without = _fill('2025-03');
+    final withEarly = _fill('2025-03');
+    withEarly['2025-03-03'] = _att('2025-03-03', early: 45);
+
+    final a = _calc(month: '2025-03', attendance: without);
+    final b = _calc(month: '2025-03', attendance: withEarly);
+
+    final diff = (a['net_salary'] as double) - (b['net_salary'] as double);
+    expect(diff, closeTo(b['early_leave_deduction'] as double, 0.01));
+  });
+
+  test('شهر بصيغة غلط بيرمي HRInvalidMonthException قبل أي حساب', () {
+    // سطر 128: التحقق بيحصل أول حاجة جوه calculate
+    // سطر 11: تعريف الاستثناء ورسالته العربية
+    for (final bad in [
+      '2025-13',
+      '2025-00',
+      '2025-1',
+      '2025-3',
+      '2025-03-01',
+      'مش-شهر',
+      '',
+    ]) {
+      expect(() => _calc(month: bad),
+          throwsA(isA<HRInvalidMonthException>()), reason: bad);
+    }
+
+    // الرسالة بتذكر القيمة اللي وصلت
+    expect(
+      () => _calc(month: '2025-13'),
+      throwsA(predicate((e) =>
+          e is HRInvalidMonthException && e.toString().contains('2025-13'))),
+    );
+
+    // الشهر الصح لسه بيعدّي عادي
+    expect(_calc(month: '2025-03')['month'], '2025-03');
+  });
+
+  // ============================================================
+  // 12) السجلات المحذوفة (isDeleted): بتتجاهل زي فلتر is_deleted في الباك
+  // ============================================================
+
+  test('سجل حضور محذوف: بيتجاهل واليوم بيرجع غياب "بدون سجل"', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-04'] = _att('2025-03-04', deleted: true);
+
+    final r = _calc(month: '2025-03', attendance: attendance);
+
+    // سطر 249: السجل المحذوف بيتحول null قبل فحص الأولوية
+    // سطر 393: فبقى يوم ماضي من غير سجل → غياب
+    expect(r['present_days'], 26);
+    expect(r['absent_days'], 1);
+    expect(r['absence_deduction_days'], 3.0);
+    expect(r['absence_deduction'], 300.0);
+    expect(r['net_salary'], 2700.0);
+    expect(_detail(r, '2025-03-04')['status'], 'absent');
+    expect(_detail(r, '2025-03-04')['note'], 'بدون سجل');
+  });
+
+  test('سجل غياب محذوف: مبيطبقش حالة الغياب، واليوم يبقى غياب "بدون سجل" بنفس الخصم', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-04'] =
+        _att('2025-03-04', status: 'absent', deleted: true);
+
+    final r = _calc(month: '2025-03', attendance: attendance);
+
+    // سطر 249 + 393: السجل المحذوف بيتشال، واليوم بيرجع من فرع "مفيش سجل"
+    expect(r['absent_days'], 1);
+    expect(r['absence_deduction'], 300.0);
+    expect(r['net_salary'], 2700.0);
+    // الملاحظة بقت من فرع "مفيش سجل" مش "غياب" بتاع السجل المحذوف
+    expect(_detail(r, '2025-03-04')['note'], 'بدون سجل');
+  });
+
+  test('سجل محذوف في يوم إجازة أسبوعية: اليوم بيرجع إجازة مش حضور', () {
+    final attendance = _fill('2025-03');
+    attendance['2025-03-07'] = _att('2025-03-07', deleted: true);
+
+    final r = _calc(month: '2025-03', attendance: attendance);
+
+    // سطر 249 + 377: مفيش سجل → الجمعة إجازة أسبوعية مدفوعة
+    expect(r['present_days'], 27);
+    expect(r['vacation_days'], 4);
+    expect(r['absent_days'], 0);
+    expect(r['net_salary'], 3000.0);
+    expect(_detail(r, '2025-03-07')['status'], 'vacation');
+    expect(_detail(r, '2025-03-07')['note'], 'إجازة أسبوعية');
+  });
+
+  test('كل سجلات الشهر محذوفة = نفس نتيجة مفيش سجلات خالص', () {
+    final deleted = _fill('2025-03');
+    for (final date in deleted.keys.toList()) {
+      deleted[date] = _att(date, deleted: true);
+    }
+
+    final withDeleted = _calc(month: '2025-03', attendance: deleted);
+    final noRecords = _calc(month: '2025-03');
+
+    for (final key in [
+      'present_days',
+      'absent_days',
+      'vacation_days',
+      'absence_deduction_days',
+      'net_salary',
+      'debt_remaining',
+    ]) {
+      expect(withDeleted[key], noRecords[key], reason: key);
+    }
+
+    expect(withDeleted['present_days'], 0);
+    expect(withDeleted['absent_days'], 27);
+    expect(withDeleted['vacation_days'], 4);
+    expect(withDeleted['absence_deduction_days'], 81.0);
+    // 27 × 3 = 81 يومًا مقصوصة على 30 يومًا (سقف الشهر) → 3000، والصافي = 3000 - 3000
+    expect(withDeleted['net_salary'], 0.0);
+    expect(withDeleted['debt_remaining'], 0.0);
+  });
+
+  // ============================================================
+  // سقف خصم الغياب = الشهر، والسلف مش داخلة في السقف
+  // ============================================================
+
+  test('سقف الغياب: 15 يوم غياب في شهر 30 يوم = خصم شهر كامل مش أكتر', () {
+    final attendance = _fill('2025-04');
+    final keys = attendance.keys.toList()..sort();
+    for (final d in keys.take(15)) {
+      attendance[d] = _att(d, status: 'absent');
+    }
+
+    final r = _calc(month: '2025-04', salary: 6000, attendance: attendance);
+
+    // 15 × 3 = 45 يوم خصم، مقصوصة على 30 يومًا؛ قيمة اليوم 6000 ÷ 30 = 200
+    expect(r['absent_days'], 15);
+    expect(r['absence_deduction_days'], 45.0);
+    expect(r['base_pay'], 6000.0);
+    expect(r['absence_deduction'], 6000.0);
+    expect(r['net_salary'], 0.0);
+    expect(r['debt_remaining'], 0.0);
+  });
+
+  test('السلف بره السقف: سلفة أكبر من الصافي بتخلي الصافي سالب', () {
+    final attendance = _fill('2025-04');
+    final keys = attendance.keys.toList()..sort();
+    for (final d in keys.take(15)) {
+      attendance[d] = _att(d, status: 'absent');
+    }
+
+    final r = _calc(
+      month: '2025-04',
+      salary: 6000,
+      attendance: attendance,
+      adjustments: [_adj('loan', 2000)],
+    );
+
+    // السقف على الغياب بس: 6000 خصم غياب + 2000 سلفة → صافي -2000
+    expect(r['absence_deduction'], 6000.0);
+    expect(r['loans_total'], 2000.0);
+    expect(r['net_salary'], -2000.0);
+    expect(r['debt_remaining'], 2000.0);
   });
 
   test('تسوية محذوفة: بتتشال من الإجماليات ومن السطور', () {
@@ -919,7 +1419,7 @@ void main() {
     expect(r['deductions_total'], 0.0);
     expect(r['loans_total'], 100.0);
     // سطر 476: 3100 + 100 - 100
-    expect(r['net_salary'], 3100.0);
+    expect(r['net_salary'], 3000.0);
 
     final lines = (r['adjustment_lines'] as List).cast<Map<String, dynamic>>();
     expect(lines.length, 2);
@@ -941,7 +1441,7 @@ void main() {
     expect(r['bonuses_total'], 0.0);
     expect(r['loans_total'], 0.0);
     expect((r['adjustment_lines'] as List).isEmpty, isTrue);
-    expect(r['net_salary'], 3100.0);
+    expect(r['net_salary'], 3000.0);
   });
 
   // ============================================================
@@ -968,7 +1468,7 @@ void main() {
 
     // سطر 572: 12.5 → 12 (زوجي) مش 13
     expect(r['bonuses_total'], 0.12);
-    expect(r['net_salary'], 3100.12);
+    expect(r['net_salary'], 3000.12);
   });
 
   test('الصافي السالب بيتقرب بنفس القاعدة', () {
@@ -980,7 +1480,7 @@ void main() {
 
     // سطر 564: 3100.125 → 3100.12 (12 زوجي)، والصافي -0.125 → -0.12
     expect(r['deductions_total'], 3100.12);
-    expect(r['net_salary'], -0.12);
-    expect(r['debt_remaining'], 0.12);
+    expect(r['net_salary'], -100.12);
+    expect(r['debt_remaining'], 100.12);
   });
 }

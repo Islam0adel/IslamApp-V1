@@ -601,10 +601,22 @@ class _AttendancePageState extends State<AttendancePage> {
         .fold<double>(0.0, (sum, a) => sum + a.amount);
   }
 
+  // قيمة اليوم بنفس قاعدة المرتبات: ٣٠ ثابت لو «الشهر الثابت» مفتوح،
+  // وإلا أيام الشهر التقويمية. (قرار إسلام ٢٠٢٦-١٢-٣٠ — توحيد القيمة)
+  double get _dailyRate {
+    final base = _selectedEmployee?.salary ?? 0;
+    if (base <= 0) return 0;
+    if (_employeeSettings?.useFixedMonthDays ?? true) {
+      return base / HRConstants.daysPerMonth;
+    }
+    final days = HRConstants.daysInMonth(_selectedMonth);
+    return days > 0 ? base / days : 0;
+  }
+
   // ⭐ إجمالي الخصومات في الشهر (بالأيام)
   // يحسب إجمالي أيام الخصومات
   int get _totalDiscountsDays {
-    final dailyRate = (_selectedEmployee?.salary ?? 0) / 30;
+    final dailyRate = _dailyRate;
     if (dailyRate <= 0) return 0;
     return (_totalDiscountsAmount / dailyRate).round();
   }
@@ -874,7 +886,7 @@ class _AttendancePageState extends State<AttendancePage> {
         return;
       }
 
-      final dailyRate = _selectedEmployee!.salary / 30;
+      final dailyRate = _dailyRate;
       final currentDiscounts = _getDayDiscounts(dateStr);
 
       await showDialog<void>(
@@ -912,7 +924,7 @@ class _AttendancePageState extends State<AttendancePage> {
     return CachePartitions.run(() async {
       if (_selectedEmployee == null) return false;
 
-      final dailyRate = _selectedEmployee!.salary / 30;
+      final dailyRate = _dailyRate;
       final amount = dailyRate * days;
 
       final adj = HRAdjustmentModel(
@@ -2141,7 +2153,7 @@ class _ManageDiscountsDialog extends StatefulWidget {
   /// اسم الشهر (للعرض)
   final String month;
 
-  /// قيمة اليوم (salary / 30)
+  /// قيمة اليوم (نفس قاعدة المرتبات)
   final double dailyRate;
 
   /// الخصومات الموجودة حالياً لهذا اليوم

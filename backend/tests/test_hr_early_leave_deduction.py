@@ -46,6 +46,7 @@ class _FakeSession:
 def _run(
     *,
     early_minutes=0,
+    late=0,
     status="present",
     flexible=False,
     grace=15,
@@ -89,7 +90,7 @@ def _run(
         status=status,
         check_in="09:00",
         check_out=check_out or None,
-        late_minutes=0,
+        late_minutes=late,
         overtime_minutes=0,
         early_leave_minutes=early_minutes,
         is_deleted=False,
@@ -147,11 +148,33 @@ def test_flexible_hours_is_excluded():
     assert report["early_leave_deduction"] == 0.0
 
 
+def test_grace_zero_is_honored():
+    """سماحية صفر إعداد صحيح (قرار إسلام ٢٠٢٦-١٢-٣١) — مش بتتحول ١٥."""
+    report = _run(late=15, grace=0)
+    assert report["grace_minutes"] == 0
+    assert report["late_minutes_total"] == 15
+    # شريحة ١١-٣٠ دقيقة = ٠٫٢٥ يوم خصم (قبل السقف؛ الغياب في السيناريو
+    # ده لوحده بيعدّي السقف فالمبلغ النهائي بيتوزّع على البندين)
+    assert report["delay_deduction_days"] == 0.25
+    assert report["attendance_cap_applied"] is True
+
+
+def test_grace_fifteen_still_ignores_ten_minutes():
+    """السماحية ١٥ زي الأول: ١٠ دقايق تأخير مش بتتخصم."""
+    report = _run(late=10, grace=15)
+    assert report["grace_minutes"] == 15
+    assert report["late_minutes_total"] == 0
+    assert report["late_deduction"] == 0.0
+
+
 def test_net_salary_drops_by_exactly_the_deduction():
     without = _run(early_minutes=0)
     with_early = _run(early_minutes=45)
     assert with_early["early_leave_deduction"] == 28.12
-    assert round(without["net_salary"] - with_early["net_salary"], 2) == 28.12
+    # ٤٥ دقيقة × ٠٫٦٢٥ = ٢٨٫١٢٥: السطر بيظهر ٢٨٫١٢ والصافي بيتقرب لوحده،
+    # فالمقارنة بسماحية قرش واحد بدل المساواة الحرفية
+    drop = round(without["net_salary"] - with_early["net_salary"], 2)
+    assert abs(drop - with_early["early_leave_deduction"]) <= 0.01
 
 
 def test_late_and_overtime_are_untouched():
